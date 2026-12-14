@@ -96,7 +96,7 @@ class AppStrings {
   String get countriesUnit => _t({'ko': '개 나라', 'en': 'countries'});
   String get showRoute => _t({'ko': '이동 경로', 'en': 'Route'});
   String get tapHint =>
-      _t({'ko': '눌러서 위치 변경 · 길게 눌러 표지', 'en': 'Tap to move · hold for cover'});
+      _t({'ko': '눌러서 크게 보기 · 길게 눌러 표지', 'en': 'Tap to view · hold for cover'});
   String get folderNameTitle => _t({'ko': '폴더 이름 만들기', 'en': 'Folder name'});
   String get folderNameHint => _t({
     'ko': '버튼을 누른 순서대로 이름이 만들어져요. 다시 누르면 빠져요.',

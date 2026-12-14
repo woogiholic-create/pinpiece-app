@@ -30,6 +30,10 @@ class WorldMap extends StatefulWidget {
   final List<MapPin> cityLabels;
   final List<MapPin> countryLabels;
   final String? focusIso;
+
+  /// 도시 클릭 시 이 좌표로 애니메이션 이동 (focusIso보다 우선)
+  final double? focusLat;
+  final double? focusLng;
   final double height;
 
   const WorldMap({
@@ -39,6 +43,8 @@ class WorldMap extends StatefulWidget {
     this.cityLabels = const [],
     this.countryLabels = const [],
     this.focusIso,
+    this.focusLat,
+    this.focusLng,
     this.height = 280,
   });
 
@@ -195,7 +201,7 @@ class _WorldMapState extends State<WorldMap>
   List<Path> _paths = const [];
   _Projection? _projection;
 
-  String? _appliedFocusIso;
+  String? _appliedFocusKey;
   bool _focusScheduled = false;
   bool _hasFocusedOnce = false;
 
@@ -282,14 +288,34 @@ class _WorldMapState extends State<WorldMap>
     return Matrix4(scale, 0, 0, 0, 0, scale, 0, 0, 0, 0, 1, 0, tx, ty, 0, 1);
   }
 
+  Matrix4 _matrixForPoint(double lat, double lng, Size size) {
+    final projection = _Projection.fit(size);
+    final center = projection.project(lng, lat);
+    const scale = 4.0;
+    final tx = (size.width / 2 - scale * center.dx).clamp(
+      size.width - scale * size.width,
+      0.0,
+    );
+    final ty = (size.height / 2 - scale * center.dy).clamp(
+      size.height - scale * size.height,
+      0.0,
+    );
+    return Matrix4(scale, 0, 0, 0, 0, scale, 0, 0, 0, 0, 1, 0, tx, ty, 0, 1);
+  }
+
   void _maybeApplyFocus(List<_Country> countries, Size size) {
-    if (_focusScheduled || _appliedFocusIso == widget.focusIso) return;
+    final key = widget.focusLat != null
+        ? 'pt:${widget.focusLat},${widget.focusLng}'
+        : 'iso:${widget.focusIso}';
+    if (_focusScheduled || _appliedFocusKey == key) return;
     _focusScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _focusScheduled = false;
-      if (!mounted || _appliedFocusIso == widget.focusIso) return;
-      final target = _matrixForFocus(countries, widget.focusIso, size);
-      _appliedFocusIso = widget.focusIso;
+      if (!mounted || _appliedFocusKey == key) return;
+      final target = widget.focusLat != null && widget.focusLng != null
+          ? _matrixForPoint(widget.focusLat!, widget.focusLng!, size)
+          : _matrixForFocus(countries, widget.focusIso, size);
+      _appliedFocusKey = key;
       if (!_hasFocusedOnce) {
         _hasFocusedOnce = true;
         _transform.value = target; // 첫 표시는 즉시 이동
