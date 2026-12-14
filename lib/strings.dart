@@ -44,5 +44,22 @@ class AppStrings {
   String get applyRecommendation =>
       _t({'ko': '추천 위치 적용', 'en': 'Apply suggestion', 'ja': 'おすすめを適用'});
   String get choosePlace => _t({'ko': '위치 직접 선택', 'en': 'Choose place', 'ja': '場所を選ぶ'});
+  String get mediaLocationTitle => _t({
+        'ko': '사진 위치 정보 허용',
+        'en': 'Allow photo location',
+        'ja': '写真の位置情報を許可',
+      });
+  String get mediaLocationBody => _t({
+        'ko': '사진에 찍힌 위치(GPS)로 나라·도시를 자동 분류하려면 위치 정보 접근을 허용해주세요. 위치는 기기 안에서만 읽고 밖으로 보내지 않아요.',
+        'en': 'To sort photos by country & city using their GPS, please allow location access. It is read on-device only.',
+        'ja': '写真のGPSで国・都市に自動分類するため、位置情報へのアクセスを許可してください。端末内でのみ読み取ります。',
+      });
+  String get allow => _t({'ko': '허용하기', 'en': 'Allow', 'ja': '許可する'});
+  String get later => _t({'ko': '나중에', 'en': 'Later', 'ja': 'あとで'});
+  String get mediaLocationDenied => _t({
+        'ko': '위치 정보가 허용되지 않아 GPS 없는 사진으로 분류될 수 있어요.',
+        'en': 'Without location access, photos may be grouped as having no GPS.',
+        'ja': '位置情報が許可されていないため、GPSなしとして分類される場合があります。',
+      });
   String get searchCity => _t({'ko': '도시 검색 (예: 퀸스타운)', 'en': 'Search city', 'ja': '都市を検索'});
 }

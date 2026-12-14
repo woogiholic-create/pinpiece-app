@@ -128,18 +128,32 @@ Future<PhotoItem> _readPhotoFile(String path, String name) async {
 }
 
 Future<PhotoItem> _photoFromBytes(List<int> bytes, String name,
-    {String path = '', String uri = '', String? thumbPath, DateTime? fallbackDate}) async {
-  double? lat;
-  double? lng;
-  DateTime? takenAt;
-  try {
-    final tags = await readExifFromBytes(bytes);
-    lat = _dmsToDecimal(tags['GPS GPSLatitude'], tags['GPS GPSLatitudeRef']);
-    lng = _dmsToDecimal(tags['GPS GPSLongitude'], tags['GPS GPSLongitudeRef']);
-    takenAt = _parseExifDate(
-      tags['EXIF DateTimeOriginal']?.printable ?? tags['Image DateTime']?.printable,
-    );
-  } catch (_) {}
+    {String path = '',
+    String uri = '',
+    String? thumbPath,
+    DateTime? fallbackDate,
+    double? nativeLat,
+    double? nativeLng,
+    String? nativeDate}) async {
+  double? lat = nativeLat;
+  double? lng = nativeLng;
+  DateTime? takenAt = _parseExifDate(nativeDate);
+  if (lat == null || takenAt == null) {
+    try {
+      final tags = await readExifFromBytes(bytes);
+      lat ??= _dmsToDecimal(tags['GPS GPSLatitude'], tags['GPS GPSLatitudeRef']);
+      lng ??=
+          _dmsToDecimal(tags['GPS GPSLongitude'], tags['GPS GPSLongitudeRef']);
+      takenAt ??= _parseExifDate(
+        tags['EXIF DateTimeOriginal']?.printable ??
+            tags['Image DateTime']?.printable,
+      );
+    } catch (_) {}
+  }
+  if (lat == 0 && lng == 0) {
+    lat = null;
+    lng = null;
+  }
   CityInfo? place;
   double? km;
   if (lat != null && lng != null) {
@@ -501,7 +515,39 @@ class _HomePageState extends State<HomePage> {
     return entries.map((e) => e.key).join(' → ');
   }
 
+  /// 사진 GPS를 읽으려면 ACCESS_MEDIA_LOCATION 권한이 필요해요.
+  /// 없으면 이유를 짧게 안내하고 시스템 권한 창을 띄웁니다.
+  Future<void> _ensureMediaLocation() async {
+    try {
+      final has = await _saf.invokeMethod<bool>('hasMediaLocation') ?? true;
+      if (has || !mounted) return;
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(_s.mediaLocationTitle),
+          content: Text(_s.mediaLocationBody),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(_s.later)),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(_s.allow)),
+          ],
+        ),
+      );
+      if (go != true) {
+        _toast(_s.mediaLocationDenied);
+        return;
+      }
+      final granted =
+          await _saf.invokeMethod<bool>('ensureMediaLocation') ?? false;
+      if (!granted) _toast(_s.mediaLocationDenied);
+    } catch (_) {}
+  }
+
   Future<void> _pickPhotos() async {
+    await _ensureMediaLocation();
     setState(() => _busy = true);
     try {
       final files = await _picker.pickMultiImage();
@@ -521,6 +567,7 @@ class _HomePageState extends State<HomePage> {
   /// 폴더 불러오기: 이전에 허용한 폴더가 있으면 권한 창 없이 바로 재사용.
   /// [forcePick]이면 새 폴더를 지정 (이때만 시스템 권한 창이 뜸, 이후 영구 유지).
   Future<void> _pickFolder({bool forcePick = false}) async {
+    await _ensureMediaLocation();
     setState(() => _busy = true);
     try {
       String? treeUri = forcePick ? null : _savedTreeUri;
@@ -547,11 +594,23 @@ class _HomePageState extends State<HomePage> {
         final name = m['name'] as String;
         List<int> head = const [];
         String? thumb;
+        double? nativeLat;
+        double? nativeLng;
+        String? nativeDate;
         try {
-          head = await _saf.invokeMethod<Uint8List>(
-                  'readHead', {'uri': uri, 'maxBytes': 512 * 1024}) ??
-              const [];
+          final exif =
+              await _saf.invokeMapMethod<String, dynamic>('readExif', {'uri': uri});
+          nativeLat = (exif?['lat'] as num?)?.toDouble();
+          nativeLng = (exif?['lng'] as num?)?.toDouble();
+          nativeDate = exif?['date'] as String?;
         } catch (_) {}
+        if (nativeLat == null || nativeDate == null) {
+          try {
+            head = await _saf.invokeMethod<Uint8List>(
+                    'readHead', {'uri': uri, 'maxBytes': 512 * 1024}) ??
+                const [];
+          } catch (_) {}
+        }
         try {
           thumb = await _saf.invokeMethod<String>('thumbnail', {'uri': uri});
         } catch (_) {}
@@ -559,6 +618,9 @@ class _HomePageState extends State<HomePage> {
         items.add(await _photoFromBytes(head, name,
             uri: uri,
             thumbPath: thumb,
+            nativeLat: nativeLat,
+            nativeLng: nativeLng,
+            nativeDate: nativeDate,
             fallbackDate: modified > 0
                 ? DateTime.fromMillisecondsSinceEpoch(modified)
                 : null));

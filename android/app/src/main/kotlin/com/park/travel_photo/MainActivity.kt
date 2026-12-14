@@ -1,7 +1,11 @@
 package com.park.travel_photo
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.ExifInterface
+import android.provider.MediaStore
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -26,7 +30,9 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     private val channelName = "pinpiece/saf"
     private val pickFolderRequest = 4101
+    private val mediaLocationRequest = 4102
     private var pendingPick: MethodChannel.Result? = null
+    private var pendingPermission: MethodChannel.Result? = null
     private val io = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -52,6 +58,9 @@ class MainActivity : FlutterActivity() {
                 startActivityForResult(intent, pickFolderRequest)
             }
             "savedFolder" -> result.success(savedFolderInfo())
+            "hasMediaLocation" -> result.success(hasMediaLocation())
+            "ensureMediaLocation" -> ensureMediaLocation(result)
+            "readExif" -> async(result) { readExif(Uri.parse(call.argument<String>("uri"))) }
             "listPhotos" -> async(result) { listPhotos(Uri.parse(call.argument<String>("treeUri"))) }
             "readHead" -> async(result) {
                 readHead(Uri.parse(call.argument<String>("uri")), call.argument<Int>("maxBytes") ?: 524288)
@@ -114,6 +123,89 @@ class MainActivity : FlutterActivity() {
         val name = docName(treeDocUri(uri)) ?: "지정 폴더"
         prefs().edit().putString("treeUri", uri.toString()).putString("treeName", name).apply()
         result.success(mapOf("treeUri" to uri.toString(), "name" to name))
+    }
+
+
+    /**
+     * Android 10+는 ACCESS_MEDIA_LOCATION 권한이 없으면 사진 EXIF의 GPS를
+     * 가려서(redacted) 전달합니다. 그래서 위치가 전부 "위치 없음"으로 보였습니다.
+     */
+    private fun hasMediaLocation(): Boolean {
+        if (Build.VERSION.SDK_INT < 29) return true
+        return checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun ensureMediaLocation(result: MethodChannel.Result) {
+        if (hasMediaLocation()) {
+            result.success(true)
+            return
+        }
+        pendingPermission = result
+        requestPermissions(
+            arrayOf(Manifest.permission.ACCESS_MEDIA_LOCATION), mediaLocationRequest
+        )
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != mediaLocationRequest) return
+        val granted = grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        pendingPermission?.success(granted)
+        pendingPermission = null
+    }
+
+    /**
+     * 네이티브 ExifInterface로 GPS·촬영일을 읽습니다 (JPEG/HEIC/PNG/WebP).
+     * 1) SAF 문서 URI를 MediaStore URI로 바꿔 setRequireOriginal로 원본(위치 포함) 시도
+     * 2) MediaStore URI 그대로 3) SAF URI 그대로 순서로 시도합니다.
+     */
+    private fun readExif(uri: Uri): Map<String, Any?> {
+        var lat: Double? = null
+        var lng: Double? = null
+        var date: String? = null
+
+        fun tryParse(u: Uri) {
+            try {
+                contentResolver.openInputStream(u)?.use { input ->
+                    val exif = ExifInterface(input)
+                    if (lat == null) {
+                        val out = FloatArray(2)
+                        if (exif.getLatLong(out) && !(out[0] == 0f && out[1] == 0f)) {
+                            lat = out[0].toDouble()
+                            lng = out[1].toDouble()
+                        }
+                    }
+                    if (date == null) {
+                        date = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                            ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            val mediaUri = try {
+                MediaStore.getMediaUri(this, uri)
+            } catch (_: Exception) {
+                null
+            }
+            if (mediaUri != null) {
+                if (hasMediaLocation()) {
+                    try {
+                        tryParse(MediaStore.setRequireOriginal(mediaUri))
+                    } catch (_: Exception) {
+                    }
+                }
+                if (lat == null) tryParse(mediaUri)
+            }
+        }
+        if (lat == null || date == null) tryParse(uri)
+        return mapOf("lat" to lat, "lng" to lng, "date" to date)
     }
 
     private fun savedFolderInfo(): Map<String, Any?>? {

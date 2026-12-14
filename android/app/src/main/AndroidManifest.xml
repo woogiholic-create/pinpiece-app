@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 사진 EXIF GPS(촬영 위치)를 읽기 위한 권한.
+         Android 10+는 이 권한이 없으면 사진 위치 정보를 가려서(redacted) 줍니다. -->
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
     <application
         android:label="PinPiece"
         android:name="${applicationName}"
