@@ -24,6 +24,11 @@ class TileMap extends StatefulWidget {
   final String lang; // ko/en/ja — 지도 라벨 언어
   final void Function(MapPin pin)? onPinTap;
 
+  /// 선택한 핀 위에 띄우는 사진 썸네일 말풍선 (목업 지도 앨범)
+  final Widget? bubble;
+  final double? bubbleLat;
+  final double? bubbleLng;
+
   const TileMap({
     super.key,
     required this.pins,
@@ -34,6 +39,9 @@ class TileMap extends StatefulWidget {
     this.lang = 'ko',
     this.offlineText = '지도를 불러오지 못했어요. 인터넷 연결을 확인해주세요.',
     this.onPinTap,
+    this.bubble,
+    this.bubbleLat,
+    this.bubbleLng,
   });
 
   @override
@@ -46,6 +54,7 @@ class _TileMapState extends State<TileMap> {
   bool _loadTimedOut = false;
   Timer? _loadTimer;
   String? _styleJson;
+  Offset? _bubblePos;
 
   ({double lat, double lng, double zoom}) get _initialCamera {
     if (widget.focusLat != null && widget.focusLng != null) {
@@ -113,12 +122,15 @@ class _TileMapState extends State<TileMap> {
     super.didUpdateWidget(old);
     if (widget.focusLat != null &&
         widget.focusLng != null &&
-        (widget.focusLat != old.focusLat ||
-            widget.focusLng != old.focusLng)) {
+        (widget.focusLat != old.focusLat || widget.focusLng != old.focusLng)) {
       _animateTo(widget.focusLat!, widget.focusLng!, widget.focusZoom);
     }
     if (!_samePins(old.pins, widget.pins) && _styleLoaded) {
       _drawPins();
+    }
+    if (widget.bubbleLat != old.bubbleLat ||
+        widget.bubbleLng != old.bubbleLng) {
+      _updateBubble();
     }
   }
 
@@ -153,6 +165,22 @@ class _TileMapState extends State<TileMap> {
     _animateTo(pos.target.latitude, pos.target.longitude, pos.zoom + delta);
   }
 
+  Future<void> _updateBubble() async {
+    final c = _controller;
+    if (c == null || widget.bubbleLat == null || widget.bubbleLng == null) {
+      if (mounted && _bubblePos != null) setState(() => _bubblePos = null);
+      return;
+    }
+    try {
+      final pt = await c.toScreenLocation(
+        LatLng(widget.bubbleLat!, widget.bubbleLng!),
+      );
+      if (mounted) {
+        setState(() => _bubblePos = Offset(pt.x.toDouble(), pt.y.toDouble()));
+      }
+    } catch (_) {}
+  }
+
   void _onPinData(Map? data) {
     final i = data?['i'];
     if (i is int && i >= 0 && i < widget.pins.length) {
@@ -169,37 +197,31 @@ class _TileMapState extends State<TileMap> {
     final data = [
       for (var i = 0; i < widget.pins.length; i++) {'i': i},
     ];
-    await c.addCircles(
-      [
-        for (final p in widget.pins)
-          CircleOptions(
-            geometry: LatLng(p.lat, p.lng),
-            circleRadius: 11,
-            circleColor: '#1E7FE0',
-            circleStrokeColor: '#FFFFFF',
-            circleStrokeWidth: 3,
-            circleOpacity: 1,
-          ),
-      ],
-      data,
-    );
-    await c.addSymbols(
-      [
-        for (final p in widget.pins)
-          SymbolOptions(
-            geometry: LatLng(p.lat, p.lng),
-            textField: p.label,
-            textSize: 13,
-            fontNames: const ['Noto Sans Bold'],
-            textColor: '#263238',
-            textHaloColor: '#FFFFFF',
-            textHaloWidth: 2,
-            textAnchor: 'top',
-            textOffset: const Offset(0, 0.9),
-          ),
-      ],
-      data,
-    );
+    await c.addCircles([
+      for (final p in widget.pins)
+        CircleOptions(
+          geometry: LatLng(p.lat, p.lng),
+          circleRadius: 11,
+          circleColor: '#1E7FE0',
+          circleStrokeColor: '#FFFFFF',
+          circleStrokeWidth: 3,
+          circleOpacity: 1,
+        ),
+    ], data);
+    await c.addSymbols([
+      for (final p in widget.pins)
+        SymbolOptions(
+          geometry: LatLng(p.lat, p.lng),
+          textField: p.label,
+          textSize: 13,
+          fontNames: const ['Noto Sans Bold'],
+          textColor: '#263238',
+          textHaloColor: '#FFFFFF',
+          textHaloWidth: 2,
+          textAnchor: 'top',
+          textOffset: const Offset(0, 0.9),
+        ),
+    ], data);
   }
 
   @override
@@ -211,12 +233,11 @@ class _TileMapState extends State<TileMap> {
         borderRadius: BorderRadius.circular(20),
         child: Stack(
           children: [
-            Positioned.fill(
-              child: Container(color: const Color(0xFFDCE8D8)),
-            ),
+            Positioned.fill(child: Container(color: const Color(0xFFDCE8D8))),
             MapLibreMap(
               key: ValueKey('map-${widget.lang}-${_styleJson == null}'),
-              styleString: _styleJson ?? 'https://tiles.openfreemap.org/styles/bright',
+              styleString:
+                  _styleJson ?? 'https://tiles.openfreemap.org/styles/bright',
               initialCameraPosition: CameraPosition(
                 target: LatLng(cam.lat, cam.lng),
                 zoom: cam.zoom,
@@ -227,18 +248,18 @@ class _TileMapState extends State<TileMap> {
               zoomGesturesEnabled: true,
               // 스크롤뷰 안에 있어도 지도 드래그/핀치가 부모에게 뺏기지 않게
               gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-                Factory<EagerGestureRecognizer>(
-                  () => EagerGestureRecognizer(),
-                ),
+                Factory<EagerGestureRecognizer>(() => EagerGestureRecognizer()),
               },
               rotateGesturesEnabled: false,
               tiltGesturesEnabled: false,
               trackCameraPosition: true,
+              onCameraIdle: _updateBubble,
               myLocationEnabled: false,
               onMapCreated: (controller) {
                 _controller = controller;
                 controller.onCircleTapped.add((c) => _onPinData(c.data));
                 controller.onSymbolTapped.add((s) => _onPinData(s.data));
+                controller.addListener(_updateBubble);
               },
               onStyleLoadedCallback: () {
                 _styleLoaded = true;
@@ -247,8 +268,15 @@ class _TileMapState extends State<TileMap> {
                   setState(() => _loadTimedOut = false);
                 }
                 _drawPins();
+                _updateBubble();
               },
             ),
+            if (widget.bubble != null && _bubblePos != null)
+              Positioned(
+                left: _bubblePos!.dx - 39,
+                top: _bubblePos!.dy - 104,
+                child: IgnorePointer(child: widget.bubble!),
+              ),
             // +/- 버튼과 처음 위치로
             Positioned(
               right: 12,
@@ -271,10 +299,7 @@ class _TileMapState extends State<TileMap> {
                         ),
                         const Divider(height: 1, indent: 10, endIndent: 10),
                         IconButton(
-                          icon: const Icon(
-                            Icons.remove,
-                            color: Colors.black87,
-                          ),
+                          icon: const Icon(Icons.remove, color: Colors.black87),
                           onPressed: () => _zoomBy(-1),
                         ),
                       ],

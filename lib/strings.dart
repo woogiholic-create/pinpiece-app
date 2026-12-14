@@ -15,7 +15,7 @@ class AppStrings {
     'ja': '写真を入れると\n国・都市に自動分類',
   });
   String get privacyNote => _t({
-    'ko': '사진 GPS를 기기 안에서만 읽어요. 사진은 밖으로 전송되지 않아요.',
+    'ko': '사진 GPS는 기기 안에서만 읽어요. 사진은 외부로 전송되지 않아 안전해요.',
     'en': 'GPS is read on-device only. Photos never leave your device.',
     'ja': 'GPSは端末内でのみ読み取ります。写真は送信されません。',
   });
@@ -29,6 +29,13 @@ class AppStrings {
     'ko': '아직 사진이 없어요.\n폴더나 사진을 선택하거나 샘플을 눌러보세요.',
     'en': 'No photos yet.\nPick a folder or photos, or try the sample.',
     'ja': 'まだ写真がありません。\nフォルダか写真を選ぶか、サンプルをどうぞ。',
+  });
+  String get emptyTitle =>
+      _t({'ko': '아직 사진이 없어요.', 'en': 'No photos yet.', 'ja': 'まだ写真がありません。'});
+  String get emptyHint => _t({
+    'ko': '폴더나 사진을 선택하거나 샘플을 눌러보세요.',
+    'en': 'Pick a folder or photos, or try the sample.',
+    'ja': 'フォルダか写真を選ぶか、サンプルをどうぞ。',
   });
   String get all => _t({'ko': '전체', 'en': 'All', 'ja': 'すべて'});
   String get folderPreview =>
@@ -214,11 +221,8 @@ class AppStrings {
     'en': 'Only placed photos can be a cover.',
   });
   String get setCover => _t({'ko': '⭐ 표지로 지정', 'en': '⭐ Set as cover'});
-  String get stampCover => _t({
-    'ko': '나라 스탬프 대표 사진',
-    'en': 'Stamp cover photo',
-    'ja': 'スタンプの代表写真',
-  });
+  String get stampCover =>
+      _t({'ko': '나라 스탬프 대표 사진', 'en': 'Stamp cover photo', 'ja': 'スタンプの代表写真'});
   String get stampCoverHint => _t({
     'ko': '이 나라 사진 중 스탬프에 보일 대표 사진을 골라주세요.',
     'en': 'Pick the photo shown on this country stamp.',

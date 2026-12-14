@@ -17,8 +17,15 @@ import 'world_map.dart';
 
 void main() => runApp(const TravelPhotoApp());
 
-// MVP 스크린샷 다크 톤 (네이비 배경 + 파란 포인트 + 노란 밑줄)
-const kTeal = Color(0xFF35A7E8);
+// MVP/목업 톤: 다크 네이비 배경 + 밝은 하늘 파랑 그라데이션 포인트
+const kTeal = Color(0xFF1B9BE4);
+const kBlueDeep = Color(0xFF1287D8);
+const kBlueSky = Color(0xFF2EC5F3);
+const kBlueGradient = LinearGradient(
+  begin: Alignment.centerLeft,
+  end: Alignment.centerRight,
+  colors: [kBlueDeep, kBlueSky],
+);
 const kTealDark = Color(0xFF8ECDF5);
 const kMint = Color(0xFF1B2A44);
 const kCard = Color(0xFF16233C);
@@ -1133,12 +1140,11 @@ class _HomePageState extends State<HomePage> {
               Flexible(
                 child: GridView.builder(
                   shrinkWrap: true,
-                  gridDelegate:
-                      const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 3,
-                        crossAxisSpacing: 8,
-                        mainAxisSpacing: 8,
-                      ),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 3,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                  ),
                   itemCount: photos.length,
                   itemBuilder: (ctx, i) {
                     final p = photos[i];
@@ -1976,7 +1982,7 @@ class _HomePageState extends State<HomePage> {
             )
           else
             SizedBox(
-              height: 150,
+              height: 168,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: entries.length,
@@ -1990,16 +1996,18 @@ class _HomePageState extends State<HomePage> {
                       ? '📁'
                       : flagEmoji(sample.place!.country);
                   return SizedBox(
-                    width: 120,
+                    width: 150,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Container(
-                          width: 120,
-                          height: 64,
+                          width: 150,
+                          height: 84,
                           decoration: BoxDecoration(
                             gradient: const LinearGradient(
-                              colors: [kTeal, kTealDark],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [Color(0xFF7ED0F7), Color(0xFF2E9BE6)],
                             ),
                             borderRadius: BorderRadius.circular(14),
                           ),
@@ -2145,7 +2153,7 @@ class _HomePageState extends State<HomePage> {
               children: [
                 Expanded(
                   child: Text(
-                    _s.folderNameTitle,
+                    _s.folderComposition,
                     style: const TextStyle(
                       fontWeight: FontWeight.w800,
                       fontSize: 17,
@@ -2478,47 +2486,120 @@ class _HomePageState extends State<HomePage> {
     _saveSettings(); // 다음 실행에도 이 모드로 시작
   }
 
+  /// 목업의 파란 그라데이션 버튼 (앨범 고르기 / 이대로 정리 실행)
+  Widget _gradientButton({
+    required VoidCallback? onPressed,
+    required IconData icon,
+    required String label,
+    double height = 54,
+  }) {
+    final enabled = onPressed != null;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(14),
+      child: Ink(
+        decoration: BoxDecoration(
+          gradient: enabled ? kBlueGradient : null,
+          color: enabled ? null : kMint,
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: enabled
+              ? const [
+                  BoxShadow(
+                    color: Color(0x552EC5F3),
+                    blurRadius: 16,
+                    offset: Offset(0, 6),
+                  ),
+                ]
+              : null,
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onPressed,
+          child: SizedBox(
+            height: height,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 21, color: Colors.white),
+                const SizedBox(width: 8),
+                Text(
+                  label,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _modeSwitch() {
     final items = [
       (AppMode.view, Icons.map_outlined, _s.modeView),
       (AppMode.organize, Icons.create_new_folder_outlined, _s.modeOrganize),
       (AppMode.travel, Icons.luggage_outlined, _s.modeTravel),
     ];
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 10),
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: kCard,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: kBorder),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final (mode, icon, label) in items)
-            Tooltip(
-              message: label,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(19),
-                onTap: () => _setAppMode(mode),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 13,
-                    vertical: 7,
-                  ),
-                  decoration: BoxDecoration(
-                    color: _appMode == mode ? kMint : Colors.transparent,
-                    borderRadius: BorderRadius.circular(19),
-                  ),
-                  child: Icon(
-                    icon,
-                    size: 21,
-                    color: _appMode == mode ? kTealDark : Colors.white54,
-                  ),
-                ),
-              ),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final (mode, icon, label) in items)
+          IconButton(
+            tooltip: label,
+            icon: Icon(
+              icon,
+              size: 24,
+              color: _appMode == mode ? kBlueSky : Colors.white70,
             ),
-        ],
+            onPressed: () => _setAppMode(mode),
+          ),
+      ],
+    );
+  }
+
+  /// 목업 하단 아이콘 바 (지도 앨범 / 나라 스탬프 화면)
+  Widget _bottomIconBar() {
+    final items = [
+      (AppMode.view, Icons.map_outlined, _s.modeView),
+      (AppMode.organize, Icons.create_new_folder_outlined, _s.modeOrganize),
+      (AppMode.travel, Icons.luggage_outlined, _s.modeTravel),
+    ];
+    return Container(
+      decoration: const BoxDecoration(
+        color: Color(0xFF0A1220),
+        border: Border(top: BorderSide(color: kBorder)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceAround,
+          children: [
+            for (final (mode, icon, label) in items)
+              IconButton(
+                tooltip: label,
+                icon: Icon(
+                  icon,
+                  size: 25,
+                  color: _appMode == mode ? kBlueSky : Colors.white54,
+                ),
+                onPressed: () => _setAppMode(mode),
+              ),
+            IconButton(
+              tooltip: _s.settings,
+              icon: const Icon(
+                Icons.settings_outlined,
+                size: 25,
+                color: Colors.white54,
+              ),
+              onPressed: _showSettings,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2534,10 +2615,23 @@ class _HomePageState extends State<HomePage> {
 
   /// 사진 고르기 카드 (정리모드)
   Widget _pickCard() {
-    return Card(
-      color: kMint,
-      elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+    return Container(
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF1A2C4E), Color(0xFF101E38)],
+        ),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFF33507E)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x332EC5F3),
+            blurRadius: 22,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -2546,25 +2640,31 @@ class _HomePageState extends State<HomePage> {
             Text(
               _s.headline,
               style: const TextStyle(
-                fontSize: 27,
+                fontSize: 25,
                 fontWeight: FontWeight.w800,
                 letterSpacing: -0.7,
                 height: 1.25,
               ),
             ),
             const SizedBox(height: 8),
-            Text(_s.privacyNote, style: const TextStyle(color: Colors.white70)),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _busy ? null : _pickAlbums,
-              icon: const Icon(Icons.photo_album_outlined),
-              label: Text(_s.pickAlbums),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.shield_outlined, size: 16, color: kTealDark),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    _s.privacyNote,
+                    style: const TextStyle(color: Colors.white70, height: 1.45),
+                  ),
                 ),
-              ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            _gradientButton(
+              onPressed: _busy ? null : _pickAlbums,
+              icon: Icons.photo_album_outlined,
+              label: _s.pickAlbums,
             ),
             const SizedBox(height: 10),
             Row(
@@ -3323,7 +3423,39 @@ class _HomePageState extends State<HomePage> {
     ];
 
     Widget mapTab() {
+      final bubbleEntry = _selectedCityKey != null
+          ? cityMap[_selectedCityKey]
+          : (cityEntries.isEmpty ? null : cityEntries.first.value);
+      final bubblePhoto = bubbleEntry
+          ?.where((p) => p.thumbPath != null || p.path.isNotEmpty)
+          .firstOrNull;
       final map = TileMap(
+        bubbleLat: bubbleEntry?.first.place?.lat,
+        bubbleLng: bubbleEntry?.first.place?.lng,
+        bubble: bubblePhoto == null
+            ? null
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 78,
+                    height: 78,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: Colors.white, width: 3),
+                      boxShadow: const [
+                        BoxShadow(color: Colors.black38, blurRadius: 8),
+                      ],
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: _thumbOf(bubblePhoto),
+                  ),
+                  CustomPaint(
+                    size: const Size(18, 10),
+                    painter: _BubbleTailPainter(),
+                  ),
+                ],
+              ),
         lang: _s.lang,
         pins: mapPins,
         focusLat: _focusLat,
@@ -3630,182 +3762,236 @@ class _HomePageState extends State<HomePage> {
       };
       String fmtDate(DateTime d) =>
           '${d.year}.${d.month.toString().padLeft(2, '0')}.${d.day.toString().padLeft(2, '0')}';
-      return GridView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: wide ? 3 : 2,
-          crossAxisSpacing: 12,
-          mainAxisSpacing: 12,
-          childAspectRatio: 0.72,
-        ),
-        itemCount: shown.length,
-        itemBuilder: (context, i) {
-          final c = shown[i];
-          final photos = _visiblePhotos
-              .where((p) => p.countryOf(_folderLangCode, _fs) == c)
-              .toList();
-          final cities = <String>[];
-          for (final p in photos.where((p) => p.place != null)) {
-            final n = cityNameIn(p.place!.city, _s.lang);
-            if (!cities.contains(n)) cities.add(n);
+      Widget stampCard(int i) {
+        final c = shown[i];
+        final photos = _visiblePhotos
+            .where((p) => p.countryOf(_folderLangCode, _fs) == c)
+            .toList();
+        final cities = <String>[];
+        for (final p in photos.where((p) => p.place != null)) {
+          final n = cityNameIn(p.place!.city, _s.lang);
+          if (!cities.contains(n)) cities.add(n);
+        }
+        final dates =
+            photos.map((p) => p.takenAt).whereType<DateTime>().toList()..sort();
+        final period = dates.isEmpty
+            ? ''
+            : dates.first == dates.last
+            ? fmtDate(dates.first)
+            : '${fmtDate(dates.first)} ~ ${fmtDate(dates.last)}';
+        final flag = _flagForDisplay(c);
+        PhotoItem? stampPhoto;
+        for (final p in photos) {
+          if (_covers[c] == _coverKeyOf(p)) {
+            stampPhoto = p;
+            break;
           }
-          final dates =
-              photos.map((p) => p.takenAt).whereType<DateTime>().toList()
-                ..sort();
-          final period = dates.isEmpty
-              ? ''
-              : dates.first == dates.last
-              ? fmtDate(dates.first)
-              : '${fmtDate(dates.first)} ~ ${fmtDate(dates.last)}';
-          final flag = _flagForDisplay(c);
-          // 스탬프 썸네일: 지정한 대표 사진 > 첫 사진(파일 있는 것) > 이모지
-          PhotoItem? stampPhoto;
-          for (final p in photos) {
-            if (_covers[c] == _coverKeyOf(p)) {
-              stampPhoto = p;
-              break;
-            }
-          }
-          stampPhoto ??= photos
-              .where((p) => p.thumbPath != null || p.path.isNotEmpty)
-              .firstOrNull;
-          return GestureDetector(
-            onTap: () {
-              selectCountry(c);
-              setState(() => _viewTab = 0);
-            },
-            onLongPress: () => _chooseStampCover(c, photos),
-            child: Container(
-              decoration: BoxDecoration(
-                color: kCard,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: kBorder),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Container(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: gradients[i % gradients.length],
-                            ),
+        }
+        stampPhoto ??= photos
+            .where((p) => p.thumbPath != null || p.path.isNotEmpty)
+            .firstOrNull;
+        return GestureDetector(
+          onTap: () {
+            selectCountry(c);
+            setState(() => _viewTab = 0);
+          },
+          onLongPress: () => _chooseStampCover(c, photos),
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            decoration: BoxDecoration(
+              color: kCard,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: kBorder),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Stack(
+                  children: [
+                    SizedBox(
+                      height: 215,
+                      width: double.infinity,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: gradients[i % gradients.length],
                           ),
-                          alignment: Alignment.center,
-                          child: stampPhoto != null
-                              ? SizedBox.expand(child: _thumbOf(stampPhoto))
-                              : Text(
-                                  countryEmoji[c] ??
-                                      (flag.isEmpty ? '📍' : flag),
-                                  style: const TextStyle(fontSize: 64),
-                                ),
                         ),
-                        Positioned(
-                          right: 8,
-                          top: 8,
-                          child: Material(
-                            color: Colors.white.withValues(alpha: 0.9),
-                            shape: const CircleBorder(),
-                            child: InkWell(
-                              customBorder: const CircleBorder(),
-                              onTap: () => _chooseStampCover(c, photos),
-                              child: const Padding(
-                                padding: EdgeInsets.all(7),
-                                child: Icon(
-                                  Icons.photo_library_outlined,
-                                  size: 18,
-                                  color: Color(0xFF263238),
-                                ),
+                        alignment: Alignment.center,
+                        child: stampPhoto != null
+                            ? SizedBox.expand(child: _thumbOf(stampPhoto))
+                            : Text(
+                                countryEmoji[c] ?? (flag.isEmpty ? '📍' : flag),
+                                style: const TextStyle(fontSize: 72),
                               ),
+                      ),
+                    ),
+                    Positioned(
+                      right: 12,
+                      top: 12,
+                      child: Material(
+                        color: Colors.white.withValues(alpha: 0.92),
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () => _chooseStampCover(c, photos),
+                          child: const Padding(
+                            padding: EdgeInsets.all(8),
+                            child: Icon(
+                              Icons.photo_library_outlined,
+                              size: 19,
+                              color: Color(0xFF263238),
                             ),
                           ),
                         ),
-                        Positioned(
-                          left: 10,
-                          bottom: 10,
-                          child: Container(
+                      ),
+                    ),
+                    Positioned(
+                      left: 14,
+                      bottom: 14,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          flag.isEmpty ? c : '$flag $c',
+                          style: const TextStyle(
+                            color: Color(0xFF263238),
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  cities.isEmpty ? c : cities.join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  period,
+                                  style: const TextStyle(
+                                    color: Colors.white54,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 10,
                               vertical: 5,
                             ),
                             decoration: BoxDecoration(
-                              color: Colors.white,
+                              color: const Color(0xFF0E4D3A),
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: Text(
-                              flag.isEmpty ? c : '$flag $c',
+                              _s.collectedCount(photos.length),
                               style: const TextStyle(
-                                color: Color(0xFF263238),
+                                color: Color(0xFF4ADE80),
+                                fontSize: 12.5,
                                 fontWeight: FontWeight.w800,
-                                fontSize: 13,
                               ),
                             ),
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
                         ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          cities.join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        decoration: BoxDecoration(
+                          color: kMint,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: kBorder),
                         ),
-                        const SizedBox(height: 4),
-                        Row(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Flexible(
-                              child: Text(
-                                period,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white54,
-                                  fontSize: 12.5,
+                            Row(
+                              children: [
+                                const Icon(
+                                  Icons.folder,
+                                  size: 19,
+                                  color: kBlueSky,
                                 ),
-                              ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '${dates.isEmpty ? '' : '${dates.first.year} '}${_s.tripTitle(c)}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF0E4D3A),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                _s.collectedCount(photos.length),
-                                style: const TextStyle(
-                                  color: Color(0xFF4ADE80),
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w800,
-                                ),
+                            const SizedBox(height: 5),
+                            Text(
+                              '$period · ${_s.countOnly(photos.length)}',
+                              style: const TextStyle(
+                                color: Colors.white54,
+                                fontSize: 13.5,
                               ),
                             ),
                           ],
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          );
-        },
+          ),
+        );
+      }
+
+      if (wide) {
+        return GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
+            crossAxisSpacing: 16,
+            mainAxisSpacing: 0,
+            childAspectRatio: 0.92,
+          ),
+          itemCount: shown.length,
+          itemBuilder: (_, i) => stampCard(i),
+        );
+      }
+      return Column(
+        children: [for (var i = 0; i < shown.length; i++) stampCard(i)],
       );
     }
 
@@ -3813,7 +3999,7 @@ class _HomePageState extends State<HomePage> {
     Widget countryChip(String? c) {
       final selected = _selectedCountry == c;
       return Material(
-        color: selected ? kTeal : kCard,
+        color: Colors.transparent,
         borderRadius: BorderRadius.circular(999),
         child: InkWell(
           borderRadius: BorderRadius.circular(999),
@@ -3821,8 +4007,12 @@ class _HomePageState extends State<HomePage> {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
             decoration: BoxDecoration(
+              gradient: selected ? kBlueGradient : null,
+              color: selected ? null : kCard,
               borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: selected ? kTeal : kBorder),
+              border: Border.all(
+                color: selected ? Colors.transparent : kBorder,
+              ),
             ),
             child: Text(
               c == null ? _s.all : '${_flagForDisplay(c)} $c',
@@ -3889,7 +4079,7 @@ class _HomePageState extends State<HomePage> {
                       tabs[i],
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        color: _viewTab == i ? kTeal : Colors.white70,
+                        color: _viewTab == i ? kBlueSky : Colors.white70,
                         fontWeight: FontWeight.w800,
                         fontSize: 16,
                       ),
@@ -3897,7 +4087,7 @@ class _HomePageState extends State<HomePage> {
                     const SizedBox(height: 10),
                     Container(
                       height: 4,
-                      color: _viewTab == i ? kAmber : kBorder,
+                      color: _viewTab == i ? kBlueSky : kBorder,
                     ),
                   ],
                 ),
@@ -3913,19 +4103,32 @@ class _HomePageState extends State<HomePage> {
         _ => mapTab(),
       },
       const SizedBox(height: 20),
-      Row(
-        children: [
-          const Icon(Icons.route_outlined, size: 18, color: kTeal),
-          const SizedBox(width: 6),
-          Text(_s.showRoute),
-          Switch(
-            value: _showRoute,
-            onChanged: (v) {
-              setState(() => _showRoute = v);
-              _saveSettings();
-            },
-          ),
-        ],
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+        decoration: BoxDecoration(
+          color: kCard,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: kBorder),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.route_outlined, size: 20, color: kBlueSky),
+            const SizedBox(width: 10),
+            Text(
+              _s.showRoute,
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+            ),
+            const Spacer(),
+            Switch(
+              value: _showRoute,
+              activeTrackColor: kTeal,
+              onChanged: (v) {
+                setState(() => _showRoute = v);
+                _saveSettings();
+              },
+            ),
+          ],
+        ),
       ),
       if (_showRoute) ...[
         _sectionTitle(_s.resultPreview),
@@ -3940,37 +4143,104 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// 정리모드: 사진 고르기 + 폴더 구성만 (지도 없음)
+  /// 목업 빈 상태: 폴더·핀·퍼즐 일러스트 + 문구
+  Widget _emptyIllustration() {
+    return Column(
+      children: [
+        SizedBox(
+          height: 118,
+          child: Stack(
+            alignment: Alignment.center,
+            children: const [
+              Positioned(
+                left: 108,
+                top: 6,
+                child: Icon(Icons.location_on, size: 26, color: kBlueSky),
+              ),
+              Positioned(
+                right: 104,
+                top: 34,
+                child: Icon(Icons.location_on, size: 22, color: kCoral),
+              ),
+              Positioned(
+                left: 118,
+                bottom: 8,
+                child: Icon(
+                  Icons.extension,
+                  size: 30,
+                  color: Color(0xFF9B7EDE),
+                ),
+              ),
+              Positioned(
+                right: 114,
+                bottom: 4,
+                child: Icon(Icons.extension, size: 28, color: kBlueSky),
+              ),
+              Icon(Icons.folder, size: 84, color: Color(0xFFF5B84C)),
+              Positioned(
+                right: 128,
+                top: 0,
+                child: Icon(Icons.photo, size: 30, color: Colors.white70),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          _s.emptyTitle,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _s.emptyHint,
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.white54, height: 1.5),
+        ),
+      ],
+    );
+  }
+
   List<Widget> _organizeModeBody(
     Map<String, Map<String, Map<String, List<PhotoItem>>>> grouped,
     List<String> countries,
     int recommendCount,
   ) {
+    // 01. 사진 가져오기 (사진 없을 때)
     if (_photos.isEmpty) {
       return [
         _pickCard(),
-        const SizedBox(height: 36),
-        const Icon(Icons.folder_outlined, size: 64, color: kTeal),
-        const SizedBox(height: 12),
-        Center(
-          child: Text(
-            _s.empty,
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.white70, height: 1.5),
-          ),
-        ),
+        const SizedBox(height: 40),
+        _emptyIllustration(),
+        const SizedBox(height: 24),
       ];
     }
+    // 02. 폴더 규칙 설정 (사진 있을 때)
     return [
-      _pickCard(),
-      const SizedBox(height: 18),
-      Text(
-        '${_isSample ? '${_s.sample} ' : ''}${_visiblePhotos.length}'
-        ' · ${countries.where((c) => c != _fs.noLocation).length} ${_s.countriesUnit}'
-        '${recommendCount > 0 ? ' · ${_s.recommended} $recommendCount' : ''}'
-        '${_domesticExcluded > 0 ? ' · ${_s.domesticExcluded(_domesticExcluded)}' : ''}',
-        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              '${_isSample ? '${_s.sample} ' : ''}${_visiblePhotos.length}'
+              ' · ${countries.where((c) => c != _fs.noLocation).length} ${_s.countriesUnit}'
+              '${recommendCount > 0 ? ' · ${_s.recommended} $recommendCount' : ''}'
+              '${_domesticExcluded > 0 ? ' · ${_s.domesticExcluded(_domesticExcluded)}' : ''}',
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+            ),
+          ),
+          TextButton.icon(
+            onPressed: _busy ? null : _pickAlbums,
+            icon: const Icon(Icons.photo_album_outlined, size: 18),
+            label: Text(_s.pickAlbums),
+          ),
+          TextButton.icon(
+            onPressed: _busy ? null : _pickPhotos,
+            icon: const Icon(Icons.photo_library_outlined, size: 18),
+            label: Text(_s.pickPhotos),
+          ),
+        ],
       ),
-      _sectionTitle(_s.folderComposition),
+      const SizedBox(height: 6),
       _nameBuilderCard(),
       const SizedBox(height: 12),
       _folderTreePreview(),
@@ -4143,9 +4413,13 @@ class _HomePageState extends State<HomePage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'PinPiece',
-          style: TextStyle(fontWeight: FontWeight.w800),
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.location_on, size: 24, color: kBlueSky),
+            SizedBox(width: 6),
+            Text('PinPiece', style: TextStyle(fontWeight: FontWeight.w800)),
+          ],
         ),
         actions: [
           _modeSwitch(),
@@ -4156,7 +4430,7 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
       bottomNavigationBar: _appMode != AppMode.organize
-          ? null
+          ? _bottomIconBar()
           : SafeArea(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -4174,21 +4448,12 @@ class _HomePageState extends State<HomePage> {
                           ),
                         ),
                       ),
-                    FilledButton.icon(
+                    _gradientButton(
                       onPressed: _busy ? null : _organize,
-                      icon: const Icon(Icons.auto_awesome),
-                      label: Text(
-                        _busy
-                            ? _s.sorting
-                            : '${_s.organize}${_targets.isNotEmpty ? ' (${_targets.length})' : ''}',
-                      ),
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size.fromHeight(54),
-                        backgroundColor: reason == null ? kTealDark : null,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                      ),
+                      icon: Icons.auto_awesome,
+                      label: _busy
+                          ? _s.sorting
+                          : '${_s.organize}${_targets.isNotEmpty ? ' (${_targets.length})' : ''}',
                     ),
                   ],
                 ),
@@ -4734,4 +4999,21 @@ class _PhotoViewerPageState extends State<_PhotoViewerPage> {
       ),
     );
   }
+}
+
+/// 지도 사진 말풍선 꼬리
+class _BubbleTailPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = Colors.white;
+    final path = Path()
+      ..moveTo(0, 0)
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width / 2, size.height)
+      ..close();
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
