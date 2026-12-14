@@ -106,8 +106,7 @@ class AppStrings {
   String get partFlag => _t({'ko': '국기', 'en': 'Flag'});
   String get partCountry => _t({'ko': '나라', 'en': 'Country'});
   String get partCity => _t({'ko': '도시', 'en': 'City'});
-  String get resetDefault =>
-      _t({'ko': '기본으로', 'en': 'Reset', 'ja': 'デフォルト'});
+  String get resetDefault => _t({'ko': '기본으로', 'en': 'Reset', 'ja': 'デフォルト'});
   String countOnly(int n) => _t({'ko': '$n장', 'en': '$n photos', 'ja': '$n枚'});
   String get nestInCountry =>
       _t({'ko': '나라 폴더 안에 넣기', 'en': 'Put inside country folder'});
@@ -264,6 +263,30 @@ class AppStrings {
       _t({'ko': '$n박 $d일', 'en': '$n nights · $d days', 'ja': '$n泊$d日'});
   String cityCountChip(int n) =>
       _t({'ko': '도시 $n곳', 'en': '$n cities', 'ja': '都市$nか所'});
+  String get sortByDate =>
+      _t({'ko': '촬영 날짜순', 'en': 'By date taken', 'ja': '撮影日順'});
+  String get sortByCountry => _t({'ko': '나라순', 'en': 'By country', 'ja': '国順'});
+  String get sortByCity => _t({'ko': '도시순', 'en': 'By city', 'ja': '都市順'});
+  String get mapHint => _t({
+    'ko':
+        '지도를 핀치하거나 + / - 버튼으로 확대·축소하고, 드래그해서 이동할 수 있어요. 확대할수록 나라명과 주요 도시명이 자세히 나타나요. 위 나라 칩을 누르면 그 나라로 바로 확대돼요.',
+    'en':
+        'Pinch or use + / - to zoom, drag to move. Country chips zoom straight to that country.',
+    'ja': 'ピンチや + / - で拡大・縮小、ドラッグで移動できます。国のチップを押すとその国へ拡大します。',
+  });
+  String get mapOffline => _t({
+    'ko': '지도를 불러오지 못했어요. 인터넷 연결을 확인해주세요.',
+    'en': 'Could not load the map. Check your connection.',
+    'ja': '地図を読み込めませんでした。接続を確認してください。',
+  });
+  String get gpsOk => _t({'ko': 'GPS 확인', 'en': 'GPS ok', 'ja': 'GPS確認'});
+  String collectedCount(int n) =>
+      _t({'ko': '$n장 수집', 'en': '$n collected', 'ja': '$n枚収集'});
+  String tripTitle(String countries) => _t({
+    'ko': '$countries 여행',
+    'en': '$countries trip',
+    'ja': '$countries旅行',
+  });
   String photoCountChip(int n) =>
       _t({'ko': '사진 $n장', 'en': '$n photos', 'ja': '写真$n枚'});
 }
