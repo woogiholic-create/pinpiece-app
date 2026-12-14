@@ -1,7 +1,7 @@
 name: travel_photo
 description: "PinPiece - 여행 사진 자동 정리"
 publish_to: 'none'
-version: 0.4.0+16
+version: 0.4.0+17
 
 environment:
   sdk: ^3.9.0
@@ -26,6 +26,7 @@ flutter:
   assets:
     - assets/world.json
     - assets/map_style.json
+    - assets/logo.png
 
   fonts:
     - family: Pretendard

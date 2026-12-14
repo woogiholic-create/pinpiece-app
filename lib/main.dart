@@ -4413,12 +4413,22 @@ class _HomePageState extends State<HomePage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Row(
+        title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.location_on, size: 24, color: kBlueSky),
-            SizedBox(width: 6),
-            Text('PinPiece', style: TextStyle(fontWeight: FontWeight.w800)),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.asset('assets/logo.png', width: 32, height: 32),
+            ),
+            const SizedBox(width: 8),
+            const Text(
+              'PinPiece',
+              style: TextStyle(
+                fontSize: 21,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.4,
+              ),
+            ),
           ],
         ),
         actions: [
