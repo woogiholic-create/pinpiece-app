@@ -18,9 +18,18 @@ jobs:
         with:
           channel: stable
           flutter-version: 3.35.6
+      - name: Decode release keystore
+        env:
+          PINPIECE_KEYSTORE_B64: ${{ secrets.PINPIECE_KEYSTORE_B64 }}
+        run: echo "$PINPIECE_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/pinpiece-release.jks"
       - run: flutter pub get
       - run: flutter analyze lib
       - run: flutter build apk --release
+        env:
+          PINPIECE_KEYSTORE_PATH: ${{ runner.temp }}/pinpiece-release.jks
+          PINPIECE_KEYSTORE_PASSWORD: ${{ secrets.PINPIECE_KEYSTORE_PASSWORD }}
+          PINPIECE_KEY_ALIAS: ${{ secrets.PINPIECE_KEY_ALIAS }}
+          PINPIECE_KEY_PASSWORD: ${{ secrets.PINPIECE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
           name: travel-photo-mvp-apk

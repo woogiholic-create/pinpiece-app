@@ -30,11 +30,27 @@ android {
         versionName = flutter.versionName
     }
 
+    // 고정 릴리스 서명: CI 시크릿의 키스토어로 항상 같은 키로 서명한다.
+    // (디버그 키는 CI마다 새로 생겨 덮어 설치가 안 됐음)
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("PINPIECE_KEYSTORE_PATH")
+            if (ksPath != null) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("PINPIECE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("PINPIECE_KEY_ALIAS") ?: "pinpiece"
+                keyPassword = System.getenv("PINPIECE_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (System.getenv("PINPIECE_KEYSTORE_PATH") != null) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }
