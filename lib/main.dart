@@ -1565,57 +1565,110 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// 갤러리에서 보일 모습 미리보기
+  /// 갤러리에서 보일 모습 미리보기 (스크린샷 형태: 국기 썸네일+경로+폴더명+장수)
   Widget _galleryPreview() {
     final byFolder = <String, List<PhotoItem>>{};
     for (final p in _targets) {
-      byFolder.putIfAbsent(_destSegments(p).last, () => []).add(p);
+      byFolder.putIfAbsent(_destSegments(p).join('/'), () => []).add(p);
     }
     final entries = byFolder.entries.toList()
       ..sort((a, b) => a.key.compareTo(b.key));
-    if (entries.isEmpty) return const SizedBox.shrink();
-    return SizedBox(
-      height: 86,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: entries.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 10),
-        itemBuilder: (_, i) {
-          final e = entries[i];
-          final cover = e.value.firstWhere(
-            _isCover,
-            orElse: () => e.value.first,
-          );
-          return SizedBox(
-            width: 64,
-            child: Column(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: SizedBox(
-                    width: 64,
-                    height: 52,
-                    child: _thumbOf(cover, iconSize: 22),
-                  ),
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: kMint,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.photo_library_outlined,
+                  size: 18, color: kTealDark),
+              const SizedBox(width: 6),
+              Text(
+                _s.galleryPreview,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: kTealDark,
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  e.key,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                Text(
-                  '${e.value.length}',
-                  style: const TextStyle(fontSize: 11, color: Colors.black45),
-                ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (entries.isEmpty)
+            Text(
+              _examplePath,
+              style: const TextStyle(color: Colors.black54, fontSize: 13),
+            )
+          else
+            SizedBox(
+              height: 150,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: entries.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 14),
+                itemBuilder: (_, i) {
+                  final e = entries[i];
+                  final sample = e.value.first;
+                  final segs = _destSegments(sample);
+                  final parent = segs.length > 2 ? segs[segs.length - 2] : null;
+                  final flag = sample.place == null
+                      ? '📁'
+                      : flagEmoji(sample.place!.country);
+                  return SizedBox(
+                    width: 120,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 120,
+                          height: 64,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [kTeal, kTealDark],
+                            ),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(flag, style: const TextStyle(fontSize: 30)),
+                        ),
+                        const SizedBox(height: 6),
+                        if (parent != null)
+                          Text(
+                            '$parent ›',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.black54,
+                            ),
+                          ),
+                        Text(
+                          segs.last,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          _s.countOnly(e.value.length),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.black54,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
             ),
-          );
-        },
+        ],
       ),
     );
   }
@@ -1633,6 +1686,65 @@ class _HomePageState extends State<HomePage> {
     return Container(
       color: p.sampleColor,
       child: Icon(p.sampleIcon, size: iconSize, color: Colors.white),
+    );
+  }
+
+  /// 폴더 이름 조각 칩: 선택 시 파란 배경 + 원형 순서 배지
+  Widget _namePartChip(NamePart part, String label) {
+    final idx = _nameParts.indexOf(part);
+    final selected = idx >= 0;
+    return Material(
+      color: selected ? kTeal : kMint,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: () {
+          setState(() {
+            if (selected) {
+              if (_nameParts.length > 1) _nameParts.remove(part);
+            } else {
+              _nameParts.add(part);
+            }
+          });
+          _saveSettings();
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (selected) ...[
+                Container(
+                  width: 22,
+                  height: 22,
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    '${idx + 1}',
+                    style: const TextStyle(
+                      color: kTealDark,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  color: selected ? Colors.white : kInk,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 15,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -1655,9 +1767,32 @@ class _HomePageState extends State<HomePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              _s.folderNameTitle,
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _s.folderNameTitle,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 17,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () {
+                    setState(() {
+                      _nameParts = [
+                        NamePart.date,
+                        NamePart.flag,
+                        NamePart.country,
+                      ];
+                      _nestInCountry = false;
+                    });
+                    _saveSettings();
+                  },
+                  child: Text(_s.resetDefault),
+                ),
+              ],
             ),
             const SizedBox(height: 4),
             Text(
@@ -1670,26 +1805,10 @@ class _HomePageState extends State<HomePage> {
               runSpacing: 8,
               children: [
                 for (final part in NamePart.values)
-                  ChoiceChip(
-                    label: Text(
-                      _nameParts.contains(part)
-                          ? '${_nameParts.indexOf(part) + 1}. ${labels[part]}'
-                          : labels[part]!,
-                    ),
-                    selected: _nameParts.contains(part),
-                    onSelected: (_) {
-                      setState(() {
-                        if (_nameParts.contains(part)) {
-                          if (_nameParts.length > 1) _nameParts.remove(part);
-                        } else {
-                          _nameParts.add(part);
-                        }
-                      });
-                      _saveSettings();
-                    },
-                  ),
+                  _namePartChip(part, labels[part]!),
               ],
             ),
+            const SizedBox(height: 6),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(_s.nestInCountry),
@@ -1769,17 +1888,7 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
             const SizedBox(height: 12),
-            Text(
-              _s.galleryPreview,
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 8),
             _galleryPreview(),
-            const SizedBox(height: 6),
-            Text(
-              _examplePath,
-              style: const TextStyle(color: Colors.black54, fontSize: 13),
-            ),
           ],
         ),
       ),

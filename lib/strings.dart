@@ -97,15 +97,18 @@ class AppStrings {
   String get showRoute => _t({'ko': '이동 경로', 'en': 'Route'});
   String get tapHint =>
       _t({'ko': '눌러서 크게 보기 · 길게 눌러 표지', 'en': 'Tap to view · hold for cover'});
-  String get folderNameTitle => _t({'ko': '폴더 이름 만들기', 'en': 'Folder name'});
+  String get folderNameTitle => _t({'ko': '폴더 이름', 'en': 'Folder name'});
   String get folderNameHint => _t({
-    'ko': '버튼을 누른 순서대로 이름이 만들어져요. 다시 누르면 빠져요.',
+    'ko': '누른 순서대로 폴더 이름이 이어져요. 다시 누르면 빠져요.',
     'en': 'Tap parts in order to build the name. Tap again to remove.',
   });
   String get partDate => _t({'ko': '날짜', 'en': 'Date'});
   String get partFlag => _t({'ko': '국기', 'en': 'Flag'});
-  String get partCountry => _t({'ko': '나라명', 'en': 'Country'});
-  String get partCity => _t({'ko': '도시명', 'en': 'City'});
+  String get partCountry => _t({'ko': '나라', 'en': 'Country'});
+  String get partCity => _t({'ko': '도시', 'en': 'City'});
+  String get resetDefault =>
+      _t({'ko': '기본으로', 'en': 'Reset', 'ja': 'デフォルト'});
+  String countOnly(int n) => _t({'ko': '$n장', 'en': '$n photos', 'ja': '$n枚'});
   String get nestInCountry =>
       _t({'ko': '나라 폴더 안에 넣기', 'en': 'Put inside country folder'});
   String get galleryPreview =>
