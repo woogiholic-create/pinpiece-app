@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 import 'world_map.dart' show MapPin;
 
-/// MVP와 같은 실제 타일 지도 (MapLibre + OpenFreeMap Liberty 벡터 스타일).
+/// MVP와 같은 실제 타일 지도 (MapLibre + OpenFreeMap Bright 벡터 스타일 (MVP 색감)).
 ///
 /// OpenFreeMap은 API 키 없이 상업 이용이 가능한 무료 타일이다.
 /// (CARTO 래스터 타일은 API 키가 없으면 워터마크가 찍혀 교체함, 0.3.3)
@@ -187,13 +189,21 @@ class _TileMapState extends State<TileMap> {
               child: Container(color: const Color(0xFFDCE8D8)),
             ),
             MapLibreMap(
-              styleString: 'https://tiles.openfreemap.org/styles/liberty',
+              styleString: 'https://tiles.openfreemap.org/styles/bright',
               initialCameraPosition: CameraPosition(
                 target: LatLng(cam.lat, cam.lng),
                 zoom: cam.zoom,
               ),
               minMaxZoomPreference: const MinMaxZoomPreference(2, 14),
               compassEnabled: false,
+              scrollGesturesEnabled: true,
+              zoomGesturesEnabled: true,
+              // 스크롤뷰 안에 있어도 지도 드래그/핀치가 부모에게 뺏기지 않게
+              gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+                Factory<EagerGestureRecognizer>(
+                  () => EagerGestureRecognizer(),
+                ),
+              },
               rotateGesturesEnabled: false,
               tiltGesturesEnabled: false,
               trackCameraPosition: true,

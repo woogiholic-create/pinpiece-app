@@ -472,7 +472,7 @@ class _HomePageState extends State<HomePage> {
   bool _includeDomestic = false;
   bool _showRoute = false;
   List<NamePart> _nameParts = [NamePart.date, NamePart.flag, NamePart.country];
-  bool _nestInCountry = false;
+  bool _nestInCountry = false; // UI 제거됨(0.3.4), 항상 조합 이름만 사용
   DestChoice _destChoice = DestChoice.appFolder;
   String? _destTreeUri;
   String? _destTreeName;
@@ -613,10 +613,10 @@ class _HomePageState extends State<HomePage> {
             .toList();
         if (parts != null && parts.isNotEmpty) {
           _nameParts = parts;
-          _nestInCountry = m['nestInCountry'] == true;
+          _nestInCountry = false;
         } else if (m['structure'] == 'countryFirst') {
-          _nameParts = [NamePart.date];
-          _nestInCountry = true;
+          _nameParts = [NamePart.date, NamePart.country];
+          _nestInCountry = false;
         } else if (m['structure'] == 'dateFirst') {
           _nameParts = [NamePart.date, NamePart.country];
           _nestInCountry = false;
@@ -1817,16 +1817,7 @@ class _HomePageState extends State<HomePage> {
                   _namePartChip(part, labels[part]!),
               ],
             ),
-            const SizedBox(height: 6),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(_s.nestInCountry),
-              value: _nestInCountry,
-              onChanged: (v) {
-                setState(() => _nestInCountry = v);
-                _saveSettings();
-              },
-            ),
+            const SizedBox(height: 14),
             Row(
               children: [
                 Text(
