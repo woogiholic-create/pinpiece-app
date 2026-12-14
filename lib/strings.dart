@@ -58,6 +58,35 @@ class AppStrings {
   String get recommended => _t({'ko': '추천', 'en': 'Suggested', 'ja': 'おすすめ'});
   String get applyRecommendation =>
       _t({'ko': '추천 위치 적용', 'en': 'Apply suggestion', 'ja': 'おすすめを適用'});
+  String get inferred => _t({'ko': '추정', 'en': 'Inferred', 'ja': '推定'});
+  String get inferredModeTitle => _t({
+        'ko': 'GPS 없는 사진 추정 분류',
+        'en': 'Infer place for photos without GPS',
+        'ja': 'GPSなし写真の推定分類',
+      });
+  String get inferredAskEach =>
+      _t({'ko': '매번 확인', 'en': 'Ask each time', 'ja': '毎回確認'});
+  String get inferredAuto =>
+      _t({'ko': '자동 적용', 'en': 'Apply automatically', 'ja': '自動で適用'});
+  String inferredAskTitle(int n) => _t({
+        'ko': 'GPS 없는 사진 $n장을 추정 분류할까요?',
+        'en': 'Infer places for $n photos without GPS?',
+        'ja': 'GPSのない写真$n枚を推定分類しますか？',
+      });
+  String get inferredAskBody => _t({
+        'ko': '촬영 날짜가 여행 기간에 속하는 사진을 그 여행 폴더로 추정해 넣어요. 미리보기에서 "추정"으로 표시되고, 사진마다 바꿀 수 있어요.',
+        'en': 'Photos taken during a trip are placed in that trip folder. They are marked "Inferred" in the preview and can be changed per photo.',
+        'ja': '旅行期間中に撮影された写真をその旅行フォルダへ推定で入れます。プレビューで「推定」と表示され、写真ごとに変更できます。',
+      });
+  String get inferredApplyOnce =>
+      _t({'ko': '이번만 적용', 'en': 'Apply this time', 'ja': '今回だけ適用'});
+  String get inferredSkip =>
+      _t({'ko': '적용 안 함', 'en': 'Skip', 'ja': '適用しない'});
+  String inferredApplied(int n) => _t({
+        'ko': '추정 분류 $n장 적용했어요',
+        'en': 'Applied inferred places to $n photos',
+        'ja': '推定分類を$n枚に適用しました',
+      });
   String get choosePlace =>
       _t({'ko': '위치 직접 선택', 'en': 'Choose place', 'ja': '場所を選ぶ'});
   String get mediaLocationTitle => _t({

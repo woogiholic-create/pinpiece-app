@@ -164,6 +164,7 @@ class PhotoItem {
   String? segmentDate;
   String? recommendReason;
   bool manualPick; // 직접 고른 사진은 국내여도 정리
+  bool inferredPlace = false; // GPS 없이 날짜로 추정 분류됨
   final Color sampleColor;
   final IconData sampleIcon;
 
@@ -353,11 +354,70 @@ Future<PhotoItem> _photoFromBytes(
   );
 }
 
-/// GPS 없는 사진 추천: 파일명 도시명 → 촬영시간이 가까운 GPS 사진
+/// GPS 없는 사진 추정 분류:
+/// 1) 촬영 날짜(파일명 날짜 포함)가 여행 기간에 속하면 그 여행으로 추정
+/// 2) 파일명 도시명
+/// 3) 촬영시간이 가까운 GPS 사진 (72시간 이내)
 void computeRecommendations(List<PhotoItem> photos) {
-  final withGps = photos.where((p) => p.hasGps && p.place != null).toList();
+  final withGps =
+      photos.where((p) => p.hasGps && p.place != null && p.takenAt != null).toList()
+        ..sort((a, b) => a.takenAt!.compareTo(b.takenAt!));
+  // 여행 구간: 날짜 간격 21일 초과면 다른 여행, 여행 안에서는 나라가
+  // 바뀌는 지점에서 구간을 나눈다.
+  final segments = <List<PhotoItem>>[];
+  for (final g in withGps) {
+    if (segments.isEmpty ||
+        g.takenAt!.difference(segments.last.last.takenAt!).inDays > 21 ||
+        g.place!.country != segments.last.last.place!.country) {
+      segments.add([g]);
+    } else {
+      segments.last.add(g);
+    }
+  }
+  DateTime dayOf(DateTime d) => DateTime(d.year, d.month, d.day);
   for (final p in photos) {
     if (p.place != null) continue;
+    // 1) 여행 기간 추정: 구간 시작~종료일 안에 들거나, 앞뒤 2일 이내
+    //    (카톡 등으로 주고받으며 날짜가 조금 밀린 경우)인 가장 가까운 구간
+    if (p.takenAt != null && segments.isNotEmpty) {
+      final day = dayOf(p.takenAt!);
+      List<PhotoItem>? bestSeg;
+      var bestDist = 1 << 30;
+      var ambiguous = false;
+      for (final seg in segments) {
+        final start = dayOf(seg.first.takenAt!);
+        final end = dayOf(seg.last.takenAt!);
+        final dist = day.isBefore(start)
+            ? start.difference(day).inDays
+            : (day.isAfter(end) ? day.difference(end).inDays : 0);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestSeg = seg;
+          ambiguous = false;
+        } else if (dist == bestDist &&
+            seg.first.place!.country != bestSeg!.first.place!.country) {
+          ambiguous = true;
+        }
+      }
+      if (bestSeg != null && bestDist <= 2 && !ambiguous) {
+        // 구간 안에서 촬영시간이 가장 가까운 사진의 도시로 추정
+        var nearest = bestSeg.first;
+        var nearestDiff = nearest.takenAt!.difference(p.takenAt!).abs();
+        for (final g in bestSeg) {
+          final d = g.takenAt!.difference(p.takenAt!).abs();
+          if (d < nearestDiff) {
+            nearestDiff = d;
+            nearest = g;
+          }
+        }
+        p.recommended = nearest.place;
+        p.recommendReason = bestDist == 0
+            ? '촬영 날짜가 여행 기간에 속함'
+            : '촬영 날짜가 여행 기간과 $bestDist일 차이';
+        continue;
+      }
+    }
+    // 2) 파일명 도시명
     for (final c in kCities) {
       if (p.name.contains(c.city)) {
         p.recommended = c;
@@ -366,11 +426,11 @@ void computeRecommendations(List<PhotoItem> photos) {
       }
     }
     if (p.recommended != null) continue;
+    // 3) 촬영시간이 가까운 GPS 사진
     if (p.takenAt != null && withGps.isNotEmpty) {
       PhotoItem? best;
       Duration? bestDiff;
       for (final g in withGps) {
-        if (g.takenAt == null) continue;
         final diff = g.takenAt!.difference(p.takenAt!).abs();
         if (bestDiff == null || diff < bestDiff) {
           bestDiff = diff;
@@ -834,6 +894,9 @@ enum NamePart { date, flag, country, city }
 /// 앱 모드: 뷰(지도+결과) / 정리(폴더 구성) / 여행(기간+폴더 이름)
 enum AppMode { view, organize, travel }
 
+/// GPS 없는 사진 추정 분류 적용 방식
+enum InferredMode { askEach, auto }
+
 const _saf = MethodChannel('pinpiece/saf');
 
 class HomePage extends StatefulWidget {
@@ -862,6 +925,8 @@ class _HomePageState extends State<HomePage> {
   PeriodMode _periodMode = PeriodMode.all;
   DateTimeRange? _customPeriod;
   bool _includeDomestic = false;
+  InferredMode _inferredMode = InferredMode.askEach;
+  bool _inferredModeChosen = false;
   bool _showRoute = false;
   List<NamePart> _nameParts = [NamePart.date, NamePart.flag, NamePart.country];
   bool _nestInCountry = false; // UI 제거됨(0.3.4), 항상 조합 이름만 사용
@@ -980,6 +1045,11 @@ class _HomePageState extends State<HomePage> {
         final skinIdx = kSkins.indexWhere((e) => e.id == m['skin']);
         if (skinIdx >= 0) skinNotifier.value = skinIdx;
         _includeDomestic = m['includeDomestic'] == true;
+        _inferredMode = InferredMode.values.firstWhere(
+          (e) => e.name == m['inferredMode'],
+          orElse: () => InferredMode.askEach,
+        );
+        _inferredModeChosen = m['inferredMode'] != null;
         _showRoute = m['showRoute'] == true;
         _mode = OrganizeMode.values.firstWhere(
           (e) => e.name == m['mode'],
@@ -1054,6 +1124,7 @@ class _HomePageState extends State<HomePage> {
           'folderLang': _folderLang.name,
           'depth': _depth.name,
           'includeDomestic': _includeDomestic,
+          'inferredMode': _inferredModeChosen ? _inferredMode.name : null,
           'showRoute': _showRoute,
           'mode': _mode.name,
           'destChoice': _destChoice.name,
@@ -1093,6 +1164,12 @@ class _HomePageState extends State<HomePage> {
 
   void _setPhotos(List<PhotoItem> items, {required bool sample}) {
     computeRecommendations(items);
+    final inferred = items
+        .where((p) => p.place == null && p.recommended != null)
+        .toList();
+    if (sample || _inferredMode == InferredMode.auto) {
+      _applyInferred(inferred, silent: sample);
+    }
     _assignTrips(items);
     setState(() {
       _photos = items;
@@ -1103,6 +1180,68 @@ class _HomePageState extends State<HomePage> {
       _focusLng = null;
     });
     _log('사진 ${items.length}장 불러옴 (샘플=$sample)');
+    if (!sample && inferred.isNotEmpty && _inferredMode == InferredMode.askEach) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _askInferred(inferred);
+      });
+    }
+  }
+
+  void _applyInferred(List<PhotoItem> inferred, {bool silent = false}) {
+    for (final p in inferred) {
+      p.place = p.recommended;
+      p.inferredPlace = true;
+      p.recommended = null;
+    }
+    if (inferred.isNotEmpty && !silent) {
+      _toast(_s.inferredApplied(inferred.length));
+    }
+  }
+
+  /// 추정 분류 확인: 처음 한 번은 적용 방식(매번 확인/자동 적용)을
+  /// 골라 설정에 저장하고, 매번 확인 모드에서는 불러올 때마다 묻는다.
+  Future<void> _askInferred(List<PhotoItem> inferred) async {
+    final firstTime = !_inferredModeChosen;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(_s.inferredAskTitle(inferred.length)),
+        content: Text(_s.inferredAskBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'skip'),
+            child: Text(_s.inferredSkip),
+          ),
+          if (firstTime) ...[
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'askEach'),
+              child: Text('${_s.inferredApplyOnce} · ${_s.inferredAskEach}'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'auto'),
+              child: Text(_s.inferredAuto),
+            ),
+          ] else
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'apply'),
+              child: Text(_s.inferredApplyOnce),
+            ),
+        ],
+      ),
+    );
+    if (choice == null) return;
+    if (choice == 'auto' || choice == 'askEach') {
+      _inferredMode =
+          choice == 'auto' ? InferredMode.auto : InferredMode.askEach;
+      _inferredModeChosen = true;
+      _saveSettings();
+    }
+    if (choice != 'skip') {
+      setState(() {
+        _applyInferred(inferred);
+        _assignTrips(_photos);
+      });
+    }
   }
 
   /// 여행 묶음: 날짜 간격 21일 초과면 다른 여행. 이어진 여행은 한 폴더로 합침.
@@ -2000,6 +2139,7 @@ class _HomePageState extends State<HomePage> {
     if (chosen != null) {
       setState(() {
         photo.place = chosen;
+        photo.inferredPlace = false;
         photo.recommended = null;
         _assignTrips(_photos);
       });
@@ -2591,6 +2731,49 @@ class _HomePageState extends State<HomePage> {
                     _saveSettings();
                   },
                 ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _s.inferredModeTitle,
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      ChoiceChip(
+                        label: Text(_s.inferredAskEach),
+                        selected: _inferredMode == InferredMode.askEach,
+                        onSelected: (_) {
+                          setState(() {
+                            _inferredMode = InferredMode.askEach;
+                            _inferredModeChosen = true;
+                          });
+                          setSheet(() {});
+                          _saveSettings();
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                      ChoiceChip(
+                        label: Text(_s.inferredAuto),
+                        selected: _inferredMode == InferredMode.auto,
+                        onSelected: (_) {
+                          setState(() {
+                            _inferredMode = InferredMode.auto;
+                            _inferredModeChosen = true;
+                            _applyInferred(_photos
+                                .where((p) =>
+                                    p.place == null && p.recommended != null)
+                                .toList());
+                            _assignTrips(_photos);
+                          });
+                          setSheet(() {});
+                          _saveSettings();
+                        },
+                      ),
+                    ],
+                  ),
+                ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(
@@ -2615,7 +2798,7 @@ class _HomePageState extends State<HomePage> {
                     Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        'PinPiece 0.5.0\n'
+                        'PinPiece 0.5.1\n'
                         'organized=$_organizedCount lifetime=$_lifetimeOwned\n'
                         '${_logs.isEmpty ? '(로그 없음)' : _logs.reversed.take(30).join('\n')}',
                         style: const TextStyle(
@@ -5029,7 +5212,7 @@ class _PhotoTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = photo.place != null
-        ? '${flagEmoji(photo.place!.country)} ${cityNameIn(photo.place!.city, folderLangCode)}'
+        ? '${photo.inferredPlace ? '${strings.inferred} · ' : ''}${flagEmoji(photo.place!.country)} ${cityNameIn(photo.place!.city, folderLangCode)}'
         : photo.recommended != null
         ? '${strings.recommended}: ${cityNameIn(photo.recommended!.city, folderLangCode)}'
         : strings.noLocation;
@@ -5052,7 +5235,8 @@ class _PhotoTile extends StatelessWidget {
                   child: Icon(Icons.star, size: 16, color: Colors.white),
                 ),
               ),
-            if (photo.recommended != null && photo.place == null)
+            if (photo.inferredPlace ||
+                (photo.recommended != null && photo.place == null))
               const Positioned(
                 top: 8,
                 right: 8,
