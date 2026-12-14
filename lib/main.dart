@@ -17,23 +17,131 @@ import 'world_map.dart';
 
 void main() => runApp(const TravelPhotoApp());
 
-// MVP/목업 톤: 다크 네이비 배경 + 밝은 하늘 파랑 그라데이션 포인트
-const kTeal = Color(0xFF1B9BE4);
-const kBlueDeep = Color(0xFF1287D8);
-const kBlueSky = Color(0xFF2EC5F3);
-const kBlueGradient = LinearGradient(
-  begin: Alignment.centerLeft,
-  end: Alignment.centerRight,
-  colors: [kBlueDeep, kBlueSky],
-);
-const kTealDark = Color(0xFF8ECDF5);
-const kMint = Color(0xFF1B2A44);
-const kCard = Color(0xFF16233C);
-const kCream = Color(0xFF0D1526);
-const kCoral = Color(0xFFF28BB4);
-const kAmber = Color(0xFFF5B921);
-const kInk = Color(0xFFF2F6FC);
-const kBorder = Color(0xFF2A3A57);
+// 파스텔 우표 감성 스킨 (기본 핑크, 설정에서 변경)
+class Skin {
+  final String id, label;
+  final Color accent, accentDeep, accentSoft, bg, card, surface, border;
+  const Skin(this.id, this.label, this.accent, this.accentDeep, this.accentSoft,
+      this.bg, this.card, this.surface, this.border);
+}
+
+const kSkins = [
+  Skin('pink', '파스텔 핑크', Color(0xFFE8A0A0), Color(0xFFD97F7F),
+      Color(0xFFF6D9D2), Color(0xFFFBF6EC), Color(0xFFFFFBF2),
+      Color(0xFFF3E9D8), Color(0xFFE3D3BC)),
+  Skin('green', '파스텔 그린', Color(0xFF9CC5A5), Color(0xFF6FA37E),
+      Color(0xFFD9EBDD), Color(0xFFFAF7EC), Color(0xFFFFFCF2),
+      Color(0xFFEDF0DC), Color(0xFFD8DDBE)),
+  Skin('blue', '파스텔 블루', Color(0xFF9DBEDE), Color(0xFF6E97C4),
+      Color(0xFFD9E8F5), Color(0xFFFAF6EE), Color(0xFFFFFBF2),
+      Color(0xFFE8EDF2), Color(0xFFD3DCE8)),
+  Skin('purple', '파스텔 퍼플', Color(0xFFBFA8DC), Color(0xFF977FC0),
+      Color(0xFFE9E0F5), Color(0xFFFBF6EF), Color(0xFFFFFBF3),
+      Color(0xFFF0E9F2), Color(0xFFE0D4E6)),
+  Skin('butter', '파스텔 버터', Color(0xFFEAC97E), Color(0xFFD3A94F),
+      Color(0xFFF7EBC8), Color(0xFFFCF8EA), Color(0xFFFFFCF0),
+      Color(0xFFF5EED6), Color(0xFFE8DCB8)),
+];
+final skinNotifier = ValueNotifier<int>(0);
+Skin get kSkin => kSkins[skinNotifier.value.clamp(0, kSkins.length - 1)];
+
+Color get kTeal => kSkin.accent;
+Color get kBlueDeep => kSkin.accentDeep;
+Color get kBlueSky => kSkin.accent;
+LinearGradient get kBlueGradient => LinearGradient(
+      begin: Alignment.centerLeft,
+      end: Alignment.centerRight,
+      colors: [kSkin.accent, kSkin.accentDeep],
+    );
+Color get kTealDark => kSkin.accentDeep;
+Color get kMint => kSkin.surface;
+Color get kCard => kSkin.card;
+Color get kCream => kSkin.bg;
+const kCoral = Color(0xFFE8A0A0);
+const kAmber = Color(0xFFD3A94F);
+const kInk = Color(0xFF3E352C);
+const kMuted = Color(0xFF8A7D6B);
+Color get kBorder => kSkin.border;
+
+/// 우표 톱니 테두리 카드
+class StampCard extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  const StampCard({super.key, required this.child, this.padding = const EdgeInsets.all(18)});
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+        painter: _StampPainter(kCard, kBorder),
+        child: Padding(padding: padding, child: child),
+      );
+}
+
+class _StampPainter extends CustomPainter {
+  final Color fill, edge;
+  _StampPainter(this.fill, this.edge);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.drawShadow(Path()..addRRect(RRect.fromRectAndRadius(rect, const Radius.circular(6))),
+        const Color(0x22000000), 6, false);
+    final paint = Paint()..color = fill;
+    canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(6)), paint);
+    // 톱니 구멍: 배경색 원으로 가장자리 파내기
+    final hole = Paint()..color = kCream;
+    const r = 5.0, step = 16.0;
+    for (double x = step / 2; x < size.width; x += step) {
+      canvas.drawCircle(Offset(x, 0), r, hole);
+      canvas.drawCircle(Offset(x, size.height), r, hole);
+    }
+    for (double y = step / 2; y < size.height; y += step) {
+      canvas.drawCircle(Offset(0, y), r, hole);
+      canvas.drawCircle(Offset(size.width, y), r, hole);
+    }
+    // 점선 안쪽 테두리
+    final dash = Paint()
+      ..color = edge
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+    final inner = rect.deflate(9);
+    const dashLen = 6.0, gap = 4.0;
+    void line(Offset a, Offset b) {
+      final total = (b - a).distance;
+      final dir = (b - a) / total;
+      for (double d = 0; d < total; d += dashLen + gap) {
+        canvas.drawLine(a + dir * d, a + dir * math.min(d + dashLen, total), dash);
+      }
+    }
+    line(inner.topLeft, inner.topRight);
+    line(inner.topRight, inner.bottomRight);
+    line(inner.bottomRight, inner.bottomLeft);
+    line(inner.bottomLeft, inner.topLeft);
+  }
+  @override
+  bool shouldRepaint(_StampPainter old) => old.fill != fill || old.edge != edge;
+}
+
+/// 소인(우체국 도장) 장식
+class Postmark extends StatelessWidget {
+  final String text;
+  const Postmark({super.key, required this.text});
+  @override
+  Widget build(BuildContext context) => Transform.rotate(
+        angle: -0.18,
+        child: Container(
+          width: 74, height: 74,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: kMuted.withValues(alpha: 0.65), width: 1.6),
+          ),
+          child: Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.flight, size: 18, color: kMuted.withValues(alpha: 0.8)),
+              Text(text, style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w700,
+                  color: kMuted.withValues(alpha: 0.9), letterSpacing: 0.4)),
+            ]),
+          ),
+        ),
+      );
+}
 
 const kHomeCountry = '한국';
 const kFreeLimit = 2000;
@@ -404,14 +512,19 @@ class TravelPhotoApp extends StatelessWidget {
   const TravelPhotoApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+        valueListenable: skinNotifier,
+        builder: (context, _, _) => _buildApp(context),
+      );
+
+  Widget _buildApp(BuildContext context) {
     return MaterialApp(
       title: 'PinPiece',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
         fontFamily: 'Pretendard',
-        colorScheme: const ColorScheme.dark(
+        colorScheme: ColorScheme.light(
           primary: kTeal,
           onPrimary: Colors.white,
           secondary: kAmber,
@@ -482,7 +595,7 @@ class TravelPhotoApp extends StatelessWidget {
             fontWeight: FontWeight.w500,
             letterSpacing: -0.1,
             height: 1.45,
-            color: Color(0xFFB8C6DA),
+            color: kMuted,
           ),
           labelLarge: TextStyle(
             fontSize: 15.5,
@@ -500,10 +613,10 @@ class TravelPhotoApp extends StatelessWidget {
             fontSize: 11.5,
             fontWeight: FontWeight.w700,
             letterSpacing: 0,
-            color: Color(0xFFB8C6DA),
+            color: kMuted,
           ),
         ),
-        appBarTheme: const AppBarTheme(
+        appBarTheme: AppBarTheme(
           backgroundColor: kCream,
           foregroundColor: kInk,
           elevation: 0,
@@ -523,7 +636,7 @@ class TravelPhotoApp extends StatelessWidget {
           margin: EdgeInsets.zero,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(22),
-            side: const BorderSide(color: kBorder),
+            side: BorderSide(color: kBorder),
           ),
         ),
         filledButtonTheme: FilledButtonThemeData(
@@ -554,7 +667,7 @@ class TravelPhotoApp extends StatelessWidget {
               fontWeight: FontWeight.w700,
               letterSpacing: -0.2,
             ),
-            side: const BorderSide(color: Color(0xFF3D5A80), width: 1.4),
+            side: BorderSide(color: kBorder, width: 1.4),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(999),
             ),
@@ -590,7 +703,7 @@ class TravelPhotoApp extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(999),
-            side: const BorderSide(color: kBorder),
+            side: BorderSide(color: kBorder),
           ),
           showCheckmark: false,
         ),
@@ -606,7 +719,7 @@ class TravelPhotoApp extends StatelessWidget {
               fontWeight: FontWeight.w700,
               letterSpacing: -0.2,
             ),
-            side: const BorderSide(color: kBorder),
+            side: BorderSide(color: kBorder),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(999),
             ),
@@ -615,26 +728,26 @@ class TravelPhotoApp extends StatelessWidget {
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
           fillColor: kMint,
-          hintStyle: const TextStyle(color: Color(0xFF7E93B2)),
+          hintStyle: const TextStyle(color: kMuted),
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 16,
             vertical: 14,
           ),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(16),
-            borderSide: const BorderSide(color: kBorder),
+            borderSide: BorderSide(color: kBorder),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(16),
-            borderSide: const BorderSide(color: kBorder),
+            borderSide: BorderSide(color: kBorder),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(16),
-            borderSide: const BorderSide(color: kTeal, width: 1.6),
+            borderSide: BorderSide(color: kTeal, width: 1.6),
           ),
         ),
-        bottomSheetTheme: const BottomSheetThemeData(
-          backgroundColor: Color(0xFF131F36),
+        bottomSheetTheme: BottomSheetThemeData(
+          backgroundColor: kCard,
           surfaceTintColor: Colors.transparent,
           showDragHandle: true,
           shape: RoundedRectangleBorder(
@@ -642,7 +755,7 @@ class TravelPhotoApp extends StatelessWidget {
           ),
         ),
         dialogTheme: DialogThemeData(
-          backgroundColor: const Color(0xFF16233C),
+          backgroundColor: kCard,
           surfaceTintColor: Colors.transparent,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(24),
@@ -659,11 +772,11 @@ class TravelPhotoApp extends StatelessWidget {
             fontSize: 15,
             fontWeight: FontWeight.w500,
             height: 1.5,
-            color: Color(0xFFD5DFEF),
+            color: kInk,
           ),
         ),
         snackBarTheme: SnackBarThemeData(
-          backgroundColor: const Color(0xFF24365A),
+          backgroundColor: kInk,
           contentTextStyle: const TextStyle(
             fontFamily: 'Pretendard',
             fontSize: 14.5,
@@ -675,7 +788,7 @@ class TravelPhotoApp extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
           ),
         ),
-        listTileTheme: const ListTileThemeData(
+        listTileTheme: ListTileThemeData(
           titleTextStyle: TextStyle(
             fontFamily: 'Pretendard',
             fontSize: 16,
@@ -688,11 +801,11 @@ class TravelPhotoApp extends StatelessWidget {
             fontSize: 13.5,
             fontWeight: FontWeight.w500,
             height: 1.45,
-            color: Color(0xFF9FB2CC),
+            color: kMuted,
           ),
         ),
-        dividerTheme: const DividerThemeData(color: kBorder, thickness: 1),
-        progressIndicatorTheme: const ProgressIndicatorThemeData(
+        dividerTheme: DividerThemeData(color: kBorder, thickness: 1),
+        progressIndicatorTheme: ProgressIndicatorThemeData(
           color: kTeal,
           linearTrackColor: kMint,
         ),
@@ -861,6 +974,8 @@ class _HomePageState extends State<HomePage> {
           orElse: () => AppMode.view,
         );
         _travelNameTemplate = m['travelNameTemplate'] as String? ?? 'custom';
+        final skinIdx = kSkins.indexWhere((e) => e.id == m['skin']);
+        if (skinIdx >= 0) skinNotifier.value = skinIdx;
         _includeDomestic = m['includeDomestic'] == true;
         _showRoute = m['showRoute'] == true;
         _mode = OrganizeMode.values.firstWhere(
@@ -932,6 +1047,7 @@ class _HomePageState extends State<HomePage> {
           'uiLang': _s.lang,
           'appMode': _appMode.name,
           'travelNameTemplate': _travelNameTemplate,
+          'skin': kSkin.id,
           'folderLang': _folderLang.name,
           'depth': _depth.name,
           'includeDomestic': _includeDomestic,
@@ -1134,7 +1250,7 @@ class _HomePageState extends State<HomePage> {
               const SizedBox(height: 4),
               Text(
                 _s.stampCoverHint,
-                style: const TextStyle(color: Colors.white70, fontSize: 13),
+                style: const TextStyle(color: kMuted, fontSize: 13),
               ),
               const SizedBox(height: 14),
               Flexible(
@@ -1165,7 +1281,7 @@ class _HomePageState extends State<HomePage> {
                           children: [
                             _thumbOf(p, iconSize: 40),
                             if (selected)
-                              const Positioned(
+                              Positioned(
                                 right: 6,
                                 top: 6,
                                 child: Icon(
@@ -1620,7 +1736,7 @@ class _HomePageState extends State<HomePage> {
               const SizedBox(height: 8),
               Text(
                 _s.freeRemaining(kFreeLimit - _organizedCount),
-                style: const TextStyle(color: Colors.white70),
+                style: const TextStyle(color: kMuted),
               ),
               const SizedBox(height: 18),
               FilledButton(
@@ -1901,7 +2017,7 @@ class _HomePageState extends State<HomePage> {
     if (keys.isEmpty) {
       return Text(
         _organizeBlockReason ?? _s.reasonNoPhotos,
-        style: const TextStyle(color: Colors.white70),
+        style: const TextStyle(color: kMuted),
       );
     }
     return Container(
@@ -1929,7 +2045,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                   Text(
                     '${counts[k]}',
-                    style: const TextStyle(color: Colors.white54),
+                    style: const TextStyle(color: kMuted),
                   ),
                 ],
               ),
@@ -1959,7 +2075,7 @@ class _HomePageState extends State<HomePage> {
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.photo_library_outlined,
                 size: 18,
                 color: kTealDark,
@@ -1967,7 +2083,7 @@ class _HomePageState extends State<HomePage> {
               const SizedBox(width: 6),
               Text(
                 _s.galleryPreview,
-                style: const TextStyle(
+                style: TextStyle(
                   fontWeight: FontWeight.w600,
                   color: kTealDark,
                 ),
@@ -1978,7 +2094,7 @@ class _HomePageState extends State<HomePage> {
           if (entries.isEmpty)
             Text(
               _examplePath,
-              style: const TextStyle(color: Colors.white70, fontSize: 13),
+              style: const TextStyle(color: kMuted, fontSize: 13),
             )
           else
             SizedBox(
@@ -2004,10 +2120,10 @@ class _HomePageState extends State<HomePage> {
                           width: 150,
                           height: 84,
                           decoration: BoxDecoration(
-                            gradient: const LinearGradient(
+                            gradient: LinearGradient(
                               begin: Alignment.topLeft,
                               end: Alignment.bottomRight,
-                              colors: [Color(0xFF7ED0F7), Color(0xFF2E9BE6)],
+                              colors: [kSkin.accentSoft, kSkin.accent],
                             ),
                             borderRadius: BorderRadius.circular(14),
                           ),
@@ -2025,7 +2141,7 @@ class _HomePageState extends State<HomePage> {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 12,
-                              color: Colors.white70,
+                              color: kMuted,
                             ),
                           ),
                         Text(
@@ -2041,7 +2157,7 @@ class _HomePageState extends State<HomePage> {
                           _s.countOnly(e.value.length),
                           style: const TextStyle(
                             fontSize: 12,
-                            color: Colors.white70,
+                            color: kMuted,
                           ),
                         ),
                       ],
@@ -2106,7 +2222,7 @@ class _HomePageState extends State<HomePage> {
                   alignment: Alignment.center,
                   child: Text(
                     '${idx + 1}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: kTealDark,
                       fontWeight: FontWeight.w800,
                       fontSize: 13,
@@ -2179,7 +2295,7 @@ class _HomePageState extends State<HomePage> {
             const SizedBox(height: 4),
             Text(
               _s.folderNameHint,
-              style: const TextStyle(color: Colors.white70, fontSize: 13),
+              style: const TextStyle(color: kMuted, fontSize: 13),
             ),
             const SizedBox(height: 10),
             Wrap(
@@ -2228,7 +2344,7 @@ class _HomePageState extends State<HomePage> {
                   ? _s.travelModeHint
                   : '${_fmtRange(_travelPeriod!)} · ${_travelNameTemplate == 'custom' ? _travelFolderName : _s.travelTemplate}'
                         '${count > 0 ? ' · ${_s.travelModeCount(count)}' : ''}',
-              style: const TextStyle(color: Colors.white70),
+              style: const TextStyle(color: kMuted),
             ),
             const SizedBox(height: 10),
             Row(
@@ -2353,6 +2469,43 @@ class _HomePageState extends State<HomePage> {
                       ),
                   ],
                 ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    const Text('스킨', style: TextStyle(fontWeight: FontWeight.w800)),
+                    const SizedBox(width: 12),
+                    for (var i = 0; i < kSkins.length; i++)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 10),
+                        child: Tooltip(
+                          message: kSkins[i].label,
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: () {
+                              skinNotifier.value = i;
+                              setState(() {});
+                              setSheet(() {});
+                              _saveSettings();
+                            },
+                            child: Container(
+                              width: 34, height: 34,
+                              decoration: BoxDecoration(
+                                color: kSkins[i].accent,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: skinNotifier.value == i ? kInk : kBorder,
+                                  width: skinNotifier.value == i ? 2.4 : 1,
+                                ),
+                              ),
+                              child: skinNotifier.value == i
+                                  ? const Icon(Icons.check, size: 18, color: Colors.white)
+                                  : null,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
                 const SizedBox(height: 6),
                 Row(
                   children: [
@@ -2461,12 +2614,12 @@ class _HomePageState extends State<HomePage> {
                     Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        'PinPiece 0.3.8\n'
+                        'PinPiece 0.5.0\n'
                         'organized=$_organizedCount lifetime=$_lifetimeOwned\n'
                         '${_logs.isEmpty ? '(로그 없음)' : _logs.reversed.take(30).join('\n')}',
                         style: const TextStyle(
                           fontSize: 11,
-                          color: Colors.white70,
+                          color: kMuted,
                         ),
                       ),
                     ),
@@ -2503,9 +2656,9 @@ class _HomePageState extends State<HomePage> {
           color: enabled ? null : kMint,
           borderRadius: BorderRadius.circular(14),
           boxShadow: enabled
-              ? const [
+              ? [
                   BoxShadow(
-                    color: Color(0x552EC5F3),
+                    color: kSkin.accent.withValues(alpha: 0.35),
                     blurRadius: 16,
                     offset: Offset(0, 6),
                   ),
@@ -2554,7 +2707,7 @@ class _HomePageState extends State<HomePage> {
             icon: Icon(
               icon,
               size: 24,
-              color: _appMode == mode ? kBlueSky : Colors.white70,
+              color: _appMode == mode ? kBlueSky : kMuted,
             ),
             onPressed: () => _setAppMode(mode),
           ),
@@ -2570,8 +2723,8 @@ class _HomePageState extends State<HomePage> {
       (AppMode.travel, Icons.luggage_outlined, _s.modeTravel),
     ];
     return Container(
-      decoration: const BoxDecoration(
-        color: Color(0xFF0A1220),
+      decoration: BoxDecoration(
+        color: kCard,
         border: Border(top: BorderSide(color: kBorder)),
       ),
       child: SafeArea(
@@ -2585,7 +2738,7 @@ class _HomePageState extends State<HomePage> {
                 icon: Icon(
                   icon,
                   size: 25,
-                  color: _appMode == mode ? kBlueSky : Colors.white54,
+                  color: _appMode == mode ? kBlueSky : kMuted,
                 ),
                 onPressed: () => _setAppMode(mode),
               ),
@@ -2594,7 +2747,7 @@ class _HomePageState extends State<HomePage> {
               icon: const Icon(
                 Icons.settings_outlined,
                 size: 25,
-                color: Colors.white54,
+                color: kMuted,
               ),
               onPressed: _showSettings,
             ),
@@ -2615,25 +2768,10 @@ class _HomePageState extends State<HomePage> {
 
   /// 사진 고르기 카드 (정리모드)
   Widget _pickCard() {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF1A2C4E), Color(0xFF101E38)],
-        ),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: const Color(0xFF33507E)),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x332EC5F3),
-            blurRadius: 22,
-            offset: Offset(0, 8),
-          ),
-        ],
-      ),
+    return StampCard(
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 22),
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.zero,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -2650,12 +2788,12 @@ class _HomePageState extends State<HomePage> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(Icons.shield_outlined, size: 16, color: kTealDark),
+                Icon(Icons.shield_outlined, size: 16, color: kTealDark),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     _s.privacyNote,
-                    style: const TextStyle(color: Colors.white70, height: 1.45),
+                    style: const TextStyle(color: kMuted, height: 1.45),
                   ),
                 ),
               ],
@@ -2865,7 +3003,7 @@ class _HomePageState extends State<HomePage> {
                       letterSpacing: 2,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: Colors.white54,
+                      color: kMuted,
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -2877,12 +3015,12 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                   const SizedBox(height: 6),
-                  Text(dateLine, style: const TextStyle(color: Colors.white70)),
+                  Text(dateLine, style: const TextStyle(color: kMuted)),
                   if (cityNames.isNotEmpty) ...[
                     const SizedBox(height: 4),
                     Text(
                       cityNames.join(' → '),
-                      style: const TextStyle(color: Colors.white70),
+                      style: const TextStyle(color: kMuted),
                     ),
                   ],
                   if (memo != null) ...[
@@ -2890,7 +3028,7 @@ class _HomePageState extends State<HomePage> {
                     Text(
                       '💌 $memo',
                       style: const TextStyle(
-                        color: Colors.white70,
+                        color: kMuted,
                         fontStyle: FontStyle.italic,
                       ),
                     ),
@@ -3052,7 +3190,7 @@ class _HomePageState extends State<HomePage> {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.flight_takeoff, size: 18, color: kTeal),
+                    Icon(Icons.flight_takeoff, size: 18, color: kTeal),
                     const SizedBox(width: 4),
                     Text(
                       trip.key,
@@ -3072,7 +3210,7 @@ class _HomePageState extends State<HomePage> {
                 if (_showRoute)
                   Text(
                     _routeOf(trip.value),
-                    style: const TextStyle(color: kTealDark, fontSize: 13),
+                    style: TextStyle(color: kTealDark, fontSize: 13),
                   ),
                 if (_memos['$c/${trip.key}'] != null)
                   Padding(
@@ -3080,7 +3218,7 @@ class _HomePageState extends State<HomePage> {
                     child: Text(
                       '💌 ${_memos['$c/${trip.key}']}',
                       style: const TextStyle(
-                        color: Colors.white70,
+                        color: kMuted,
                         fontStyle: FontStyle.italic,
                       ),
                     ),
@@ -3115,7 +3253,7 @@ class _HomePageState extends State<HomePage> {
                   child: Text(
                     '💌 ${_memos['$c/${trip.key}/${entry.key}']}',
                     style: const TextStyle(
-                      color: Colors.white70,
+                      color: kMuted,
                       fontStyle: FontStyle.italic,
                     ),
                   ),
@@ -3142,13 +3280,13 @@ class _HomePageState extends State<HomePage> {
     if (_photos.isEmpty) {
       return [
         const SizedBox(height: 48),
-        const Icon(Icons.map_outlined, size: 72, color: kTeal),
+        Icon(Icons.map_outlined, size: 72, color: kTeal),
         const SizedBox(height: 14),
         Center(
           child: Text(
             _s.viewEmpty,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.white70, height: 1.6),
+            style: const TextStyle(color: kMuted, height: 1.6),
           ),
         ),
         const SizedBox(height: 22),
@@ -3255,7 +3393,7 @@ class _HomePageState extends State<HomePage> {
       return Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Material(
-          color: selected ? const Color(0xFF1E4A6B) : kCard,
+          color: selected ? kSkin.accentSoft : kCard,
           borderRadius: BorderRadius.circular(18),
           child: InkWell(
             borderRadius: BorderRadius.circular(18),
@@ -3279,12 +3417,12 @@ class _HomePageState extends State<HomePage> {
                   const SizedBox(width: 8),
                   Text(
                     countryNameIn(parts[0], _s.lang),
-                    style: const TextStyle(color: Colors.white54),
+                    style: const TextStyle(color: kMuted),
                   ),
                   const Spacer(),
                   Text(
                     _s.countOnly(e.value.length),
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: kTeal,
                       fontWeight: FontWeight.w800,
                       fontSize: 16,
@@ -3349,7 +3487,7 @@ class _HomePageState extends State<HomePage> {
                               child: Text(
                                 '${flagEmoji(p.place!.country)} ${cityNameIn(p.place!.city, _s.lang)}',
                                 style: const TextStyle(
-                                  color: Color(0xFF263238),
+                                  color: kInk,
                                   fontWeight: FontWeight.w800,
                                   fontSize: 13,
                                 ),
@@ -3376,7 +3514,7 @@ class _HomePageState extends State<HomePage> {
                             Text(
                               date,
                               style: const TextStyle(
-                                color: Colors.white54,
+                                color: kMuted,
                                 fontSize: 12.5,
                               ),
                             ),
@@ -3388,13 +3526,13 @@ class _HomePageState extends State<HomePage> {
                                   vertical: 3,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF0E4D3A),
+                                  color: const Color(0xFFD9EBDD),
                                   borderRadius: BorderRadius.circular(999),
                                 ),
                                 child: Text(
                                   _s.gpsOk,
                                   style: const TextStyle(
-                                    color: Color(0xFF4ADE80),
+                                    color: Color(0xFF4E7A5A),
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w800,
                                   ),
@@ -3500,7 +3638,7 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(height: 12),
           Text(
             _s.mapHint,
-            style: const TextStyle(color: Colors.white70, height: 1.55),
+            style: const TextStyle(color: kMuted, height: 1.55),
           ),
           const SizedBox(height: 16),
           right,
@@ -3569,7 +3707,7 @@ class _HomePageState extends State<HomePage> {
                         if (dates.isNotEmpty)
                           Text(
                             '${fmt(dates.first)} ~ ${fmt(dates.last)} · ${_s.countOnly(trip.value.length)}',
-                            style: const TextStyle(color: Colors.white54),
+                            style: const TextStyle(color: kMuted),
                           ),
                       ],
                     ),
@@ -3629,7 +3767,7 @@ class _HomePageState extends State<HomePage> {
                                       Text(
                                         _s.countOnly(e.value),
                                         style: const TextStyle(
-                                          color: Colors.white54,
+                                          color: kMuted,
                                         ),
                                       ),
                                     ],
@@ -3796,14 +3934,10 @@ class _HomePageState extends State<HomePage> {
             setState(() => _viewTab = 0);
           },
           onLongPress: () => _chooseStampCover(c, photos),
-          child: Container(
-            margin: const EdgeInsets.only(bottom: 16),
-            decoration: BoxDecoration(
-              color: kCard,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: kBorder),
-            ),
-            clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: StampCard(
+            padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -3843,11 +3977,16 @@ class _HomePageState extends State<HomePage> {
                             child: Icon(
                               Icons.photo_library_outlined,
                               size: 19,
-                              color: Color(0xFF263238),
+                              color: kInk,
                             ),
                           ),
                         ),
                       ),
+                    ),
+                    Positioned(
+                      right: 8,
+                      bottom: 8,
+                      child: Postmark(text: period.isEmpty ? 'TRAVEL' : period.split(' ').first),
                     ),
                     Positioned(
                       left: 14,
@@ -3864,7 +4003,7 @@ class _HomePageState extends State<HomePage> {
                         child: Text(
                           flag.isEmpty ? c : '$flag $c',
                           style: const TextStyle(
-                            color: Color(0xFF263238),
+                            color: kInk,
                             fontWeight: FontWeight.w800,
                             fontSize: 13.5,
                           ),
@@ -3897,7 +4036,7 @@ class _HomePageState extends State<HomePage> {
                                 Text(
                                   period,
                                   style: const TextStyle(
-                                    color: Colors.white54,
+                                    color: kMuted,
                                     fontSize: 13.5,
                                   ),
                                 ),
@@ -3910,13 +4049,13 @@ class _HomePageState extends State<HomePage> {
                               vertical: 5,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF0E4D3A),
+                              color: const Color(0xFFD9EBDD),
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: Text(
                               _s.collectedCount(photos.length),
                               style: const TextStyle(
-                                color: Color(0xFF4ADE80),
+                                color: Color(0xFF4E7A5A),
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w800,
                               ),
@@ -3941,7 +4080,7 @@ class _HomePageState extends State<HomePage> {
                           children: [
                             Row(
                               children: [
-                                const Icon(
+                                Icon(
                                   Icons.folder,
                                   size: 19,
                                   color: kBlueSky,
@@ -3960,7 +4099,7 @@ class _HomePageState extends State<HomePage> {
                             Text(
                               '$period · ${_s.countOnly(photos.length)}',
                               style: const TextStyle(
-                                color: Colors.white54,
+                                color: kMuted,
                                 fontSize: 13.5,
                               ),
                             ),
@@ -3971,6 +4110,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
               ],
+            ),
             ),
           ),
         );
@@ -4079,7 +4219,7 @@ class _HomePageState extends State<HomePage> {
                       tabs[i],
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        color: _viewTab == i ? kBlueSky : Colors.white70,
+                        color: _viewTab == i ? kBlueSky : kMuted,
                         fontWeight: FontWeight.w800,
                         fontSize: 16,
                       ),
@@ -4112,7 +4252,7 @@ class _HomePageState extends State<HomePage> {
         ),
         child: Row(
           children: [
-            const Icon(Icons.route_outlined, size: 20, color: kBlueSky),
+            Icon(Icons.route_outlined, size: 20, color: kBlueSky),
             const SizedBox(width: 10),
             Text(
               _s.showRoute,
@@ -4151,7 +4291,7 @@ class _HomePageState extends State<HomePage> {
           height: 118,
           child: Stack(
             alignment: Alignment.center,
-            children: const [
+            children: [
               Positioned(
                 left: 108,
                 top: 6,
@@ -4180,7 +4320,7 @@ class _HomePageState extends State<HomePage> {
               Positioned(
                 right: 128,
                 top: 0,
-                child: Icon(Icons.photo, size: 30, color: Colors.white70),
+                child: Icon(Icons.photo, size: 30, color: kMuted),
               ),
             ],
           ),
@@ -4195,7 +4335,7 @@ class _HomePageState extends State<HomePage> {
         Text(
           _s.emptyHint,
           textAlign: TextAlign.center,
-          style: const TextStyle(color: Colors.white54, height: 1.5),
+          style: const TextStyle(color: kMuted, height: 1.5),
         ),
       ],
     );
@@ -4263,7 +4403,7 @@ class _HomePageState extends State<HomePage> {
     return [
       Text(
         _s.travelModePageHint,
-        style: const TextStyle(color: Colors.white70, height: 1.5),
+        style: const TextStyle(color: kMuted, height: 1.5),
       ),
       const SizedBox(height: 16),
       _travelModeCard(),
@@ -4286,7 +4426,7 @@ class _HomePageState extends State<HomePage> {
       const SizedBox(height: 12),
       Text(
         _examplePath,
-        style: const TextStyle(color: Colors.white70, fontSize: 13),
+        style: const TextStyle(color: kMuted, fontSize: 13),
       ),
       if (_travelPeriod != null && matching.isNotEmpty) ...[
         _sectionTitle(_s.travelModeCount(matching.length)),
@@ -4424,9 +4564,11 @@ class _HomePageState extends State<HomePage> {
             const Text(
               'PinPiece',
               style: TextStyle(
-                fontSize: 21,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.4,
+                fontFamily: 'serif',
+                fontSize: 23,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.2,
+                color: kInk,
               ),
             ),
           ],
@@ -4453,7 +4595,7 @@ class _HomePageState extends State<HomePage> {
                         child: Text(
                           reason,
                           style: const TextStyle(
-                            color: Colors.white70,
+                            color: kMuted,
                             fontSize: 13,
                           ),
                         ),
@@ -4491,7 +4633,7 @@ class _HomePageState extends State<HomePage> {
             },
           ),
           if (_busy)
-            const Positioned(
+            Positioned(
               top: 0,
               left: 0,
               right: 0,
@@ -4557,7 +4699,7 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
             child: Row(
               children: [
-                const Icon(Icons.grid_view, size: 18, color: Colors.white54),
+                const Icon(Icons.grid_view, size: 18, color: kMuted),
                 Expanded(
                   child: Slider(
                     value: (6 - _columns).toDouble(),
@@ -4567,7 +4709,7 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
                     onChanged: (v) => setState(() => _columns = 6 - v.round()),
                   ),
                 ),
-                const Icon(Icons.grid_on, size: 18, color: Colors.white54),
+                const Icon(Icons.grid_on, size: 18, color: kMuted),
               ],
             ),
           ),
@@ -4622,7 +4764,7 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
                                 radius: 13,
                                 backgroundColor: selected
                                     ? kTealDark
-                                    : Colors.white70,
+                                    : kMuted,
                                 child: Icon(
                                   Icons.check,
                                   size: 16,
@@ -4645,7 +4787,7 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
                       Text(
                         '${a['count']}',
                         style: const TextStyle(
-                          color: Colors.white54,
+                          color: kMuted,
                           fontSize: 12,
                         ),
                       ),
@@ -4688,7 +4830,7 @@ class _AlbumCoverState extends State<_AlbumCover> {
     if (_path == null) {
       return Container(
         color: kMint,
-        child: const Icon(Icons.photo_album_outlined, color: kTeal, size: 36),
+        child: Icon(Icons.photo_album_outlined, color: kTeal, size: 36),
       );
     }
     return Image.file(
@@ -4742,7 +4884,7 @@ class _PlacePickerSheetState extends State<_PlacePickerSheet> {
               photo.place != null
                   ? '${photo.place!.country} ${photo.place!.city}'
                   : s.noLocation,
-              style: const TextStyle(color: Colors.white70),
+              style: const TextStyle(color: kMuted),
             ),
             if (photo.recommended != null) ...[
               const SizedBox(height: 12),
