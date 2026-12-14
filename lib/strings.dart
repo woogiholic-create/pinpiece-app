@@ -214,6 +214,16 @@ class AppStrings {
     'en': 'Only placed photos can be a cover.',
   });
   String get setCover => _t({'ko': '⭐ 표지로 지정', 'en': '⭐ Set as cover'});
+  String get stampCover => _t({
+    'ko': '나라 스탬프 대표 사진',
+    'en': 'Stamp cover photo',
+    'ja': 'スタンプの代表写真',
+  });
+  String get stampCoverHint => _t({
+    'ko': '이 나라 사진 중 스탬프에 보일 대표 사진을 골라주세요.',
+    'en': 'Pick the photo shown on this country stamp.',
+    'ja': 'この国のスタンプに表示する写真を選んでください。',
+  });
   String get photoMemo =>
       _t({'ko': '이 사진에 마음 남기기', 'en': 'Leave a note on this photo'});
   String get memoHint => _t({'ko': '그때의 마음을 적어보세요', 'en': 'Write how it felt'});

@@ -826,6 +826,102 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  /// 나라 스탬프 대표 사진 지정: 그 나라 사진 중 선택, _covers에 영속 저장.
+  Future<void> _chooseStampCover(String country, List<PhotoItem> photos) async {
+    final chosen = await showModalBottomSheet<Object>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${_flagForDisplay(country)} $country · ${_s.stampCover}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 17,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, 'reset'),
+                    child: Text(_s.resetDefault),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _s.stampCoverHint,
+                style: const TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+              const SizedBox(height: 14),
+              Flexible(
+                child: GridView.builder(
+                  shrinkWrap: true,
+                  gridDelegate:
+                      const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 3,
+                        crossAxisSpacing: 8,
+                        mainAxisSpacing: 8,
+                      ),
+                  itemCount: photos.length,
+                  itemBuilder: (ctx, i) {
+                    final p = photos[i];
+                    final selected = _covers[country] == _coverKeyOf(p);
+                    return GestureDetector(
+                      onTap: () => Navigator.pop(ctx, p),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: selected ? kTeal : Colors.transparent,
+                            width: 3,
+                          ),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            _thumbOf(p, iconSize: 40),
+                            if (selected)
+                              const Positioned(
+                                right: 6,
+                                top: 6,
+                                child: Icon(
+                                  Icons.check_circle,
+                                  color: kTeal,
+                                  size: 22,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (chosen == null) return; // 시트를 그냥 닫음
+    setState(() {
+      if (chosen == 'reset') {
+        _covers.remove(country);
+      } else if (chosen is PhotoItem) {
+        _covers[country] = _coverKeyOf(chosen);
+      }
+    });
+    _saveSettings();
+  }
+
   Future<void> _editMemo(String key, String title) async {
     final controller = TextEditingController(text: _memos[key] ?? '');
     final saved = await showDialog<String>(
@@ -3293,11 +3389,23 @@ class _HomePageState extends State<HomePage> {
               ? fmtDate(dates.first)
               : '${fmtDate(dates.first)} ~ ${fmtDate(dates.last)}';
           final flag = _flagForDisplay(c);
+          // 스탬프 썸네일: 지정한 대표 사진 > 첫 사진(파일 있는 것) > 이모지
+          PhotoItem? stampPhoto;
+          for (final p in photos) {
+            if (_covers[c] == _coverKeyOf(p)) {
+              stampPhoto = p;
+              break;
+            }
+          }
+          stampPhoto ??= photos
+              .where((p) => p.thumbPath != null || p.path.isNotEmpty)
+              .firstOrNull;
           return GestureDetector(
             onTap: () {
               selectCountry(c);
               setState(() => _viewTab = 0);
             },
+            onLongPress: () => _chooseStampCover(c, photos),
             child: Container(
               decoration: BoxDecoration(
                 color: kCard,
@@ -3321,9 +3429,32 @@ class _HomePageState extends State<HomePage> {
                             ),
                           ),
                           alignment: Alignment.center,
-                          child: Text(
-                            countryEmoji[c] ?? (flag.isEmpty ? '📍' : flag),
-                            style: const TextStyle(fontSize: 64),
+                          child: stampPhoto != null
+                              ? SizedBox.expand(child: _thumbOf(stampPhoto))
+                              : Text(
+                                  countryEmoji[c] ??
+                                      (flag.isEmpty ? '📍' : flag),
+                                  style: const TextStyle(fontSize: 64),
+                                ),
+                        ),
+                        Positioned(
+                          right: 8,
+                          top: 8,
+                          child: Material(
+                            color: Colors.white.withValues(alpha: 0.9),
+                            shape: const CircleBorder(),
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: () => _chooseStampCover(c, photos),
+                              child: const Padding(
+                                padding: EdgeInsets.all(7),
+                                child: Icon(
+                                  Icons.photo_library_outlined,
+                                  size: 18,
+                                  color: Color(0xFF263238),
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                         Positioned(
