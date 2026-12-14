@@ -217,4 +217,50 @@ class AppStrings {
   String get memoHint => _t({'ko': '그때의 마음을 적어보세요', 'en': 'Write how it felt'});
   String get tripMemo => _t({'ko': '여행 마음 메모', 'en': 'Trip note'});
   String get cityMemo => _t({'ko': '도시 마음 메모', 'en': 'City note'});
+
+  String get modeView => _t({'ko': '뷰모드', 'en': 'View', 'ja': '表示'});
+  String get modeOrganize => _t({'ko': '정리모드', 'en': 'Organize', 'ja': '整理'});
+  String get modeTravel => _t({'ko': '여행모드', 'en': 'Trip', 'ja': '旅行'});
+  String get mapAlbum => _t({'ko': '지도 앨범', 'en': 'Map album', 'ja': '地図アルバム'});
+  String get countryStamps =>
+      _t({'ko': '나라 스탬프', 'en': 'Country stamps', 'ja': '国のスタンプ'});
+  String get cityList => _t({'ko': '도시', 'en': 'Cities', 'ja': '都市'});
+  String get photoList => _t({'ko': '사진 목록', 'en': 'Photos', 'ja': '写真一覧'});
+  String get tripsUnit => _t({'ko': '여행', 'en': 'trips', 'ja': '旅行'});
+  String get citiesUnit => _t({'ko': '도시·지역', 'en': 'cities', 'ja': '都市・地域'});
+  String get photosUnit => _t({'ko': '사진', 'en': 'photos', 'ja': '写真'});
+  String get goOrganize => _t({
+    'ko': '정리모드에서 사진 고르기',
+    'en': 'Pick photos in Organize mode',
+    'ja': '整理モードで写真を選ぶ',
+  });
+  String get viewEmpty => _t({
+    'ko': '아직 보여줄 여행이 없어요.\n정리모드에서 앨범을 골라보세요.',
+    'en': 'No trips to show yet.\nPick albums in Organize mode.',
+    'ja': 'まだ旅行がありません。\n整理モードでアルバムを選んでください。',
+  });
+  String get folderComposition =>
+      _t({'ko': '폴더 구성', 'en': 'Folder layout', 'ja': 'フォルダ構成'});
+  String get resultPreview => _t({
+    'ko': '이렇게 정리돼요',
+    'en': 'Your trips will look like this',
+    'ja': 'こんなふうに整理されます',
+  });
+  String get travelTemplate =>
+      _t({'ko': '폴더 이름 틀', 'en': 'Folder name template', 'ja': 'フォルダ名の型'});
+  String get travelCustomName =>
+      _t({'ko': '직접 입력한 이름', 'en': 'Custom name', 'ja': '直接入力した名前'});
+  String get travelModePageHint => _t({
+    'ko':
+        '여행 기간을 정해두면 그 기간에 찍은 사진은 아래 폴더로 모여요. 이름은 직접 쓰거나 틀을 골라 자동으로 만들 수 있어요.',
+    'en':
+        'Set a trip period and photos from then collect into this folder. Type a name or pick a template.',
+    'ja': '旅行期間を決めると、その期間の写真がこのフォルダに集まります。名前は直接入力か型を選べます。',
+  });
+  String nightsDays(int n, int d) =>
+      _t({'ko': '$n박 $d일', 'en': '$n nights · $d days', 'ja': '$n泊$d日'});
+  String cityCountChip(int n) =>
+      _t({'ko': '도시 $n곳', 'en': '$n cities', 'ja': '都市$nか所'});
+  String photoCountChip(int n) =>
+      _t({'ko': '사진 $n장', 'en': '$n photos', 'ja': '写真$n枚'});
 }
