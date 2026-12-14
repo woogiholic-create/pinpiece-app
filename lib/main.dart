@@ -3153,82 +3153,255 @@ class _HomePageState extends State<HomePage> {
       final shown = _selectedCountry == null
           ? realCountries
           : realCountries.where((c) => c == _selectedCountry).toList();
-      final cards = <Widget>[];
-      for (var i = 0; i < shown.length; i++) {
-        final c = shown[i];
-        final photos = _visiblePhotos
-            .where((p) => p.countryOf(_folderLangCode, _fs) == c)
-            .toList();
-        final cities = <String>[];
-        for (final p in photos.where((p) => p.place != null)) {
-          final n = cityNameIn(p.place!.city, _s.lang);
-          if (!cities.contains(n)) cities.add(n);
-        }
-        cards.add(
-          GestureDetector(
+      // 첨부 사진 양식: 파스텔 그라데이션(보라/민트/하늘 교대) + 큰 대표 이모지
+      const gradients = [
+        [Color(0xFFD8C7F5), Color(0xFF9B7EDE)],
+        [Color(0xFFB8F1E0), Color(0xFF3EC6A7)],
+        [Color(0xFFBDE6FA), Color(0xFF4FA8E0)],
+      ];
+      const countryEmoji = {
+        '일본': '🌸',
+        'Japan': '🌸',
+        '日本': '🌸',
+        '스위스': '🏔️',
+        'Switzerland': '🏔️',
+        'スイス': '🏔️',
+        '그리스': '🏛️',
+        'Greece': '🏛️',
+        'ギリシャ': '🏛️',
+        '뉴질랜드': '🥝',
+        'New Zealand': '🥝',
+        'ニュージーランド': '🥝',
+        '한국': '🏯',
+        '대한민국': '🏯',
+        'South Korea': '🏯',
+        'Korea': '🏯',
+        '韓国': '🏯',
+        '프랑스': '🗼',
+        'France': '🗼',
+        'フランス': '🗼',
+        '이탈리아': '🍕',
+        'Italy': '🍕',
+        'イタリア': '🍕',
+        '스페인': '💃',
+        'Spain': '💃',
+        'スペイン': '💃',
+        '영국': '🎡',
+        'United Kingdom': '🎡',
+        'イギリス': '🎡',
+        '독일': '🏰',
+        'Germany': '🏰',
+        'ドイツ': '🏰',
+        '미국': '🗽',
+        'United States': '🗽',
+        'USA': '🗽',
+        'アメリカ': '🗽',
+        '중국': '🐼',
+        'China': '🐼',
+        '中国': '🐼',
+        '대만': '🧋',
+        'Taiwan': '🧋',
+        '台湾': '🧋',
+        '태국': '🐘',
+        'Thailand': '🐘',
+        'タイ': '🐘',
+        '베트남': '🍜',
+        'Vietnam': '🍜',
+        'ベトナム': '🍜',
+        '호주': '🦘',
+        'Australia': '🦘',
+        'オーストラリア': '🦘',
+        '캐나다': '🍁',
+        'Canada': '🍁',
+        'カナダ': '🍁',
+        '오스트리아': '🎻',
+        'Austria': '🎻',
+        'オーストリア': '🎻',
+        '체코': '🏰',
+        'Czechia': '🏰',
+        'チェコ': '🏰',
+        '네덜란드': '🌷',
+        'Netherlands': '🌷',
+        'オランダ': '🌷',
+        '포르투갈': '🚋',
+        'Portugal': '🚋',
+        'ポルトガル': '🚋',
+        '튀르키예': '🎈',
+        '터키': '🎈',
+        'Turkey': '🎈',
+        'Türkiye': '🎈',
+        'トルコ': '🎈',
+        '아이슬란드': '🌋',
+        'Iceland': '🌋',
+        'アイスランド': '🌋',
+        '노르웨이': '🌌',
+        'Norway': '🌌',
+        'ノルウェー': '🌌',
+        '핀란드': '🦌',
+        'Finland': '🦌',
+        'フィンランド': '🦌',
+        '인도네시아': '🌴',
+        'Indonesia': '🌴',
+        'インドネシア': '🌴',
+        '필리핀': '🏝️',
+        'Philippines': '🏝️',
+        'フィリピン': '🏝️',
+        '싱가포르': '🦁',
+        'Singapore': '🦁',
+        'シンガポール': '🦁',
+        '홍콩': '🌃',
+        'Hong Kong': '🌃',
+        '香港': '🌃',
+        '괌': '🏖️',
+        'Guam': '🏖️',
+        'グアム': '🏖️',
+        '하와이': '🌺',
+        'Hawaii': '🌺',
+        'ハワイ': '🌺',
+      };
+      String fmtDate(DateTime d) =>
+          '${d.year}.${d.month.toString().padLeft(2, '0')}.${d.day.toString().padLeft(2, '0')}';
+      return GridView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: wide ? 3 : 2,
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 12,
+          childAspectRatio: 0.72,
+        ),
+        itemCount: shown.length,
+        itemBuilder: (context, i) {
+          final c = shown[i];
+          final photos = _visiblePhotos
+              .where((p) => p.countryOf(_folderLangCode, _fs) == c)
+              .toList();
+          final cities = <String>[];
+          for (final p in photos.where((p) => p.place != null)) {
+            final n = cityNameIn(p.place!.city, _s.lang);
+            if (!cities.contains(n)) cities.add(n);
+          }
+          final dates =
+              photos.map((p) => p.takenAt).whereType<DateTime>().toList()
+                ..sort();
+          final period = dates.isEmpty
+              ? ''
+              : dates.first == dates.last
+              ? fmtDate(dates.first)
+              : '${fmtDate(dates.first)} ~ ${fmtDate(dates.last)}';
+          final flag = _flagForDisplay(c);
+          return GestureDetector(
             onTap: () {
               selectCountry(c);
               setState(() => _viewTab = 0);
             },
-            child: CustomPaint(
-              painter: _DashedBorderPainter(
-                color: i.isEven ? kTeal : kCoral,
-                radius: 24,
+            child: Container(
+              decoration: BoxDecoration(
+                color: kCard,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: kBorder),
               ),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 28),
-                decoration: BoxDecoration(
-                  color: kCard,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      _flagForDisplay(c).isEmpty ? '📍' : _flagForDisplay(c),
-                      style: const TextStyle(fontSize: 52),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: gradients[i % gradients.length],
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            countryEmoji[c] ?? (flag.isEmpty ? '📍' : flag),
+                            style: const TextStyle(fontSize: 64),
+                          ),
+                        ),
+                        Positioned(
+                          left: 10,
+                          bottom: 10,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              flag.isEmpty ? c : '$flag $c',
+                              style: const TextStyle(
+                                color: Color(0xFF263238),
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 10),
-                    Text(
-                      c,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 21,
-                      ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          cities.join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                period,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white54,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0E4D3A),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                _s.collectedCount(photos.length),
+                                style: const TextStyle(
+                                  color: Color(0xFF4ADE80),
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      cities.join(' · '),
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white70),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _s.collectedCount(photos.length),
-                      style: const TextStyle(color: Colors.white54),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
-          ),
-        );
-      }
-      if (wide) {
-        return GridView.count(
-          crossAxisCount: 2,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          crossAxisSpacing: 16,
-          mainAxisSpacing: 16,
-          childAspectRatio: 1.7,
-          children: cards,
-        );
-      }
-      return Column(
-        children: [
-          for (final card in cards) ...[card, const SizedBox(height: 16)],
-        ],
+          );
+        },
       );
     }
 
@@ -3658,7 +3831,6 @@ class _HomePageState extends State<HomePage> {
     }
     return '';
   }
-
 }
 
 /// 앨범 고르기: 표지 + 사진 수, 다중 선택, 핀치/슬라이더로 크기 조절
@@ -4158,36 +4330,4 @@ class _PhotoViewerPageState extends State<_PhotoViewerPage> {
       ),
     );
   }
-}
-
-/// 나라 스탬프 점선 테두리
-class _DashedBorderPainter extends CustomPainter {
-  final Color color;
-  final double radius;
-  const _DashedBorderPainter({required this.color, this.radius = 24});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5;
-    final path = Path()
-      ..addRRect(
-        RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(radius)),
-      );
-    const dash = 9.0;
-    const gap = 6.0;
-    for (final metric in path.computeMetrics()) {
-      var dist = 0.0;
-      while (dist < metric.length) {
-        canvas.drawPath(metric.extractPath(dist, dist + dash), paint);
-        dist += dash + gap;
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DashedBorderPainter old) =>
-      old.color != color || old.radius != radius;
 }
