@@ -9,6 +9,7 @@ import android.media.ExifInterface
 import android.provider.MediaStore
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
@@ -76,7 +77,12 @@ class MainActivity : FlutterActivity() {
             "readHead" -> async(result) {
                 readHead(Uri.parse(call.argument<String>("uri")), call.argument<Int>("maxBytes") ?: 524288)
             }
-            "thumbnail" -> async(result) { thumbnail(Uri.parse(call.argument<String>("uri"))) }
+            "thumbnail" -> async(result) {
+                thumbnail(
+                    Uri.parse(call.argument<String>("uri")),
+                    call.argument<Int>("size") ?: 480
+                )
+            }
             "ensureDir" -> async(result) {
                 ensureDir(
                     Uri.parse(call.argument<String>("treeUri")),
@@ -522,28 +528,68 @@ class MainActivity : FlutterActivity() {
         return ByteArray(0)
     }
 
-    private fun thumbnail(uri: Uri): String? {
+    /**
+     * 표시 크기에 맞는 해상도 단계 썸네일.
+     * size는 긴 변 목표 px (작은 타일 480, 그리드 900, 큰 카드 1600,
+     * 전체화면 2048). 단계별로 캐시 파일을 따로 둔다.
+     */
+    private fun thumbnail(uri: Uri, size: Int): String? {
+        val target = size.coerceIn(160, 2560)
         val dir = File(cacheDir, "thumbs").apply { mkdirs() }
-        val file = File(dir, uri.toString().hashCode().toString() + ".jpg")
+        val file = File(dir, uri.toString().hashCode().toString() + "_" + target + ".jpg")
         if (file.exists() && file.length() > 0) return file.absolutePath
         var bmp: Bitmap? = null
         if (Build.VERSION.SDK_INT >= 29) {
             try {
-                bmp = contentResolver.loadThumbnail(uri, Size(320, 320), null)
+                bmp = contentResolver.loadThumbnail(uri, Size(target, target), null)
             } catch (_: Exception) {
             }
         }
         if (bmp == null) {
             try {
-                contentResolver.openInputStream(uri)?.use { input ->
-                    val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
-                    bmp = BitmapFactory.decodeStream(input, null, opts)
+                // 원본 크기를 먼저 읽고 목표 해상도에 맞는 샘플링으로 디코딩
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, bounds)
+                }
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= target) {
+                    sample *= 2
+                }
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                bmp = contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, opts)
+                }
+                // EXIF 방향 보정 (loadThumbnail 경로는 시스템이 처리)
+                val src = bmp
+                if (src != null) {
+                    val orientation = try {
+                        contentResolver.openInputStream(uri)?.use {
+                            ExifInterface(it).getAttributeInt(
+                                ExifInterface.TAG_ORIENTATION,
+                                ExifInterface.ORIENTATION_NORMAL
+                            )
+                        } ?: ExifInterface.ORIENTATION_NORMAL
+                    } catch (_: Exception) {
+                        ExifInterface.ORIENTATION_NORMAL
+                    }
+                    val degrees = when (orientation) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                        else -> 0f
+                    }
+                    if (degrees != 0f) {
+                        val matrix = Matrix().apply { postRotate(degrees) }
+                        bmp = Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true)
+                    }
                 }
             } catch (_: Exception) {
             }
         }
         val b = bmp ?: return null
-        FileOutputStream(file).use { b.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+        val quality = if (target > 640) 90 else 85
+        FileOutputStream(file).use { b.compress(Bitmap.CompressFormat.JPEG, quality, it) }
         return file.absolutePath
     }
 

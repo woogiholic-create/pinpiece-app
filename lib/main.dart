@@ -150,6 +150,9 @@ class PhotoItem {
   String path;
   String uri;
   String? thumbPath;
+  /// 해상도 단계별 썸네일 파일 캐시 (키: 긴 변 px). 큰 카드/전체화면은
+  /// 고해상도를 따로 받아 저해상도를 늘려 쓰지 않는다.
+  final Map<int, String> sizedThumbs = {};
   final String name;
   final double? lat;
   final double? lng;
@@ -1491,7 +1494,7 @@ class _HomePageState extends State<HomePage> {
       }
       String? thumb;
       try {
-        thumb = await _saf.invokeMethod<String>('thumbnail', {'uri': uri});
+        thumb = await _saf.invokeMethod<String>('thumbnail', {'uri': uri, 'size': 480});
       } catch (_) {}
       final taken = (m['taken'] as num?)?.toInt() ?? 0;
       final modified = (m['modified'] as num?)?.toInt() ?? 0;
@@ -2171,20 +2174,18 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _thumbOf(PhotoItem p, {double iconSize = 40}) {
-    final file = p.thumbPath ?? (p.path.isNotEmpty ? p.path : null);
-    if (file != null) {
-      return Image.file(
-        File(file),
-        fit: BoxFit.cover,
-        cacheWidth: 400,
-        errorBuilder: (_, __, ___) => Container(color: p.sampleColor),
+  /// 표시 크기에 맞는 해상도로 사진을 보여준다.
+  /// [targetPx]는 긴 변 기준 목표 해상도(기기 픽셀). 작은 타일은 480,
+  /// 2열 그리드는 900, 큰 카드는 1600, 전체화면은 2048을 쓴다.
+  Widget _thumbOf(PhotoItem p,
+      {double iconSize = 40, int targetPx = 480, BoxFit fit = BoxFit.cover}) {
+    if (p.thumbPath == null && p.path.isEmpty && p.uri.isEmpty) {
+      return Container(
+        color: p.sampleColor,
+        child: Icon(p.sampleIcon, size: iconSize, color: Colors.white),
       );
     }
-    return Container(
-      color: p.sampleColor,
-      child: Icon(p.sampleIcon, size: iconSize, color: Colors.white),
-    );
+    return _PhotoImage(photo: p, targetPx: targetPx, fit: fit);
   }
 
   /// 폴더 이름 조각 칩: 선택 시 파란 배경 + 원형 순서 배지
@@ -2966,7 +2967,7 @@ class _HomePageState extends State<HomePage> {
                 SizedBox(
                   height: 215,
                   width: double.infinity,
-                  child: _thumbOf(cover, iconSize: 72),
+                  child: _thumbOf(cover, iconSize: 72, targetPx: 1600),
                 ),
                 Positioned(
                   top: 14,
@@ -3110,7 +3111,7 @@ class _HomePageState extends State<HomePage> {
         strings: _s,
         folderLangCode: _folderLangCode,
         isCover: _isCover(photos[i]),
-        thumb: _thumbOf(photos[i], iconSize: 72),
+        thumb: _thumbOf(photos[i], iconSize: 72, targetPx: 900),
         onTap: () => _openViewer(photos, i),
         onLongPress: () => _chooseCover(photos[i]),
       ),
@@ -3470,7 +3471,7 @@ class _HomePageState extends State<HomePage> {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        _thumbOf(p, iconSize: 72),
+                        _thumbOf(p, iconSize: 72, targetPx: 900),
                         if (p.place != null)
                           Positioned(
                             left: 10,
@@ -3956,7 +3957,7 @@ class _HomePageState extends State<HomePage> {
                         ),
                         alignment: Alignment.center,
                         child: stampPhoto != null
-                            ? SizedBox.expand(child: _thumbOf(stampPhoto))
+                            ? SizedBox.expand(child: _thumbOf(stampPhoto, targetPx: 1600))
                             : Text(
                                 countryEmoji[c] ?? (flag.isEmpty ? '📍' : flag),
                                 style: const TextStyle(fontSize: 72),
@@ -4803,6 +4804,74 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
   }
 }
 
+/// 해상도 단계별 사진 표시 위젯.
+/// 원본 파일 경로가 있으면 그 파일을 목표 해상도로 디코딩하고,
+/// SAF uri만 있으면 네이티브에서 목표 해상도 썸네일을 받아온다.
+/// 고해상도가 도착하기 전에는 작은 썸네일을 먼저 보여준다.
+class _PhotoImage extends StatefulWidget {
+  final PhotoItem photo;
+  final int targetPx;
+  final BoxFit fit;
+  const _PhotoImage(
+      {required this.photo, required this.targetPx, this.fit = BoxFit.cover});
+
+  @override
+  State<_PhotoImage> createState() => _PhotoImageState();
+}
+
+class _PhotoImageState extends State<_PhotoImage> {
+  @override
+  void initState() {
+    super.initState();
+    _ensure();
+  }
+
+  @override
+  void didUpdateWidget(_PhotoImage old) {
+    super.didUpdateWidget(old);
+    if (old.photo != widget.photo || old.targetPx != widget.targetPx) _ensure();
+  }
+
+  void _ensure() {
+    final p = widget.photo;
+    if (p.path.isNotEmpty) return; // 원본 파일은 디코딩 단계에서 축소
+    if (widget.targetPx <= 480) return; // 기본 썸네일로 충분
+    if (p.sizedThumbs.containsKey(widget.targetPx) || p.uri.isEmpty) return;
+    _saf.invokeMethod<String>('thumbnail',
+        {'uri': p.uri, 'size': widget.targetPx}).then((path) {
+      if (path != null) {
+        p.sizedThumbs[widget.targetPx] = path;
+        if (mounted) setState(() {});
+      }
+    }).catchError((_) => null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.photo;
+    // 목표 해상도 파일 > 그보다 큰 단계 > 기본 썸네일 > 원본 경로 순으로 선택
+    String? file = p.sizedThumbs[widget.targetPx];
+    if (file == null && p.sizedThumbs.isNotEmpty) {
+      final bigger = p.sizedThumbs.keys.where((k) => k > widget.targetPx);
+      if (bigger.isNotEmpty) file = p.sizedThumbs[bigger.first];
+    }
+    file ??= p.path.isNotEmpty ? p.path : p.thumbPath;
+    if (file == null) {
+      return Container(
+        color: p.sampleColor,
+        child: Icon(p.sampleIcon, size: 72, color: Colors.white),
+      );
+    }
+    return Image.file(
+      File(file),
+      fit: widget.fit,
+      cacheWidth: widget.targetPx,
+      gaplessPlayback: true,
+      errorBuilder: (_, __, ___) => Container(color: p.sampleColor),
+    );
+  }
+}
+
 class _AlbumCover extends StatefulWidget {
   final String coverUri;
   const _AlbumCover({required this.coverUri});
@@ -4818,7 +4887,7 @@ class _AlbumCoverState extends State<_AlbumCover> {
   void initState() {
     super.initState();
     _saf
-        .invokeMethod<String>('thumbnail', {'uri': widget.coverUri})
+        .invokeMethod<String>('thumbnail', {'uri': widget.coverUri, 'size': 640})
         .then((p) {
           if (mounted) setState(() => _path = p);
         })
@@ -4836,7 +4905,7 @@ class _AlbumCoverState extends State<_AlbumCover> {
     return Image.file(
       File(_path!),
       fit: BoxFit.cover,
-      cacheWidth: 400,
+      cacheWidth: 640,
       errorBuilder: (_, __, ___) => Container(color: kMint),
     );
   }
@@ -5081,20 +5150,14 @@ class _PhotoViewerPageState extends State<_PhotoViewerPage> {
             onPageChanged: (i) => setState(() => _index = i),
             itemBuilder: (_, i) {
               final p = widget.photos[i];
-              final file = p.thumbPath ?? (p.path.isNotEmpty ? p.path : null);
               return InteractiveViewer(
                 minScale: 1,
                 maxScale: 5,
                 child: Center(
-                  child: file != null
-                      ? Image.file(
-                          File(file),
-                          fit: BoxFit.contain,
-                          width: double.infinity,
-                          height: double.infinity,
-                          errorBuilder: (_, __, ___) => widget.thumbOf(p),
-                        )
-                      : SizedBox.expand(child: widget.thumbOf(p)),
+                  child: SizedBox.expand(
+                    child: _PhotoImage(
+                        photo: p, targetPx: 2048, fit: BoxFit.contain),
+                  ),
                 ),
               );
             },
