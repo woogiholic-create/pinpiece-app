@@ -9,25 +9,40 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'cities.dart';
+import 'flags.dart';
 import 'names.dart';
 import 'strings.dart';
+import 'world_map.dart';
 
 void main() => runApp(const TravelPhotoApp());
 
+// MVP 웹 초안 색감 (Park님이 마음에 들어 한 톤)
+const kTeal = Color(0xFF2FA8A0);
+const kTealDark = Color(0xFF1F7A73);
+const kMint = Color(0xFFE6F4F1);
+const kCream = Color(0xFFFFFBF5);
+const kCoral = Color(0xFFE86A92);
+const kAmber = Color(0xFFF2B84B);
+const kInk = Color(0xFF263238);
+
+const kHomeCountry = '한국';
+const kFreeLimit = 2000;
+
 class PhotoItem {
-  String path; // 파일 경로, '' 이면 샘플 또는 SAF 사진
-  String uri; // SAF content URI, '' 이면 없음
-  String? thumbPath; // SAF 사진 썸네일 캐시 경로
+  String path;
+  String uri;
+  String? thumbPath;
   final String name;
   final double? lat;
   final double? lng;
   final DateTime? takenAt;
-  CityInfo? place; // 자동 분류 또는 수동 배치 결과
+  CityInfo? place;
   final double? distanceKm;
-  CityInfo? recommended; // GPS 없을 때 추천 위치
-  String? tripLabel; // 예: 26.11 (여행 시작 연-월, 날짜 간격으로 자동 분리)
-  String? segmentDate; // 예: 26.11 또는 26.11.5 (날짜+나라 구조의 날짜 부분, null=날짜 미상)
+  CityInfo? recommended;
+  String? tripLabel;
+  String? segmentDate;
   String? recommendReason;
+  bool manualPick; // 직접 고른 사진은 국내여도 정리
   final Color sampleColor;
   final IconData sampleIcon;
 
@@ -41,12 +56,13 @@ class PhotoItem {
     this.takenAt,
     this.place,
     this.distanceKm,
+    this.manualPick = false,
     this.sampleColor = const Color(0xFFBFE3DD),
     this.sampleIcon = Icons.photo,
   });
 
   bool get hasGps => lat != null && lng != null;
-  // [lang]은 폴더명 언어 코드('ko'/'en'/'ja')
+  bool get isDomestic => place?.country == kHomeCountry;
   String countryOf(String lang, AppStrings fs) =>
       place == null ? fs.noLocation : countryNameIn(place!.country, lang);
   String cityOf(String lang, AppStrings fs) =>
@@ -57,7 +73,8 @@ double _haversineKm(double lat1, double lng1, double lat2, double lng2) {
   const r = 6371.0;
   final dLat = (lat2 - lat1) * math.pi / 180;
   final dLng = (lng2 - lng1) * math.pi / 180;
-  final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+  final a =
+      math.sin(dLat / 2) * math.sin(dLat / 2) +
       math.cos(lat1 * math.pi / 180) *
           math.cos(lat2 * math.pi / 180) *
           math.sin(dLng / 2) *
@@ -111,11 +128,24 @@ double? _dmsToDecimal(IfdTag? tag, IfdTag? refTag) {
 
 DateTime? _parseExifDate(String? s) {
   if (s == null || s.length < 19) return null;
-  final normalized = '${s.substring(0, 10).replaceAll(':', '-')}T${s.substring(11, 19)}';
+  final normalized =
+      '${s.substring(0, 10).replaceAll(':', '-')}T${s.substring(11, 19)}';
   return DateTime.tryParse(normalized);
 }
 
-/// 파일 앞부분만 읽어 EXIF 파싱 (대용량 사진도 빠르게)
+/// 파일 이름 속 날짜 (예: IMG_20261127_..., 2026-11-27, PXL_20261127)
+DateTime? _dateFromFilename(String name) {
+  final m = RegExp(r'(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})').firstMatch(name);
+  if (m == null) return null;
+  final y = int.parse(m.group(1)!);
+  final mo = int.parse(m.group(2)!);
+  final d = int.parse(m.group(3)!);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  final dt = DateTime(y, mo, d);
+  if (dt.month != mo || dt.day != d) return null;
+  return dt;
+}
+
 Future<List<int>> _readHead(String path, [int maxBytes = 512 * 1024]) async {
   final out = <int>[];
   await for (final chunk in File(path).openRead(0, maxBytes)) {
@@ -124,31 +154,44 @@ Future<List<int>> _readHead(String path, [int maxBytes = 512 * 1024]) async {
   return out;
 }
 
-Future<PhotoItem> _readPhotoFile(String path, String name) async {
+Future<PhotoItem> _readPhotoFile(
+  String path,
+  String name, {
+  bool manualPick = false,
+}) async {
   List<int> bytes = const [];
   try {
     bytes = await _readHead(path);
   } catch (_) {}
-  return _photoFromBytes(bytes, name, path: path);
+  return _photoFromBytes(bytes, name, path: path, manualPick: manualPick);
 }
 
-Future<PhotoItem> _photoFromBytes(List<int> bytes, String name,
-    {String path = '',
-    String uri = '',
-    String? thumbPath,
-    DateTime? fallbackDate,
-    double? nativeLat,
-    double? nativeLng,
-    String? nativeDate}) async {
+Future<PhotoItem> _photoFromBytes(
+  List<int> bytes,
+  String name, {
+  String path = '',
+  String uri = '',
+  String? thumbPath,
+  DateTime? fallbackDate,
+  double? nativeLat,
+  double? nativeLng,
+  String? nativeDate,
+  bool manualPick = false,
+}) async {
   double? lat = nativeLat;
   double? lng = nativeLng;
   DateTime? takenAt = _parseExifDate(nativeDate);
   if (lat == null || takenAt == null) {
     try {
       final tags = await readExifFromBytes(bytes);
-      lat ??= _dmsToDecimal(tags['GPS GPSLatitude'], tags['GPS GPSLatitudeRef']);
-      lng ??=
-          _dmsToDecimal(tags['GPS GPSLongitude'], tags['GPS GPSLongitudeRef']);
+      lat ??= _dmsToDecimal(
+        tags['GPS GPSLatitude'],
+        tags['GPS GPSLatitudeRef'],
+      );
+      lng ??= _dmsToDecimal(
+        tags['GPS GPSLongitude'],
+        tags['GPS GPSLongitudeRef'],
+      );
       takenAt ??= _parseExifDate(
         tags['EXIF DateTimeOriginal']?.printable ??
             tags['Image DateTime']?.printable,
@@ -158,6 +201,15 @@ Future<PhotoItem> _photoFromBytes(List<int> bytes, String name,
   if (lat == 0 && lng == 0) {
     lat = null;
     lng = null;
+  }
+  // 촬영 시각 기준. 파일 이름 날짜가 다르면 파일 이름 날짜를 따른다.
+  final nameDate = _dateFromFilename(name);
+  if (nameDate != null &&
+      (takenAt == null ||
+          takenAt.year != nameDate.year ||
+          takenAt.month != nameDate.month ||
+          takenAt.day != nameDate.day)) {
+    takenAt = nameDate;
   }
   CityInfo? place;
   double? km;
@@ -176,15 +228,15 @@ Future<PhotoItem> _photoFromBytes(List<int> bytes, String name,
     takenAt: takenAt ?? fallbackDate,
     place: place,
     distanceKm: km,
+    manualPick: manualPick,
   );
 }
 
-/// GPS 없는 사진 위치 추천: 1) 파일명에 도시/나라명 2) 촬영시간이 가까운 GPS 사진
+/// GPS 없는 사진 추천: 파일명 도시명 → 촬영시간이 가까운 GPS 사진
 void computeRecommendations(List<PhotoItem> photos) {
   final withGps = photos.where((p) => p.hasGps && p.place != null).toList();
   for (final p in photos) {
     if (p.place != null) continue;
-    // 파일명 단서
     for (final c in kCities) {
       if (p.name.contains(c.city)) {
         p.recommended = c;
@@ -193,7 +245,6 @@ void computeRecommendations(List<PhotoItem> photos) {
       }
     }
     if (p.recommended != null) continue;
-    // 촬영시간 단서 (72시간 이내 가장 가까운 GPS 사진)
     if (p.takenAt != null && withGps.isNotEmpty) {
       PhotoItem? best;
       Duration? bestDiff;
@@ -207,8 +258,7 @@ void computeRecommendations(List<PhotoItem> photos) {
       }
       if (best != null && bestDiff != null && bestDiff.inHours <= 72) {
         p.recommended = best.place;
-        p.recommendReason =
-            '촬영시간이 가까운 사진 (${bestDiff.inHours}시간 차이)';
+        p.recommendReason = '촬영시간이 가까운 사진 (${bestDiff.inHours}시간 차이)';
       }
     }
   }
@@ -216,23 +266,112 @@ void computeRecommendations(List<PhotoItem> photos) {
 
 List<PhotoItem> _samplePhotos() {
   final samples = <(String, double, double, Color, IconData, DateTime?)>[
-    ('퀸스타운 호수.jpg', -45.0312, 168.6626, const Color(0xFFA8D8EA), Icons.landscape, DateTime(2026, 11, 30)),
-    ('와나카 나무.jpg', -44.7032, 169.1321, const Color(0xFFB8E6C8), Icons.park, DateTime(2026, 12, 1)),
-    ('테카포 별.jpg', -44.0047, 170.4776, const Color(0xFFC3B2E8), Icons.nightlight_round, DateTime(2026, 11, 29)),
-    ('오클랜드 항구.jpg', -36.8485, 174.7633, const Color(0xFF9FD8D0), Icons.sailing, DateTime(2026, 11, 27)),
-    ('그린델발트.jpg', 46.6244, 8.0414, const Color(0xFFBFE3B4), Icons.terrain, DateTime(2026, 2, 25)),
-    ('체르마트 마터호른.jpg', 46.0207, 7.7491, const Color(0xFFD6EAF8), Icons.filter_hdr, DateTime(2026, 3, 2)),
-    ('제네바 호수.jpg', 46.2044, 6.1432, const Color(0xFFAED6F1), Icons.waves, DateTime(2026, 3, 5)),
-    ('산토리니 이아.jpg', 36.4618, 25.3753, const Color(0xFFF9D5E5), Icons.wb_sunny, DateTime(2026, 1, 10)),
-    ('아테네 아크로폴리스.jpg', 37.9715, 23.7267, const Color(0xFFFDEBD0), Icons.account_balance, DateTime(2026, 12, 20)),
-    ('교토 골목.jpg', 35.0116, 135.7681, const Color(0xFFF5CBA7), Icons.temple_buddhist, DateTime(2026, 4, 3)),
-    ('도쿄 타워.jpg', 35.6586, 139.7454, const Color(0xFFFADBD8), Icons.location_city, DateTime(2026, 4, 6)),
-    ('서울 한강.jpg', 37.5285, 126.9327, const Color(0xFFD5F5E3), Icons.landscape, DateTime(2026, 5, 10)),
+    (
+      '퀸스타운 호수.jpg',
+      -45.0312,
+      168.6626,
+      const Color(0xFFA8D8EA),
+      Icons.landscape,
+      DateTime(2026, 11, 30),
+    ),
+    (
+      '와나카 나무.jpg',
+      -44.7032,
+      169.1321,
+      const Color(0xFFB8E6C8),
+      Icons.park,
+      DateTime(2026, 12, 1),
+    ),
+    (
+      '테카포 별.jpg',
+      -44.0047,
+      170.4776,
+      const Color(0xFFC3B2E8),
+      Icons.nightlight_round,
+      DateTime(2026, 11, 29),
+    ),
+    (
+      '오클랜드 항구.jpg',
+      -36.8485,
+      174.7633,
+      const Color(0xFF9FD8D0),
+      Icons.sailing,
+      DateTime(2026, 11, 27),
+    ),
+    (
+      '그린델발트.jpg',
+      46.6244,
+      8.0414,
+      const Color(0xFFBFE3B4),
+      Icons.terrain,
+      DateTime(2026, 2, 25),
+    ),
+    (
+      '체르마트 마터호른.jpg',
+      46.0207,
+      7.7491,
+      const Color(0xFFD6EAF8),
+      Icons.filter_hdr,
+      DateTime(2026, 3, 2),
+    ),
+    (
+      '제네바 호수.jpg',
+      46.2044,
+      6.1432,
+      const Color(0xFFAED6F1),
+      Icons.waves,
+      DateTime(2026, 3, 5),
+    ),
+    (
+      '산토리니 이아.jpg',
+      36.4618,
+      25.3753,
+      const Color(0xFFF9D5E5),
+      Icons.wb_sunny,
+      DateTime(2026, 1, 10),
+    ),
+    (
+      '아테네 아크로폴리스.jpg',
+      37.9715,
+      23.7267,
+      const Color(0xFFFDEBD0),
+      Icons.account_balance,
+      DateTime(2026, 12, 20),
+    ),
+    (
+      '교토 골목.jpg',
+      35.0116,
+      135.7681,
+      const Color(0xFFF5CBA7),
+      Icons.temple_buddhist,
+      DateTime(2026, 4, 3),
+    ),
+    (
+      '도쿄 타워.jpg',
+      35.6586,
+      139.7454,
+      const Color(0xFFFADBD8),
+      Icons.location_city,
+      DateTime(2026, 4, 6),
+    ),
+    (
+      '서울 한강.jpg',
+      37.5285,
+      126.9327,
+      const Color(0xFFD5F5E3),
+      Icons.landscape,
+      DateTime(2026, 5, 10),
+    ),
     ('스크린샷.png', 0, 0, const Color(0xFFEAEDED), Icons.screenshot_monitor, null),
   ];
   final items = samples.map((s) {
     if (s.$2 == 0 && s.$3 == 0) {
-      return PhotoItem(path: '', name: s.$1, sampleColor: s.$4, sampleIcon: s.$5);
+      return PhotoItem(
+        path: '',
+        name: s.$1,
+        sampleColor: s.$4,
+        sampleIcon: s.$5,
+      );
     }
     final near = nearestCity(s.$2, s.$3);
     return PhotoItem(
@@ -257,12 +396,27 @@ class TravelPhotoApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: '여행사진 정리',
+      title: 'PinPiece',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2FA8A0)),
-        scaffoldBackgroundColor: const Color(0xFFFFFBF5),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: kTeal,
+          surface: kCream,
+          primary: kTealDark,
+        ),
+        scaffoldBackgroundColor: kCream,
+        appBarTheme: const AppBarTheme(
+          backgroundColor: kCream,
+          foregroundColor: kInk,
+          elevation: 0,
+        ),
+        chipTheme: ChipThemeData(
+          selectedColor: const Color(0xFFCDEAE4),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+        ),
       ),
       home: const HomePage(),
     );
@@ -271,14 +425,16 @@ class TravelPhotoApp extends StatelessWidget {
 
 enum OrganizeMode { copy, move }
 
-/// 분류 구조: 나라 > 날짜 / 날짜+나라
-enum StructureMode { countryFirst, dateFirst }
-
-/// 폴더명 언어: UI 언어 따름 / 한국어 / English / 日本語
 enum FolderLang { followUi, ko, en, ja }
 
-/// 분류 깊이: 나라까지만(기본) / 나라 > 도시
 enum DepthMode { countryOnly, countryCity }
+
+enum PeriodMode { all, last7, last30, custom }
+
+enum DestChoice { appFolder, pickedFolder }
+
+/// 폴더 이름 조각
+enum NamePart { date, flag, country, city }
 
 const _saf = MethodChannel('pinpiece/saf');
 
@@ -292,71 +448,100 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final _picker = ImagePicker();
   List<PhotoItem> _photos = [];
-  String? _selectedCountry;
+  String? _selectedCountry; // 폴더명 언어 표기
+  String? _focusIso;
   bool _busy = false;
   bool _isSample = false;
-  String? _sourceFolder;
-  String? _sourceTreeUri; // SAF 지정 폴더 (영구 권한 저장됨)
-  String? _savedTreeUri; // 이전에 허용한 폴더
-  String? _savedTreeName;
   OrganizeMode _mode = OrganizeMode.copy;
-  StructureMode _structure = StructureMode.countryFirst;
   FolderLang _folderLang = FolderLang.followUi;
-  DepthMode _depth = DepthMode.countryOnly; // 기본: 나라까지만
-
-  /// 실제 폴더명 언어 코드
-  String get _folderLangCode => switch (_folderLang) {
-        FolderLang.followUi => _s.lang,
-        FolderLang.ko => 'ko',
-        FolderLang.en => 'en',
-        FolderLang.ja => 'ja',
-      };
-
-  /// 폴더명 언어 기준 문자열 (루트 폴더명·위치 없음 등)
-  AppStrings get _fs => AppStrings(_folderLangCode);
-  // 대표사진: 키 '나라' / '나라/여행' / '나라/여행/도시' → 사진 경로(샘플은 이름)
-  final Map<String, String> _covers = {};
-  // 심정 메모: 키 '나라/여행' / '나라/여행/도시' / 'photo:파일명' → 메모
-  final Map<String, String> _memos = {};
+  DepthMode _depth = DepthMode.countryOnly;
+  PeriodMode _periodMode = PeriodMode.all;
+  DateTimeRange? _customPeriod;
+  bool _includeDomestic = false;
   bool _showRoute = false;
-  // 기간 필터: null=전체, 아니면 시작~종료 구간만 분류 대상
-  DateTimeRange? _period;
-  String _periodLabel = '전체 기간';
+  List<NamePart> _nameParts = [NamePart.date, NamePart.flag, NamePart.country];
+  bool _nestInCountry = false;
+  DestChoice _destChoice = DestChoice.appFolder;
+  String? _destTreeUri;
+  String? _destTreeName;
+  List<String> _selectedAlbumIds = [];
+  final Map<String, String> _covers = {};
+  final Map<String, String> _memos = {};
+  int _organizedCount = 0;
+  bool _lifetimeOwned = false;
+  // 여행 모드
+  DateTimeRange? _travelPeriod;
+  String _travelFolderName = '';
+  final List<String> _logs = [];
+  AppStrings _s = const AppStrings('ko');
 
-  List<PhotoItem> get _visiblePhotos {
-    if (_period == null) return _photos;
-    final start = DateTime(_period!.start.year, _period!.start.month, _period!.start.day);
-    final end = DateTime(_period!.end.year, _period!.end.month, _period!.end.day, 23, 59, 59);
+  String get _folderLangCode => switch (_folderLang) {
+    FolderLang.followUi => _s.lang,
+    FolderLang.ko => 'ko',
+    FolderLang.en => 'en',
+    FolderLang.ja => 'ja',
+  };
+  AppStrings get _fs => AppStrings(_folderLangCode);
+
+  void _log(String msg) {
+    _logs.add('${DateTime.now().toIso8601String()} $msg');
+    if (_logs.length > 200) _logs.removeAt(0);
+  }
+
+  DateTimeRange? get _period {
+    final now = DateTime.now();
+    return switch (_periodMode) {
+      PeriodMode.all => null,
+      PeriodMode.last7 => DateTimeRange(
+        start: now.subtract(const Duration(days: 7)),
+        end: now,
+      ),
+      PeriodMode.last30 => DateTimeRange(
+        start: DateTime(now.year, now.month - 1, now.day),
+        end: now,
+      ),
+      PeriodMode.custom => _customPeriod,
+    };
+  }
+
+  List<PhotoItem> get _periodPhotos {
+    final period = _period;
+    if (period == null) return _photos;
+    final start = DateTime(
+      period.start.year,
+      period.start.month,
+      period.start.day,
+    );
+    final end = DateTime(
+      period.end.year,
+      period.end.month,
+      period.end.day,
+      23,
+      59,
+      59,
+    );
     return _photos
-        .where((p) => p.takenAt != null && !p.takenAt!.isBefore(start) && !p.takenAt!.isAfter(end))
+        .where(
+          (p) =>
+              p.takenAt != null &&
+              !p.takenAt!.isBefore(start) &&
+              !p.takenAt!.isAfter(end),
+        )
         .toList();
   }
 
-  Future<void> _pickPeriod() async {
-    final now = DateTime.now();
-    final picked = await showDateRangePicker(
-      context: context,
-      firstDate: DateTime(2000),
-      lastDate: now,
-      initialDateRange: _period,
-      helpText: '분류할 기간 선택',
-    );
-    if (picked != null) {
-      setState(() {
-        _period = picked;
-        _periodLabel =
-            '${picked.start.year}-${picked.start.month.toString().padLeft(2, '0')}-${picked.start.day.toString().padLeft(2, '0')} ~ '
-            '${picked.end.year}-${picked.end.month.toString().padLeft(2, '0')}-${picked.end.day.toString().padLeft(2, '0')}';
-      });
-    }
-  }
-  AppStrings _s = const AppStrings('ko');
+  /// 국내 사진은 기본 제외 (직접 고른 사진·옵션 켠 경우 포함)
+  List<PhotoItem> get _visiblePhotos => _periodPhotos
+      .where((p) => _includeDomestic || p.manualPick || !p.isDomestic)
+      .toList();
+
+  int get _domesticExcluded => _periodPhotos.length - _visiblePhotos.length;
 
   @override
   void initState() {
     super.initState();
-    _loadSavedFolder();
     _loadSettings();
+    _loadDestFolder();
   }
 
   Future<File> _settingsFile() async =>
@@ -374,64 +559,140 @@ class _HomePageState extends State<HomePage> {
           _s = AppStrings(ui);
         }
         _folderLang = FolderLang.values.firstWhere(
-            (e) => e.name == m['folderLang'],
-            orElse: () => FolderLang.followUi);
-        _depth = DepthMode.values.firstWhere((e) => e.name == m['depth'],
-            orElse: () => DepthMode.countryOnly);
-        _structure = StructureMode.values.firstWhere(
-            (e) => e.name == m['structure'],
-            orElse: () => StructureMode.countryFirst);
+          (e) => e.name == m['folderLang'],
+          orElse: () => FolderLang.followUi,
+        );
+        _depth = DepthMode.values.firstWhere(
+          (e) => e.name == m['depth'],
+          orElse: () => DepthMode.countryOnly,
+        );
+        _includeDomestic = m['includeDomestic'] == true;
+        _showRoute = m['showRoute'] == true;
+        _mode = OrganizeMode.values.firstWhere(
+          (e) => e.name == m['mode'],
+          orElse: () => OrganizeMode.copy,
+        );
+        _destChoice = DestChoice.values.firstWhere(
+          (e) => e.name == m['destChoice'],
+          orElse: () => DestChoice.appFolder,
+        );
+        _periodMode = PeriodMode.values.firstWhere(
+          (e) => e.name == m['periodMode'],
+          orElse: () => PeriodMode.all,
+        );
+        if (m['customStart'] != null && m['customEnd'] != null) {
+          _customPeriod = DateTimeRange(
+            start: DateTime.parse(m['customStart'] as String),
+            end: DateTime.parse(m['customEnd'] as String),
+          );
+        }
+        _selectedAlbumIds =
+            (m['albumIds'] as List?)?.map((e) => e.toString()).toList() ?? [];
+        final parts = (m['nameParts'] as List?)
+            ?.map((e) => NamePart.values.where((p) => p.name == e).firstOrNull)
+            .whereType<NamePart>()
+            .toList();
+        if (parts != null && parts.isNotEmpty) {
+          _nameParts = parts;
+          _nestInCountry = m['nestInCountry'] == true;
+        } else if (m['structure'] == 'countryFirst') {
+          _nameParts = [NamePart.date];
+          _nestInCountry = true;
+        } else if (m['structure'] == 'dateFirst') {
+          _nameParts = [NamePart.date, NamePart.country];
+          _nestInCountry = false;
+        }
+        _covers.addAll(
+          (m['covers'] as Map?)?.map(
+                (k, v) => MapEntry(k.toString(), v.toString()),
+              ) ??
+              {},
+        );
+        _memos.addAll(
+          (m['memos'] as Map?)?.map(
+                (k, v) => MapEntry(k.toString(), v.toString()),
+              ) ??
+              {},
+        );
+        _organizedCount = (m['organizedCount'] as num?)?.toInt() ?? 0;
+        _lifetimeOwned = m['lifetimeOwned'] == true;
+        if (m['travelStart'] != null && m['travelEnd'] != null) {
+          _travelPeriod = DateTimeRange(
+            start: DateTime.parse(m['travelStart'] as String),
+            end: DateTime.parse(m['travelEnd'] as String),
+          );
+          _travelFolderName = m['travelFolderName'] as String? ?? '';
+        }
       });
-    } catch (_) {}
+    } catch (e) {
+      _log('설정 불러오기 실패: $e');
+    }
   }
 
   Future<void> _saveSettings() async {
     try {
       final f = await _settingsFile();
-      await f.writeAsString(jsonEncode({
-        'uiLang': _s.lang,
-        'folderLang': _folderLang.name,
-        'depth': _depth.name,
-        'structure': _structure.name,
-      }));
-    } catch (_) {}
+      await f.writeAsString(
+        jsonEncode({
+          'uiLang': _s.lang,
+          'folderLang': _folderLang.name,
+          'depth': _depth.name,
+          'includeDomestic': _includeDomestic,
+          'showRoute': _showRoute,
+          'mode': _mode.name,
+          'destChoice': _destChoice.name,
+          'periodMode': _periodMode.name,
+          'customStart': _customPeriod?.start.toIso8601String(),
+          'customEnd': _customPeriod?.end.toIso8601String(),
+          'albumIds': _selectedAlbumIds,
+          'nameParts': _nameParts.map((p) => p.name).toList(),
+          'nestInCountry': _nestInCountry,
+          'covers': _covers,
+          'memos': _memos,
+          'organizedCount': _organizedCount,
+          'lifetimeOwned': _lifetimeOwned,
+          'travelStart': _travelPeriod?.start.toIso8601String(),
+          'travelEnd': _travelPeriod?.end.toIso8601String(),
+          'travelFolderName': _travelFolderName,
+        }),
+      );
+    } catch (e) {
+      _log('설정 저장 실패: $e');
+    }
   }
 
-  Future<void> _loadSavedFolder() async {
+  Future<void> _loadDestFolder() async {
     try {
-      final saved = await _saf.invokeMapMethod<String, dynamic>('savedFolder');
+      final saved = await _saf.invokeMapMethod<String, dynamic>(
+        'savedDestFolder',
+      );
       if (saved != null && mounted) {
         setState(() {
-          _savedTreeUri = saved['treeUri'] as String?;
-          _savedTreeName = saved['name'] as String?;
+          _destTreeUri = saved['treeUri'] as String?;
+          _destTreeName = saved['name'] as String?;
         });
       }
     } catch (_) {}
   }
 
-  void _setPhotos(List<PhotoItem> items,
-      {required bool sample, String? folder, String? treeUri}) {
+  void _setPhotos(List<PhotoItem> items, {required bool sample}) {
     computeRecommendations(items);
     _assignTrips(items);
     setState(() {
       _photos = items;
       _isSample = sample;
-      _sourceFolder = folder;
-      _sourceTreeUri = treeUri;
       _selectedCountry = null;
+      _focusIso = null;
     });
+    _log('사진 ${items.length}장 불러옴 (샘플=$sample)');
   }
 
-  /// 여행 묶음: 날짜 간격 21일 초과면 다른 여행 (나라가 바뀌어도 이어지면 한 여행).
-  /// 예: 스위스 2월 말~3월 초 연속 여행은 한 묶음 → 26.2_스위스 한 폴더로 머지.
-  /// 같은 나라를 1월과 12월에 따로 다녀오면 별도 묶음 → 26.1_그리스 / 26.12_그리스.
+  /// 여행 묶음: 날짜 간격 21일 초과면 다른 여행. 이어진 여행은 한 폴더로 합침.
   void _assignTrips(List<PhotoItem> items) {
-    String ym(DateTime d) =>
-        '${d.year % 100}.${d.month}';
+    String ym(DateTime d) => '${d.year % 100}.${d.month}';
     final placed = items.where((p) => p.place != null).toList();
     final dated = placed.where((p) => p.takenAt != null).toList()
       ..sort((a, b) => a.takenAt!.compareTo(b.takenAt!));
-    // 여행 id 부여
     final tripOf = <PhotoItem, int>{};
     var tripId = -1;
     DateTime? prev;
@@ -440,14 +701,12 @@ class _HomePageState extends State<HomePage> {
       tripOf[p] = tripId;
       prev = p.takenAt;
     }
-    // (여행, 나라) 구간 시작일
     final segStart = <String, DateTime>{};
     for (final p in dated) {
       final key = '${tripOf[p]}/${p.place!.country}';
       final cur = segStart[key];
       if (cur == null || p.takenAt!.isBefore(cur)) segStart[key] = p.takenAt!;
     }
-    // 같은 라벨 구간이 둘 이상이면 시작일 표기로 구분
     final labelCount = <String, int>{};
     segStart.forEach((key, d) {
       final country = key.split('/').sublist(1).join('/');
@@ -458,25 +717,24 @@ class _HomePageState extends State<HomePage> {
       final d = segStart['${tripOf[p]}/${p.place!.country}']!;
       p.tripLabel = ym(d);
       final label = '${ym(d)}_${p.place!.country}';
-      p.segmentDate =
-          (labelCount[label] ?? 0) > 1 ? '${ym(d)}.${d.day}' : ym(d);
+      p.segmentDate = (labelCount[label] ?? 0) > 1
+          ? '${ym(d)}.${d.day}'
+          : ym(d);
     }
-    // 날짜 없는 사진: 같은 도시 구간 우선, 없으면 같은 나라 첫 구간, 없으면 날짜 미상
     for (final p in placed.where((p) => p.takenAt == null)) {
       final sameCity = dated.where(
-          (q) => q.place!.city == p.place!.city && q.place!.country == p.place!.country);
-      final sameCountry =
-          dated.where((q) => q.place!.country == p.place!.country);
+        (q) =>
+            q.place!.city == p.place!.city &&
+            q.place!.country == p.place!.country,
+      );
+      final sameCountry = dated.where(
+        (q) => q.place!.country == p.place!.country,
+      );
       final ref = sameCity.isNotEmpty
           ? sameCity.first
           : (sameCountry.isNotEmpty ? sameCountry.first : null);
-      if (ref != null) {
-        p.tripLabel = ref.tripLabel;
-        p.segmentDate = ref.segmentDate;
-      } else {
-        p.tripLabel = null;
-        p.segmentDate = null;
-      }
+      p.tripLabel = ref?.tripLabel;
+      p.segmentDate = ref?.segmentDate;
     }
   }
 
@@ -486,7 +744,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _chooseCover(PhotoItem photo) async {
     if (photo.place == null) {
-      _toast('위치가 분류된 사진만 대표사진으로 지정할 수 있어요.');
+      _toast(_s.coverNeedsPlace);
       return;
     }
     final country = photo.countryOf(_folderLangCode, _fs);
@@ -495,31 +753,43 @@ class _HomePageState extends State<HomePage> {
     final chosen = await showModalBottomSheet<String>(
       context: context,
       builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Padding(
-            padding: EdgeInsets.all(16),
-            child: Text('⭐ 대표사진으로 지정',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
-          ),
-          ListTile(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                _s.setCover,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 17,
+                ),
+              ),
+            ),
+            ListTile(
               leading: const Icon(Icons.flag_outlined),
-              title: Text('$country 나라 대표사진'),
-              onTap: () => Navigator.pop(ctx, country)),
-          ListTile(
+              title: Text(country),
+              onTap: () => Navigator.pop(ctx, country),
+            ),
+            ListTile(
               leading: const Icon(Icons.flight_takeoff),
-              title: Text('$trip 대표사진'),
-              onTap: () => Navigator.pop(ctx, '$country/$trip')),
-          ListTile(
+              title: Text('$country $trip'),
+              onTap: () => Navigator.pop(ctx, '$country/$trip'),
+            ),
+            ListTile(
               leading: const Icon(Icons.place_outlined),
-              title: Text('$city 도시 대표사진'),
-              onTap: () => Navigator.pop(ctx, '$country/$trip/$city')),
-          const Divider(),
-          ListTile(
+              title: Text(city),
+              onTap: () => Navigator.pop(ctx, '$country/$trip/$city'),
+            ),
+            const Divider(),
+            ListTile(
               leading: const Icon(Icons.edit_note),
-              title: const Text('이 사진에 심정 메모 남기기'),
-              onTap: () => Navigator.pop(ctx, 'memo')),
-          const SizedBox(height: 8),
-        ]),
+              title: Text(_s.photoMemo),
+              onTap: () => Navigator.pop(ctx, 'memo'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
       ),
     );
     if (chosen == 'memo') {
@@ -528,7 +798,8 @@ class _HomePageState extends State<HomePage> {
     }
     if (chosen != null) {
       setState(() => _covers[chosen] = _coverKeyOf(photo));
-      _toast('⭐ $chosen 대표사진으로 지정했어요');
+      _saveSettings();
+      _toast('⭐ $chosen');
     }
   }
 
@@ -541,14 +812,20 @@ class _HomePageState extends State<HomePage> {
         content: TextField(
           controller: controller,
           maxLines: 4,
-          decoration: const InputDecoration(
-              hintText: '그때의 심정을 적어보세요', border: OutlineInputBorder()),
+          decoration: InputDecoration(
+            hintText: _s.memoHint,
+            border: const OutlineInputBorder(),
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(_s.cancel),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, controller.text),
-              child: const Text('저장')),
+            onPressed: () => Navigator.pop(ctx, controller.text),
+            child: Text(_s.save),
+          ),
         ],
       ),
     );
@@ -560,152 +837,189 @@ class _HomePageState extends State<HomePage> {
           _memos[key] = saved.trim();
         }
       });
+      _saveSettings();
     }
   }
 
-  /// 여행 안 도시들을 첫 촬영일 순으로 이은 이동 경로
   String _routeOf(Map<String, List<PhotoItem>> cities) {
-    final entries = cities.entries.toList()
-      ..sort((a, b) {
-        DateTime firstOf(List<PhotoItem> l) => l
-            .map((p) => p.takenAt)
-            .whereType<DateTime>()
-            .fold(DateTime(9999), (x, y) => x.isBefore(y) ? x : y);
-        return firstOf(a.value).compareTo(firstOf(b.value));
-      });
-    // 나라까지만 분류면 도시 키가 비어 있어 사진에서 도시명을 뽑는다
     final names = <String>[];
-    for (final e in entries) {
-      if (e.key.isNotEmpty) {
-        names.add(e.key);
-      } else {
-        final sorted = [...e.value]
-          ..sort((a, b) => (a.takenAt ?? DateTime(9999))
-              .compareTo(b.takenAt ?? DateTime(9999)));
-        for (final photo in sorted) {
-          final name = photo.cityOf(_folderLangCode, _fs);
-          if (!names.contains(name)) names.add(name);
-        }
-      }
+    final all = cities.values.expand((l) => l).toList()
+      ..sort(
+        (a, b) => (a.takenAt ?? DateTime(9999)).compareTo(
+          b.takenAt ?? DateTime(9999),
+        ),
+      );
+    for (final photo in all) {
+      final name = photo.cityOf(_folderLangCode, _fs);
+      if (!names.contains(name)) names.add(name);
     }
     return names.join(' → ');
   }
 
-  /// 사진 GPS를 읽으려면 ACCESS_MEDIA_LOCATION 권한이 필요해요.
-  /// 없으면 이유를 짧게 안내하고 시스템 권한 창을 띄웁니다.
-  Future<void> _ensureMediaLocation() async {
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  /// 사진 접근 + 위치 권한. 한 번 허용하면 다시 묻지 않음.
+  Future<bool> _ensureAccess() async {
     try {
-      final has = await _saf.invokeMethod<bool>('hasMediaLocation') ?? true;
-      if (has || !mounted) return;
-      final go = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(_s.mediaLocationTitle),
-          content: Text(_s.mediaLocationBody),
-          actions: [
-            TextButton(
+      final hasPhoto = await _saf.invokeMethod<bool>('hasPhotoAccess') ?? true;
+      if (!hasPhoto) {
+        final granted =
+            await _saf.invokeMethod<bool>('ensurePhotoAccess') ?? false;
+        if (!granted) {
+          _toast(_s.photoAccessDenied);
+          return false;
+        }
+      }
+      final hasLoc = await _saf.invokeMethod<bool>('hasMediaLocation') ?? true;
+      if (!hasLoc && mounted) {
+        final go = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(_s.mediaLocationTitle),
+            content: Text(_s.mediaLocationBody),
+            actions: [
+              TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
-                child: Text(_s.later)),
-            FilledButton(
+                child: Text(_s.later),
+              ),
+              FilledButton(
                 onPressed: () => Navigator.pop(ctx, true),
-                child: Text(_s.allow)),
-          ],
-        ),
-      );
-      if (go != true) {
-        _toast(_s.mediaLocationDenied);
+                child: Text(_s.allow),
+              ),
+            ],
+          ),
+        );
+        if (go == true) {
+          final granted =
+              await _saf.invokeMethod<bool>('ensureMediaLocation') ?? false;
+          if (!granted) _toast(_s.mediaLocationDenied);
+        } else {
+          _toast(_s.mediaLocationDenied);
+        }
+      }
+      return true;
+    } catch (e) {
+      _log('권한 확인 실패: $e');
+      return true;
+    }
+  }
+
+  Future<void> _pickAlbums() async {
+    if (!await _ensureAccess()) return;
+    setState(() => _busy = true);
+    try {
+      final raw = await _saf.invokeListMethod<dynamic>('listAlbums');
+      if (!mounted) return;
+      final albums = (raw ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      if (albums.isEmpty) {
+        _toast(_s.noAlbums);
         return;
       }
-      final granted =
-          await _saf.invokeMethod<bool>('ensureMediaLocation') ?? false;
-      if (!granted) _toast(_s.mediaLocationDenied);
-    } catch (_) {}
+      final picked = await Navigator.push<List<String>>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => AlbumPickerPage(
+            albums: albums,
+            initialSelected: _selectedAlbumIds.toSet(),
+            strings: _s,
+          ),
+        ),
+      );
+      if (picked == null || picked.isEmpty) return;
+      _selectedAlbumIds = picked;
+      _saveSettings();
+      await _loadAlbumPhotos(picked);
+    } catch (e) {
+      _log('앨범 불러오기 실패: $e');
+      _toast(_s.loadFailed);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _loadAlbumPhotos(List<String> albumIds) async {
+    final raw = await _saf.invokeListMethod<dynamic>('listAlbumPhotos', {
+      'albumIds': albumIds,
+    });
+    final list = (raw ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+    if (list.isEmpty) {
+      _toast(_s.noPhotosInAlbums);
+      return;
+    }
+    final items = <PhotoItem>[];
+    for (final m in list) {
+      final uri = m['uri'] as String;
+      final name = m['name'] as String;
+      double? nativeLat;
+      double? nativeLng;
+      String? nativeDate;
+      try {
+        final exif = await _saf.invokeMapMethod<String, dynamic>('readExif', {
+          'uri': uri,
+        });
+        nativeLat = (exif?['lat'] as num?)?.toDouble();
+        nativeLng = (exif?['lng'] as num?)?.toDouble();
+        nativeDate = exif?['date'] as String?;
+      } catch (_) {}
+      List<int> head = const [];
+      if (nativeLat == null || nativeDate == null) {
+        try {
+          head =
+              await _saf.invokeMethod<Uint8List>('readHead', {
+                'uri': uri,
+                'maxBytes': 512 * 1024,
+              }) ??
+              const [];
+        } catch (_) {}
+      }
+      String? thumb;
+      try {
+        thumb = await _saf.invokeMethod<String>('thumbnail', {'uri': uri});
+      } catch (_) {}
+      final taken = (m['taken'] as num?)?.toInt() ?? 0;
+      final modified = (m['modified'] as num?)?.toInt() ?? 0;
+      items.add(
+        await _photoFromBytes(
+          head,
+          name,
+          uri: uri,
+          thumbPath: thumb,
+          nativeLat: nativeLat,
+          nativeLng: nativeLng,
+          nativeDate: nativeDate,
+          fallbackDate: taken > 0
+              ? DateTime.fromMillisecondsSinceEpoch(taken)
+              : (modified > 0
+                    ? DateTime.fromMillisecondsSinceEpoch(modified)
+                    : null),
+        ),
+      );
+    }
+    _setPhotos(items, sample: false);
+    _toast(_s.loadedCount(items.length));
   }
 
   Future<void> _pickPhotos() async {
-    await _ensureMediaLocation();
+    await _ensureAccess();
     setState(() => _busy = true);
     try {
       final files = await _picker.pickMultiImage();
       if (files.isEmpty) return;
       final items = <PhotoItem>[];
       for (final f in files) {
-        items.add(await _readPhotoFile(f.path, f.name));
+        items.add(await _readPhotoFile(f.path, f.name, manualPick: true));
       }
       _setPhotos(items, sample: false);
     } catch (e) {
-      _toast('사진을 불러오지 못했어요: $e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  /// 폴더 불러오기: 이전에 허용한 폴더가 있으면 권한 창 없이 바로 재사용.
-  /// [forcePick]이면 새 폴더를 지정 (이때만 시스템 권한 창이 뜸, 이후 영구 유지).
-  Future<void> _pickFolder({bool forcePick = false}) async {
-    await _ensureMediaLocation();
-    setState(() => _busy = true);
-    try {
-      String? treeUri = forcePick ? null : _savedTreeUri;
-      String? folderName = forcePick ? null : _savedTreeName;
-      if (treeUri == null) {
-        final picked =
-            await _saf.invokeMapMethod<String, dynamic>('pickFolder');
-        if (picked == null) return;
-        treeUri = picked['treeUri'] as String;
-        folderName = picked['name'] as String?;
-        _savedTreeUri = treeUri;
-        _savedTreeName = folderName;
-      }
-      final list = await _saf.invokeListMethod<dynamic>(
-          'listPhotos', {'treeUri': treeUri});
-      if (list == null || list.isEmpty) {
-        _toast('이 폴더에서 사진을 찾지 못했어요. 다른 폴더를 지정해 보세요.');
-        return;
-      }
-      final items = <PhotoItem>[];
-      for (final raw in list) {
-        final m = Map<String, dynamic>.from(raw as Map);
-        final uri = m['uri'] as String;
-        final name = m['name'] as String;
-        List<int> head = const [];
-        String? thumb;
-        double? nativeLat;
-        double? nativeLng;
-        String? nativeDate;
-        try {
-          final exif =
-              await _saf.invokeMapMethod<String, dynamic>('readExif', {'uri': uri});
-          nativeLat = (exif?['lat'] as num?)?.toDouble();
-          nativeLng = (exif?['lng'] as num?)?.toDouble();
-          nativeDate = exif?['date'] as String?;
-        } catch (_) {}
-        if (nativeLat == null || nativeDate == null) {
-          try {
-            head = await _saf.invokeMethod<Uint8List>(
-                    'readHead', {'uri': uri, 'maxBytes': 512 * 1024}) ??
-                const [];
-          } catch (_) {}
-        }
-        try {
-          thumb = await _saf.invokeMethod<String>('thumbnail', {'uri': uri});
-        } catch (_) {}
-        final modified = (m['modified'] as num?)?.toInt() ?? 0;
-        items.add(await _photoFromBytes(head, name,
-            uri: uri,
-            thumbPath: thumb,
-            nativeLat: nativeLat,
-            nativeLng: nativeLng,
-            nativeDate: nativeDate,
-            fallbackDate: modified > 0
-                ? DateTime.fromMillisecondsSinceEpoch(modified)
-                : null));
-      }
-      _setPhotos(items,
-          sample: false, folder: folderName ?? '지정 폴더', treeUri: treeUri);
-      _toast('${items.length}장을 불러왔어요');
-    } catch (e) {
-      _toast('폴더를 읽지 못했어요. 사진 선택하기를 이용해 보세요. ($e)');
+      _log('사진 선택 실패: $e');
+      _toast(_s.loadFailed);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -717,152 +1031,333 @@ class _HomePageState extends State<HomePage> {
         _photos = [];
         _isSample = false;
         _selectedCountry = null;
+        _focusIso = null;
       });
     } else {
       _setPhotos(_samplePhotos(), sample: true);
     }
   }
 
-  void _toast(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  Future<void> _pickCustomPeriod() async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(now.year + 2),
+      initialDateRange: _customPeriod,
+      helpText: _s.pickPeriod,
+    );
+    if (picked != null) {
+      setState(() {
+        _customPeriod = picked;
+        _periodMode = PeriodMode.custom;
+      });
+      _saveSettings();
+    }
   }
 
-  /// 날짜+나라 구조의 구간 이름 (폴더명 언어 적용). 예: 26.1_Greece
-  String _segmentName(PhotoItem p) =>
-      '${p.segmentDate ?? _fs.unknownDate}_${p.countryOf(_folderLangCode, _fs)}';
+  // ---------- 폴더 이름 조합 ----------
+  String _partValue(NamePart part, PhotoItem p) => switch (part) {
+    NamePart.date => p.segmentDate ?? _fs.unknownDate,
+    NamePart.flag => p.place == null ? '' : flagEmoji(p.place!.country),
+    NamePart.country => p.countryOf(_folderLangCode, _fs),
+    NamePart.city => p.cityOf(_folderLangCode, _fs),
+  };
 
-  /// 구조·깊이에 따른 그룹핑. 도시 단계 키가 ''이면 나라까지만 분류.
-  /// countryFirst: 나라 → 날짜(26.1) → (도시) / dateFirst: 날짜_나라(26.1_그리스) → (도시)
+  String _composedName(PhotoItem p, {bool excludeCountry = false}) {
+    final parts = _nameParts
+        .where((part) => !(excludeCountry && part == NamePart.country))
+        .map((part) => _partValue(part, p))
+        .where((v) => v.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return p.countryOf(_folderLangCode, _fs);
+    return parts.join('_');
+  }
+
+  bool _inTravelPeriod(PhotoItem p) {
+    if (_travelPeriod == null || _travelFolderName.trim().isEmpty) return false;
+    if (p.takenAt == null) return false;
+    final start = DateTime(
+      _travelPeriod!.start.year,
+      _travelPeriod!.start.month,
+      _travelPeriod!.start.day,
+    );
+    final end = DateTime(
+      _travelPeriod!.end.year,
+      _travelPeriod!.end.month,
+      _travelPeriod!.end.day,
+      23,
+      59,
+      59,
+    );
+    return !p.takenAt!.isBefore(start) && !p.takenAt!.isAfter(end);
+  }
+
+  List<String> _destSegments(PhotoItem p) {
+    if (_inTravelPeriod(p)) return [_fs.rootFolder, _travelFolderName.trim()];
+    final country = p.countryOf(_folderLangCode, _fs);
+    final city = p.cityOf(_folderLangCode, _fs);
+    final needCityFolder =
+        _depth == DepthMode.countryCity && !_nameParts.contains(NamePart.city);
+    if (_nestInCountry) {
+      final inner = _composedName(p, excludeCountry: true);
+      return [
+        _fs.rootFolder,
+        country,
+        if (inner != country) inner,
+        if (needCityFolder) city,
+      ];
+    }
+    return [_fs.rootFolder, _composedName(p), if (needCityFolder) city];
+  }
+
+  String get _examplePath {
+    final sample = _visiblePhotos.where((p) => p.place != null).firstOrNull;
+    if (sample != null) return '${_destSegments(sample).join('/')}/';
+    final greece = countryNameIn('그리스', _folderLangCode);
+    final athens = cityNameIn('아테네', _folderLangCode);
+    final demo = PhotoItem(
+      path: '',
+      name: 'demo.jpg',
+      place: const CityInfo('아테네', '그리스', 37.97, 23.72),
+    )..segmentDate = '26.1';
+    final segs = _destSegments(demo).join('/');
+    return '$segs/  ($greece · $athens)';
+  }
+
+  /// 나라 → 여행(날짜) → 도시(''이면 나라까지만)
   Map<String, Map<String, Map<String, List<PhotoItem>>>> get _grouped {
     final result = <String, Map<String, Map<String, List<PhotoItem>>>>{};
-    String cityKey(PhotoItem p) => _depth == DepthMode.countryCity
-        ? p.cityOf(_folderLangCode, _fs)
-        : '';
     for (final p in _visiblePhotos) {
-      if (_structure == StructureMode.countryFirst || p.place == null) {
-        result
-            .putIfAbsent(p.countryOf(_folderLangCode, _fs), () => {})
-            .putIfAbsent(p.tripLabel ?? _fs.unknownDate, () => {})
-            .putIfAbsent(cityKey(p), () => [])
-            .add(p);
-      } else {
-        result
-            .putIfAbsent(_segmentName(p), () => {})
-            .putIfAbsent('', () => {})
-            .putIfAbsent(cityKey(p), () => [])
-            .add(p);
-      }
+      final cityKey = _depth == DepthMode.countryCity
+          ? p.cityOf(_folderLangCode, _fs)
+          : '';
+      result
+          .putIfAbsent(p.countryOf(_folderLangCode, _fs), () => {})
+          .putIfAbsent(p.tripLabel ?? _fs.unknownDate, () => {})
+          .putIfAbsent(cityKey, () => [])
+          .add(p);
     }
-    // 날짜순 정렬 (26.1 < 26.2 < 26.12)
-    int dateKey(String label) {
-      final m = RegExp(r'^(\d+)\.(\d+)').firstMatch(label);
-      if (m == null) return 999999;
-      return int.parse(m.group(1)!) * 100 + int.parse(m.group(2)!);
-    }
-
     final sorted = result.entries.toList()
       ..sort((a, b) {
         if (a.key == _fs.noLocation) return 1;
         if (b.key == _fs.noLocation) return -1;
-        final ka = _structure == StructureMode.dateFirst ? dateKey(a.key) : 0;
-        final kb = _structure == StructureMode.dateFirst ? dateKey(b.key) : 0;
-        if (ka != kb) return ka.compareTo(kb);
         return a.key.compareTo(b.key);
       });
     return {for (final e in sorted) e.key: e.value};
   }
 
-  bool _hasCoverStar(String section, [String? trip, String? city]) {
-    return _covers.keys.any((k) =>
-        k == section ||
-        (trip != null && trip.isNotEmpty && k.endsWith('/$trip')) ||
-        (city != null && k.endsWith('/$city')));
-  }
+  List<PhotoItem> get _targets => _visiblePhotos
+      .where((p) => (p.path.isNotEmpty || p.uri.isNotEmpty) && p.place != null)
+      .toList();
 
-  /// 선택한 구조·깊이·폴더명 언어에 따른 대상 폴더 경로 조각 (루트 폴더 포함)
-  List<String> _destSegments(PhotoItem p) {
-    final country = p.countryOf(_folderLangCode, _fs);
-    final city = p.cityOf(_folderLangCode, _fs);
-    final withCity = _depth == DepthMode.countryCity;
-    if (_structure == StructureMode.countryFirst) {
-      return [
-        _fs.rootFolder,
-        country,
-        p.tripLabel ?? _fs.unknownDate,
-        if (withCity) city,
-      ];
+  String? get _organizeBlockReason {
+    if (_photos.isEmpty) return _s.reasonNoPhotos;
+    if (_isSample) return _s.reasonSample;
+    if (_visiblePhotos.isEmpty) {
+      return _domesticExcluded > 0 && _periodPhotos.isNotEmpty
+          ? _s.reasonDomestic
+          : _s.reasonPeriod;
     }
-    return [_fs.rootFolder, _segmentName(p), if (withCity) city];
+    if (_targets.isEmpty) return _s.reasonNoPlace;
+    return null;
   }
 
-  String get _structureDescription {
-    final cityPart = _depth == DepthMode.countryCity
-        ? '/${cityNameIn('아테네', _folderLangCode)}'
-        : '';
-    final greece = countryNameIn('그리스', _folderLangCode);
-    return _structure == StructureMode.countryFirst
-        ? '${_fs.rootFolder}/$greece/26.1$cityPart'
-        : '${_fs.rootFolder}/26.1_$greece$cityPart';
+  Future<void> _pickDestFolder() async {
+    try {
+      final picked = await _saf.invokeMapMethod<String, dynamic>(
+        'pickDestFolder',
+      );
+      if (picked == null) return;
+      setState(() {
+        _destTreeUri = picked['treeUri'] as String?;
+        _destTreeName = picked['name'] as String?;
+        _destChoice = DestChoice.pickedFolder;
+      });
+      _saveSettings();
+    } catch (e) {
+      _log('정리 위치 지정 실패: $e');
+      _toast(_s.loadFailed);
+    }
+  }
+
+  void _showPaywall() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.workspace_premium_outlined,
+                size: 44,
+                color: kAmber,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _s.lifetimeTitle,
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(_s.lifetimeBody, textAlign: TextAlign.center),
+              const SizedBox(height: 8),
+              Text(
+                _s.freeRemaining(kFreeLimit - _organizedCount),
+                style: const TextStyle(color: Colors.black54),
+              ),
+              const SizedBox(height: 18),
+              FilledButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _toast(_s.storeComingSoon);
+                },
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(50),
+                ),
+                child: Text(_s.buyLifetime),
+              ),
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _toast(_s.storeComingSoon);
+                },
+                child: Text(_s.restorePurchase),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _organize() async {
-    final targets = _visiblePhotos
-        .where((p) => (p.path.isNotEmpty || p.uri.isNotEmpty) && p.place != null)
-        .toList();
-    if (targets.isEmpty) {
-      _toast(_isSample
-          ? '샘플은 실제 파일이 없어 정리할 수 없어요. 사진을 선택해 보세요.'
-          : '정리할 사진이 없어요. 위치가 분류된 사진이 필요합니다.');
+    final reason = _organizeBlockReason;
+    if (reason != null) {
+      _toast(reason);
       return;
     }
-    final modeLabel = _mode == OrganizeMode.copy ? _s.copy : _s.move;
-    final where = _sourceTreeUri != null
-        ? '지정 폴더(${_sourceFolder ?? ''}) 안'
-        : '앱 폴더 안';
-    final ok = await showDialog<bool>(
+    final targets = _targets;
+    if (!_lifetimeOwned && _organizedCount + targets.length > kFreeLimit) {
+      _showPaywall();
+      return;
+    }
+    // 정리 전 미리보기 + 확정
+    final confirmed = await showModalBottomSheet<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${_s.organize} ($modeLabel)'),
-        content: Text(
-            '${targets.length}장을 $where 아래 구조로 $modeLabel할까요?\n\n$_structureDescription/'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(modeLabel)),
-        ],
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _s.previewTitle,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _folderTreePreview(),
+                const SizedBox(height: 14),
+                SegmentedButton<OrganizeMode>(
+                  segments: [
+                    ButtonSegment(
+                      value: OrganizeMode.copy,
+                      label: Text(_s.copy),
+                    ),
+                    ButtonSegment(
+                      value: OrganizeMode.move,
+                      label: Text(_s.move),
+                    ),
+                  ],
+                  selected: {_mode},
+                  onSelectionChanged: (v) {
+                    setState(() => _mode = v.first);
+                    setSheet(() {});
+                    _saveSettings();
+                  },
+                ),
+                const SizedBox(height: 10),
+                SegmentedButton<DestChoice>(
+                  segments: [
+                    ButtonSegment(
+                      value: DestChoice.appFolder,
+                      label: Text(_s.appFolder),
+                    ),
+                    ButtonSegment(
+                      value: DestChoice.pickedFolder,
+                      label: Text(_destTreeName ?? _s.pickedFolder),
+                    ),
+                  ],
+                  selected: {_destChoice},
+                  onSelectionChanged: (v) async {
+                    if (v.first == DestChoice.pickedFolder &&
+                        _destTreeUri == null) {
+                      Navigator.pop(ctx, false);
+                      await _pickDestFolder();
+                      return;
+                    }
+                    setState(() => _destChoice = v.first);
+                    setSheet(() {});
+                    _saveSettings();
+                  },
+                ),
+                const SizedBox(height: 18),
+                FilledButton.icon(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  icon: const Icon(Icons.check),
+                  label: Text('${_s.organizeConfirm} (${targets.length})'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
-    if (ok != true) return;
+    if (confirmed != true) return;
+    await _runOrganize(targets);
+  }
+
+  Future<void> _runOrganize(List<PhotoItem> targets) async {
     setState(() => _busy = true);
     var done = 0;
     var failed = 0;
+    var deleteFailed = 0;
     String? firstError;
-    // 앱 폴더 fallback 준비
-    final appBase = (await getExternalStorageDirectory())?.path ??
+    final appBase =
+        (await getExternalStorageDirectory())?.path ??
         (await getApplicationDocumentsDirectory()).path;
+    final toPicked =
+        _destChoice == DestChoice.pickedFolder && _destTreeUri != null;
     var usedFallback = false;
 
-    Future<bool> organizeOne(PhotoItem p, {required bool toAppFolder}) async {
+    Future<void> copyOne(PhotoItem p, {required bool toAppFolder}) async {
       final segments = _destSegments(p);
-      if (!toAppFolder && _sourceTreeUri != null) {
-        final destDir = await _saf.invokeMethod<String>('ensureDir',
-            {'treeUri': _sourceTreeUri, 'segments': segments});
+      if (!toAppFolder && toPicked) {
+        final destDir = await _saf.invokeMethod<String>('ensureDir', {
+          'treeUri': _destTreeUri,
+          'segments': segments,
+        });
         final src = p.uri.isNotEmpty ? p.uri : p.path;
-        if (_mode == OrganizeMode.copy) {
-          await _saf.invokeMethod<String>(
-              'copyTo', {'src': src, 'destDirUri': destDir, 'name': p.name});
-        } else {
-          final moved = await _saf.invokeMethod<String>('moveTo', {
-            'src': src,
-            'treeUri': _sourceTreeUri,
-            'destDirUri': destDir,
-            'name': p.name
-          });
-          if (moved != null) p.uri = moved;
-        }
-        return true;
+        await _saf.invokeMethod<String>('copyTo', {
+          'src': src,
+          'destDirUri': destDir,
+          'name': p.name,
+        });
+        return;
       }
-      // 파일 시스템 (앱 폴더) 경로
       final destDir = Directory('$appBase/${segments.join('/')}');
       await destDir.create(recursive: true);
       var dest = '${destDir.path}/${p.name}';
@@ -874,81 +1369,92 @@ class _HomePageState extends State<HomePage> {
         dest = '${destDir.path}/$stem (${n++})$ext';
       }
       if (p.uri.isNotEmpty) {
-        // SAF 원본 → 앱 폴더로 복사 (원본 삭제는 하지 않음)
-        final bytes = await _saf.invokeMethod<Uint8List>(
-            'readHead', {'uri': p.uri, 'maxBytes': 200 * 1024 * 1024});
+        final bytes = await _saf.invokeMethod<Uint8List>('readHead', {
+          'uri': p.uri,
+          'maxBytes': 200 * 1024 * 1024,
+        });
         if (bytes == null) throw Exception('원본을 읽을 수 없어요');
         await File(dest).writeAsBytes(bytes);
-      } else if (_mode == OrganizeMode.copy || toAppFolder) {
-        await File(p.path).copy(dest);
       } else {
-        try {
-          await File(p.path).rename(dest);
-        } catch (_) {
-          await File(p.path).copy(dest);
-          await File(p.path).delete();
-        }
-        p.path = dest;
+        await File(p.path).copy(dest);
       }
-      return true;
     }
 
     for (final p in targets) {
       try {
-        await organizeOne(p, toAppFolder: false);
+        await copyOne(p, toAppFolder: false);
         done++;
+        if (_mode == OrganizeMode.move) {
+          var deleted = false;
+          if (p.uri.isNotEmpty) {
+            deleted =
+                await _saf.invokeMethod<bool>('deleteOriginal', {
+                  'uri': p.uri,
+                }) ??
+                false;
+          } else if (p.path.isNotEmpty) {
+            try {
+              await File(p.path).delete();
+              deleted = true;
+            } catch (_) {}
+          }
+          if (!deleted) deleteFailed++;
+        }
       } catch (e) {
         firstError ??= e.toString();
-        // 지정 폴더 쓰기 실패 시 앱 폴더로 복사 fallback
         try {
-          await organizeOne(p, toAppFolder: true);
+          await copyOne(p, toAppFolder: true);
           done++;
           usedFallback = true;
         } catch (e2) {
           failed++;
           firstError = e2.toString();
+          _log('정리 실패 ${p.name}: $e2');
         }
       }
     }
-    // 대표사진 _대표사진 파일 복사 (구조에 맞는 폴더에)
+    // 표지 사진 _표지 파일
     for (final p in targets.where(_isCover)) {
       try {
         final segments = _destSegments(p);
         final dot = p.name.lastIndexOf('.');
         final ext = dot > 0 ? p.name.substring(dot) : '.jpg';
-        if (_sourceTreeUri != null && !usedFallback) {
-          final destDir = await _saf.invokeMethod<String>('ensureDir',
-              {'treeUri': _sourceTreeUri, 'segments': segments});
+        if (toPicked && !usedFallback) {
+          final destDir = await _saf.invokeMethod<String>('ensureDir', {
+            'treeUri': _destTreeUri,
+            'segments': segments,
+          });
           await _saf.invokeMethod<String>('copyTo', {
             'src': p.uri.isNotEmpty ? p.uri : p.path,
             'destDirUri': destDir,
-            'name': '_대표사진$ext'
+            'name': '_표지$ext',
           });
         } else if (p.path.isNotEmpty) {
           final dir = Directory('$appBase/${segments.join('/')}');
           await dir.create(recursive: true);
-          await File(p.path).copy('${dir.path}/_대표사진$ext');
+          await File(p.path).copy('${dir.path}/_표지$ext');
         }
       } catch (_) {}
     }
+    _organizedCount += done;
+    _saveSettings();
     if (mounted) setState(() => _busy = false);
-    final destDesc = usedFallback
-        ? '앱 폴더($appBase/${_fs.rootFolder})'
-        : (_sourceTreeUri != null
-            ? '지정 폴더 안 ${_fs.rootFolder}'
-            : '앱 폴더($appBase/${_fs.rootFolder})');
+    final destDesc = usedFallback || !toPicked
+        ? '${_s.appFolder} (${_fs.rootFolder})'
+        : '${_destTreeName ?? ''} / ${_fs.rootFolder}';
     if (!mounted) return;
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(failed == 0 ? '정리 완료' : '정리 결과'),
+        title: Text(failed == 0 ? _s.doneTitle : _s.resultTitle),
         content: Text(
-            '$done장 $modeLabel 완료${failed > 0 ? ', $failed장 실패' : ''}\n\n위치: $destDesc\n구조: $_structureDescription'
-            '${usedFallback ? '\n\n지정 폴더에 쓸 수 없어 앱 폴더로 복사했어요.' : ''}'
-            '${failed > 0 && firstError != null ? '\n\n실패 이유: $firstError' : ''}'),
+          '${_s.doneBody(done, failed)}\n\n$destDesc\n$_examplePath'
+          '${usedFallback ? '\n\n${_s.fallbackNote}' : ''}'
+          '${deleteFailed > 0 ? '\n\n${_s.deleteFailedNote(deleteFailed)}' : ''}'
+          '${failed > 0 && firstError != null ? '\n\n$firstError' : ''}',
+        ),
         actions: [
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('확인')),
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(_s.ok)),
         ],
       ),
     );
@@ -966,99 +1472,632 @@ class _HomePageState extends State<HomePage> {
         photo.recommended = null;
         _assignTrips(_photos);
       });
-      _toast('${photo.name} → ${countryNameIn(chosen.country, _folderLangCode)} ${cityNameIn(chosen.city, _folderLangCode)}');
+      _toast(
+        '${photo.name} → ${countryNameIn(chosen.country, _folderLangCode)} ${cityNameIn(chosen.city, _folderLangCode)}',
+      );
     }
+  }
+
+  // ---------- 미리보기 ----------
+  Widget _folderTreePreview() {
+    final counts = <String, int>{};
+    for (final p in _targets) {
+      final key = _destSegments(p).join('/');
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    final keys = counts.keys.toList()..sort();
+    if (keys.isEmpty) {
+      return Text(
+        _organizeBlockReason ?? _s.reasonNoPhotos,
+        style: const TextStyle(color: Colors.black54),
+      );
+    }
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE8E2D9)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final k in keys)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                children: [
+                  const Icon(Icons.folder, color: kAmber, size: 18),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      k,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  Text(
+                    '${counts[k]}',
+                    style: const TextStyle(color: Colors.black45),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 갤러리에서 보일 모습 미리보기
+  Widget _galleryPreview() {
+    final byFolder = <String, List<PhotoItem>>{};
+    for (final p in _targets) {
+      byFolder.putIfAbsent(_destSegments(p).last, () => []).add(p);
+    }
+    final entries = byFolder.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    if (entries.isEmpty) return const SizedBox.shrink();
+    return SizedBox(
+      height: 118,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: entries.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 10),
+        itemBuilder: (_, i) {
+          final e = entries[i];
+          final cover = e.value.firstWhere(
+            _isCover,
+            orElse: () => e.value.first,
+          );
+          return SizedBox(
+            width: 92,
+            child: Column(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: SizedBox(
+                    width: 92,
+                    height: 76,
+                    child: _thumbOf(cover, iconSize: 30),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  e.key,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  '${e.value.length}',
+                  style: const TextStyle(fontSize: 11, color: Colors.black45),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _thumbOf(PhotoItem p, {double iconSize = 40}) {
+    final file = p.thumbPath ?? (p.path.isNotEmpty ? p.path : null);
+    if (file != null) {
+      return Image.file(
+        File(file),
+        fit: BoxFit.cover,
+        cacheWidth: 400,
+        errorBuilder: (_, __, ___) => Container(color: p.sampleColor),
+      );
+    }
+    return Container(
+      color: p.sampleColor,
+      child: Icon(p.sampleIcon, size: iconSize, color: Colors.white),
+    );
+  }
+
+  Widget _nameBuilderCard() {
+    final labels = {
+      NamePart.date: _s.partDate,
+      NamePart.flag: _s.partFlag,
+      NamePart.country: _s.partCountry,
+      NamePart.city: _s.partCity,
+    };
+    return Card(
+      elevation: 0,
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: Color(0xFFE8E2D9)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _s.folderNameTitle,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _s.folderNameHint,
+              style: const TextStyle(color: Colors.black54, fontSize: 13),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final part in NamePart.values)
+                  ChoiceChip(
+                    label: Text(
+                      _nameParts.contains(part)
+                          ? '${_nameParts.indexOf(part) + 1}. ${labels[part]}'
+                          : labels[part]!,
+                    ),
+                    selected: _nameParts.contains(part),
+                    onSelected: (_) {
+                      setState(() {
+                        if (_nameParts.contains(part)) {
+                          if (_nameParts.length > 1) _nameParts.remove(part);
+                        } else {
+                          _nameParts.add(part);
+                        }
+                      });
+                      _saveSettings();
+                    },
+                  ),
+              ],
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_s.nestInCountry),
+              value: _nestInCountry,
+              onChanged: (v) {
+                setState(() => _nestInCountry = v);
+                _saveSettings();
+              },
+            ),
+            Row(
+              children: [
+                Text(
+                  _s.depth,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(width: 10),
+                SegmentedButton<DepthMode>(
+                  segments: [
+                    ButtonSegment(
+                      value: DepthMode.countryOnly,
+                      label: Text(_s.countryOnly),
+                    ),
+                    ButtonSegment(
+                      value: DepthMode.countryCity,
+                      label: Text(_s.countryCity),
+                    ),
+                  ],
+                  selected: {_depth},
+                  onSelectionChanged: (v) {
+                    setState(() => _depth = v.first);
+                    _saveSettings();
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    _s.folderLang,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: Text(_s.followUi),
+                        selected: _folderLang == FolderLang.followUi,
+                        onSelected: (_) {
+                          setState(() => _folderLang = FolderLang.followUi);
+                          _saveSettings();
+                        },
+                      ),
+                      for (final (mode, label) in const [
+                        (FolderLang.ko, '한국어'),
+                        (FolderLang.en, 'English'),
+                        (FolderLang.ja, '日本語'),
+                      ])
+                        ChoiceChip(
+                          label: Text(label),
+                          selected: _folderLang == mode,
+                          onSelected: (_) {
+                            setState(() => _folderLang = mode);
+                            _saveSettings();
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _s.galleryPreview,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            _galleryPreview(),
+            const SizedBox(height: 6),
+            Text(
+              _examplePath,
+              style: const TextStyle(color: Colors.black54, fontSize: 13),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _travelModeCard() {
+    final count = _visiblePhotos.where(_inTravelPeriod).length;
+    return Card(
+      elevation: 0,
+      color: const Color(0xFFFFF3E0),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.luggage_outlined, color: kCoral),
+                const SizedBox(width: 8),
+                Text(
+                  _s.travelMode,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _travelPeriod == null
+                  ? _s.travelModeHint
+                  : '${_fmtRange(_travelPeriod!)} · $_travelFolderName'
+                        '${count > 0 ? ' · ${_s.travelModeCount(count)}' : ''}',
+              style: const TextStyle(color: Colors.black54),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                OutlinedButton(
+                  onPressed: _editTravelMode,
+                  child: Text(
+                    _travelPeriod == null ? _s.travelModeSet : _s.edit,
+                  ),
+                ),
+                if (_travelPeriod != null)
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        _travelPeriod = null;
+                        _travelFolderName = '';
+                      });
+                      _saveSettings();
+                    },
+                    child: Text(_s.turnOff),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _fmtRange(DateTimeRange r) =>
+      '${r.start.year}.${r.start.month}.${r.start.day} ~ ${r.end.year}.${r.end.month}.${r.end.day}';
+
+  Future<void> _editTravelMode() async {
+    final now = DateTime.now();
+    final range = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(now.year + 3),
+      initialDateRange:
+          _travelPeriod ??
+          DateTimeRange(start: now, end: now.add(const Duration(days: 7))),
+      helpText: _s.travelMode,
+    );
+    if (range == null || !mounted) return;
+    final controller = TextEditingController(text: _travelFolderName);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(_s.travelFolderName),
+        content: TextField(
+          controller: controller,
+          decoration: InputDecoration(
+            hintText: _s.travelFolderHint,
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(_s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: Text(_s.save),
+          ),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty) return;
+    setState(() {
+      _travelPeriod = range;
+      _travelFolderName = name;
+    });
+    _saveSettings();
+    _toast(_s.travelModeSaved);
+  }
+
+  void _showSettings() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _s.settings,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Text(
+                      _s.uiLang,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(width: 10),
+                    for (final (code, label) in const [
+                      ('ko', '한국어'),
+                      ('en', 'English'),
+                      ('ja', '日本語'),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(label),
+                          selected: _s.lang == code,
+                          onSelected: (_) {
+                            setState(() => _s = AppStrings(code));
+                            setSheet(() {});
+                            _saveSettings();
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(_s.includeDomestic),
+                  subtitle: Text(_s.includeDomesticHint),
+                  value: _includeDomestic,
+                  onChanged: (v) {
+                    setState(() => _includeDomestic = v);
+                    setSheet(() {});
+                    _saveSettings();
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(
+                    Icons.workspace_premium_outlined,
+                    color: kAmber,
+                  ),
+                  title: Text(
+                    _lifetimeOwned
+                        ? _s.lifetimeOwned
+                        : _s.freeRemaining(kFreeLimit - _organizedCount),
+                  ),
+                  subtitle: Text(_s.lifetimeTitle),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showPaywall();
+                  },
+                ),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text(_s.developerMenu),
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'PinPiece 0.2.0\n'
+                        'organized=$_organizedCount lifetime=$_lifetimeOwned\n'
+                        '${_logs.isEmpty ? '(로그 없음)' : _logs.reversed.take(30).join('\n')}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.black54,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final grouped = _grouped;
-    final sections = grouped.keys.toList();
-    final countries =
-        _visiblePhotos.map((p) => p.countryOf(_folderLangCode, _fs)).toSet().toList()
-          ..sort((a, b) {
-            if (a == _fs.noLocation) return 1;
-            if (b == _fs.noLocation) return -1;
-        return a.compareTo(b);
-      });
-    bool sectionMatches(String section) =>
-        _selectedCountry == null ||
-        section == _selectedCountry ||
-        section.endsWith('_$_selectedCountry');
-    final visible = sections.where(sectionMatches).toList();
-    final gpsCount = _visiblePhotos.where((p) => p.hasGps).length;
-    final recommendCount = _visiblePhotos.where((p) => p.recommended != null).length;
+    final countries = grouped.keys.toList();
+    final visibleCountries = _selectedCountry == null
+        ? countries
+        : countries.where((c) => c == _selectedCountry).toList();
+    final recommendCount = _visiblePhotos
+        .where((p) => p.recommended != null)
+        .length;
+    final reason = _organizeBlockReason;
+
+    // 지도 데이터
+    final visitedIso = <String>{};
+    final pins = <MapPin>[];
+    final countryLabels = <MapPin>[];
+    final cityLabels = <MapPin>[];
+    final seenCity = <String>{};
+    final countryCoords = <String, List<PhotoItem>>{};
+    for (final p in _visiblePhotos.where((p) => p.place != null)) {
+      countryCoords.putIfAbsent(p.place!.country, () => []).add(p);
+      final iso = kCountryIso[p.place!.country];
+      if (iso != null) visitedIso.add(iso);
+      final key = '${p.place!.country}/${p.place!.city}';
+      if (seenCity.add(key)) {
+        pins.add(MapPin(p.place!.lat, p.place!.lng, p.place!.city));
+        cityLabels.add(
+          MapPin(
+            p.place!.lat,
+            p.place!.lng,
+            cityNameIn(p.place!.city, _s.lang),
+          ),
+        );
+      }
+    }
+    countryCoords.forEach((country, list) {
+      final lat =
+          list.map((p) => p.place!.lat).reduce((a, b) => a + b) / list.length;
+      final lng =
+          list.map((p) => p.place!.lng).reduce((a, b) => a + b) / list.length;
+      countryLabels.add(MapPin(lat, lng, countryNameIn(country, _s.lang)));
+    });
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_s.appTitle, style: const TextStyle(fontWeight: FontWeight.bold)),
-        backgroundColor: const Color(0xFFFFFBF5),
+        title: const Text(
+          'PinPiece',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
         actions: [
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.language),
-            onSelected: (v) {
-              setState(() => _s = AppStrings(v));
-              _saveSettings();
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'ko', child: Text('한국어')),
-              PopupMenuItem(value: 'en', child: Text('English')),
-              PopupMenuItem(value: 'ja', child: Text('日本語')),
-            ],
+          IconButton(
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: _showSettings,
           ),
         ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (reason != null && _photos.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(
+                    reason,
+                    style: const TextStyle(color: Colors.black54, fontSize: 13),
+                  ),
+                ),
+              FilledButton.icon(
+                onPressed: _busy ? null : _organize,
+                icon: const Icon(Icons.auto_awesome),
+                label: Text(
+                  _busy
+                      ? _s.sorting
+                      : '${_s.organize}${_targets.isNotEmpty ? ' (${_targets.length})' : ''}',
+                ),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(54),
+                  backgroundColor: reason == null ? kTealDark : null,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
           Card(
-            color: const Color(0xFFE6F4F1),
+            color: kMint,
             elevation: 0,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+            ),
             child: Padding(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(_s.headline,
-                      style: const TextStyle(
-                          fontSize: 22, fontWeight: FontWeight.bold, height: 1.3)),
-                  const SizedBox(height: 8),
-                  Text(_s.privacyNote, style: const TextStyle(color: Colors.black54)),
-                  const SizedBox(height: 16),
-                  FilledButton.icon(
-                    onPressed: _busy ? null : () => _pickFolder(),
-                    icon: const Icon(Icons.folder_open),
-                    label: Text(_busy
-                        ? _s.sorting
-                        : (_savedTreeUri != null
-                            ? '폴더 불러오기 (${_savedTreeName ?? '지정 폴더'})'
-                            : _s.pickFolder)),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(50),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  Text(
+                    _s.headline,
+                    style: const TextStyle(
+                      fontSize: 23,
+                      fontWeight: FontWeight.bold,
+                      height: 1.3,
                     ),
                   ),
-                  if (_savedTreeUri != null)
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: _busy ? null : () => _pickFolder(forcePick: true),
-                        child: const Text('다른 폴더 지정하기'),
+                  const SizedBox(height: 8),
+                  Text(
+                    _s.privacyNote,
+                    style: const TextStyle(color: Colors.black54),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _pickAlbums,
+                    icon: const Icon(Icons.photo_album_outlined),
+                    label: Text(_s.pickAlbums),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(52),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
                       ),
                     ),
+                  ),
                   const SizedBox(height: 10),
                   Row(
                     children: [
                       Expanded(
                         child: OutlinedButton.icon(
                           onPressed: _busy ? null : _pickPhotos,
-                          icon: const Icon(Icons.photo_library),
+                          icon: const Icon(Icons.photo_library_outlined),
                           label: Text(_s.pickPhotos),
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 13),
-                            shape:
-                                RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
                           ),
                         ),
                       ),
@@ -1066,10 +2105,60 @@ class _HomePageState extends State<HomePage> {
                       OutlinedButton(
                         onPressed: _busy ? null : _toggleSample,
                         style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 16),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 13,
+                            horizontal: 16,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                         ),
-                        child: Text(_isSample && _photos.isNotEmpty ? '샘플 닫기' : _s.sample),
+                        child: Text(
+                          _isSample && _photos.isNotEmpty
+                              ? _s.closeSample
+                              : _s.sample,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: Text(_s.periodAll),
+                        selected: _periodMode == PeriodMode.all,
+                        onSelected: (_) {
+                          setState(() => _periodMode = PeriodMode.all);
+                          _saveSettings();
+                        },
+                      ),
+                      ChoiceChip(
+                        label: Text(_s.period7),
+                        selected: _periodMode == PeriodMode.last7,
+                        onSelected: (_) {
+                          setState(() => _periodMode = PeriodMode.last7);
+                          _saveSettings();
+                        },
+                      ),
+                      ChoiceChip(
+                        label: Text(_s.period30),
+                        selected: _periodMode == PeriodMode.last30,
+                        onSelected: (_) {
+                          setState(() => _periodMode = PeriodMode.last30);
+                          _saveSettings();
+                        },
+                      ),
+                      ActionChip(
+                        avatar: const Icon(Icons.date_range, size: 18),
+                        label: Text(
+                          _periodMode == PeriodMode.custom &&
+                                  _customPeriod != null
+                              ? _fmtRange(_customPeriod!)
+                              : _s.periodCustom,
+                        ),
+                        onPressed: _pickCustomPeriod,
                       ),
                     ],
                   ),
@@ -1078,31 +2167,40 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
           if (_photos.isEmpty) ...[
-            const SizedBox(height: 40),
-            const Icon(Icons.map_outlined, size: 64, color: Color(0xFF2FA8A0)),
+            const SizedBox(height: 36),
+            const Icon(Icons.map_outlined, size: 64, color: kTeal),
             const SizedBox(height: 12),
             Center(
-              child: Text(_s.empty,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.black54, height: 1.5)),
+              child: Text(
+                _s.empty,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.black54, height: 1.5),
+              ),
             ),
+            const SizedBox(height: 24),
+            _travelModeCard(),
           ] else ...[
             const SizedBox(height: 18),
             Text(
-              '${_isSample ? '샘플 ' : ''}${_visiblePhotos.length}장${_period != null ? ' (전체 ${_photos.length}장 중)' : ''} · GPS $gpsCount장 · '
-              '${countries.where((c) => c != _fs.noLocation).length}개 나라'
-              '${recommendCount > 0 ? ' · 추천 $recommendCount장' : ''}',
+              '${_isSample ? '${_s.sample} ' : ''}${_visiblePhotos.length}'
+              ' · ${countries.where((c) => c != _fs.noLocation).length} ${_s.countriesUnit}'
+              '${recommendCount > 0 ? ' · ${_s.recommended} $recommendCount' : ''}'
+              '${_domesticExcluded > 0 ? ' · ${_s.domesticExcluded(_domesticExcluded)}' : ''}',
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
             ),
-            if (_sourceFolder != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(_sourceFolder!,
-                    style: const TextStyle(color: Colors.black45, fontSize: 12)),
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: WorldMap(
+                visitedIso: visitedIso,
+                pins: pins,
+                cityLabels: cityLabels,
+                countryLabels: countryLabels,
+                focusIso: _focusIso,
+                height: 280,
               ),
-            const SizedBox(height: 6),
-            Text('${_s.tapToPlace} · 길게 누르면 ⭐ 대표사진 지정', style: const TextStyle(color: Colors.black45, fontSize: 13)),
-            const SizedBox(height: 10),
+            ),
+            const SizedBox(height: 12),
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -1110,337 +2208,409 @@ class _HomePageState extends State<HomePage> {
                 ChoiceChip(
                   label: Text(_s.all),
                   selected: _selectedCountry == null,
-                  onSelected: (_) => setState(() => _selectedCountry = null),
+                  onSelected: (_) => setState(() {
+                    _selectedCountry = null;
+                    _focusIso = null;
+                  }),
                 ),
                 for (final c in countries)
                   ChoiceChip(
                     label: Text(
-                        '$c ${_visiblePhotos.where((p) => p.countryOf(_folderLangCode, _fs) == c).length}'),
+                      '${_flagForDisplay(c)} $c ${grouped[c]!.values.expand((t) => t.values).expand((l) => l).length}',
+                    ),
                     selected: _selectedCountry == c,
-                    onSelected: (sel) => setState(() => _selectedCountry = sel ? c : null),
+                    onSelected: (sel) => setState(() {
+                      _selectedCountry = sel ? c : null;
+                      _focusIso = sel ? _isoForDisplay(c) : null;
+                    }),
                   ),
               ],
             ),
-            const SizedBox(height: 10),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              ChoiceChip(
-                label: const Text('전체 기간'),
-                selected: _period == null,
-                onSelected: (_) => setState(() {
-                  _period = null;
-                  _periodLabel = '전체 기간';
-                }),
-              ),
-              ChoiceChip(
-                label: const Text('지난 7일'),
-                selected: _periodLabel == '지난 7일',
-                onSelected: (_) => setState(() {
-                  final now = DateTime.now();
-                  _period = DateTimeRange(
-                      start: now.subtract(const Duration(days: 7)), end: now);
-                  _periodLabel = '지난 7일';
-                }),
-              ),
-              ChoiceChip(
-                label: const Text('지난 1달'),
-                selected: _periodLabel == '지난 1달',
-                onSelected: (_) => setState(() {
-                  final now = DateTime.now();
-                  _period = DateTimeRange(
-                      start: DateTime(now.year, now.month - 1, now.day), end: now);
-                  _periodLabel = '지난 1달';
-                }),
-              ),
-              ActionChip(
-                avatar: const Icon(Icons.date_range, size: 18),
-                label: Text(_period != null &&
-                        _periodLabel != '지난 7일' &&
-                        _periodLabel != '지난 1달'
-                    ? _periodLabel
-                    : '날짜 구간 설정'),
-                onPressed: _pickPeriod,
-              ),
-            ]),
-            if (_period != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text('📅 $_periodLabel 사진만 분류해요 (날짜 없는 사진 제외)',
-                    style: const TextStyle(color: Colors.black54, fontSize: 13)),
-              ),
             const SizedBox(height: 6),
-            Row(children: [
-              const Icon(Icons.route_outlined, size: 18, color: Color(0xFF2FA8A0)),
-              const SizedBox(width: 6),
-              const Text('이동 경로 보기'),
-              Switch(
-                value: _showRoute,
-                onChanged: (v) => setState(() => _showRoute = v),
-              ),
-            ]),
-            const SizedBox(height: 10),
-            Row(children: [
-              const Text('분류 구조', style: TextStyle(fontWeight: FontWeight.bold)),
-              const SizedBox(width: 10),
-              SegmentedButton<StructureMode>(
-                segments: const [
-                  ButtonSegment(
-                      value: StructureMode.countryFirst, label: Text('나라 > 날짜')),
-                  ButtonSegment(
-                      value: StructureMode.dateFirst, label: Text('날짜+나라')),
-                ],
-                selected: {_structure},
-                onSelectionChanged: (v) {
-                  setState(() => _structure = v.first);
-                  _saveSettings();
-                },
-              ),
-            ]),
-            const SizedBox(height: 6),
-            Text('예: $_structureDescription',
-                style: const TextStyle(color: Colors.black54, fontSize: 13)),
-            const SizedBox(height: 10),
-            Row(children: [
-              Text(_s.depth, style: const TextStyle(fontWeight: FontWeight.bold)),
-              const SizedBox(width: 10),
-              SegmentedButton<DepthMode>(
-                segments: [
-                  ButtonSegment(
-                      value: DepthMode.countryOnly, label: Text(_s.countryOnly)),
-                  ButtonSegment(
-                      value: DepthMode.countryCity, label: Text(_s.countryCity)),
-                ],
-                selected: {_depth},
-                onSelectionChanged: (v) {
-                  setState(() => _depth = v.first);
-                  _saveSettings();
-                },
-              ),
-            ]),
-            const SizedBox(height: 10),
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(_s.folderLang,
-                    style: const TextStyle(fontWeight: FontWeight.bold)),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Wrap(spacing: 8, runSpacing: 8, children: [
-                  ChoiceChip(
-                    label: Text(_s.followUi),
-                    selected: _folderLang == FolderLang.followUi,
-                    onSelected: (_) {
-                      setState(() => _folderLang = FolderLang.followUi);
-                      _saveSettings();
-                    },
-                  ),
-                  for (final (mode, label) in const [
-                    (FolderLang.ko, '한국어'),
-                    (FolderLang.en, 'English'),
-                    (FolderLang.ja, '日本語'),
-                  ])
-                    ChoiceChip(
-                      label: Text(label),
-                      selected: _folderLang == mode,
-                      onSelected: (_) {
-                        setState(() => _folderLang = mode);
-                        _saveSettings();
-                      },
-                    ),
-                ]),
-              ),
-            ]),
-            const SizedBox(height: 12),
-            Text(_s.folderPreview,
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-            const SizedBox(height: 6),
-            Card(
-              elevation: 0,
-              color: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-                side: const BorderSide(color: Color(0xFFE8E2D9)),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(children: [
-                      const Icon(Icons.folder, color: Color(0xFFF2B84B), size: 20),
-                      const SizedBox(width: 6),
-                      Text(_fs.rootFolder, style: const TextStyle(fontWeight: FontWeight.bold)),
-                    ]),
-                    for (final c in sections) ...[
-                      Padding(
-                        padding: const EdgeInsets.only(left: 22, top: 6),
-                        child: Row(children: [
-                          const Icon(Icons.folder, color: Color(0xFFF2B84B), size: 18),
-                          const SizedBox(width: 6),
-                          Text(
-                              _depth == DepthMode.countryOnly &&
-                                      _structure == StructureMode.dateFirst
-                                  ? '$c  (${grouped[c]!.values.expand((t) => t.values).expand((l) => l).length})'
-                                  : c,
-                              style: const TextStyle(fontWeight: FontWeight.w600)),
-                        ]),
-                      ),
-                      for (final trip in grouped[c]!.entries) ...[
-                        if (trip.key.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 48, top: 5),
-                          child: Row(children: [
-                            const Icon(Icons.flight_takeoff,
-                                color: Color(0xFF2FA8A0), size: 16),
-                            const SizedBox(width: 6),
-                            Text(
-                                '${trip.key}${_depth == DepthMode.countryOnly ? '  (${trip.value.values.expand((l) => l).length})' : ''}${_hasCoverStar(c, trip.key) ? ' ⭐' : ''}',
-                                style: const TextStyle(fontWeight: FontWeight.w600)),
-                          ]),
-                        ),
-                        for (final entry
-                            in trip.value.entries.where((e) => e.key.isNotEmpty))
-                          Padding(
-                            padding: EdgeInsets.only(left: trip.key.isEmpty ? 48 : 74, top: 3),
-                            child: Row(children: [
-                              const Icon(Icons.folder_open,
-                                  color: Color(0xFFF6CE7A), size: 16),
-                              const SizedBox(width: 6),
-                              Text(
-                                  '${entry.key}  (${entry.value.length})${_hasCoverStar(c, trip.key, entry.key) ? ' ⭐' : ''}'),
-                            ]),
-                          ),
-                      ],
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
             Row(
               children: [
-                SegmentedButton<OrganizeMode>(
-                  segments: [
-                    ButtonSegment(value: OrganizeMode.copy, label: Text(_s.copy)),
-                    ButtonSegment(value: OrganizeMode.move, label: Text(_s.move)),
-                  ],
-                  selected: {_mode},
-                  onSelectionChanged: (v) => setState(() => _mode = v.first),
+                const Icon(Icons.route_outlined, size: 18, color: kTeal),
+                const SizedBox(width: 6),
+                Text(_s.showRoute),
+                Switch(
+                  value: _showRoute,
+                  onChanged: (v) {
+                    setState(() => _showRoute = v);
+                    _saveSettings();
+                  },
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: _busy ? null : _organize,
-                    icon: const Icon(Icons.drive_file_move_outline),
-                    label: Text(_s.organize),
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    ),
-                  ),
+                const Spacer(),
+                Text(
+                  _s.tapHint,
+                  style: const TextStyle(color: Colors.black45, fontSize: 12),
                 ),
               ],
             ),
+            const SizedBox(height: 10),
+            _nameBuilderCard(),
+            const SizedBox(height: 12),
+            _travelModeCard(),
             const SizedBox(height: 20),
-            for (final c in visible) ...[
-              Row(children: [
-                if (_covers[c] != null && _covers[c]!.startsWith('/'))
-                  Padding(
-                    padding: const EdgeInsets.only(right: 10),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: Image.file(File(_covers[c]!),
-                          width: 44, height: 44, fit: BoxFit.cover, cacheWidth: 120),
+            for (final c in visibleCountries) ...[
+              Row(
+                children: [
+                  if (_covers[c] != null && _covers[c]!.startsWith('/'))
+                    Padding(
+                      padding: const EdgeInsets.only(right: 10),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.file(
+                          File(_covers[c]!),
+                          width: 44,
+                          height: 44,
+                          fit: BoxFit.cover,
+                          cacheWidth: 120,
+                        ),
+                      ),
+                    ),
+                  Text(
+                    '${_flagForDisplay(c)} $c',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 21,
                     ),
                   ),
-                Text(c,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 20)),
-                if (_covers[c] != null) const Text(' ⭐'),
-              ]),
+                  if (_covers[c] != null) const Text(' ⭐'),
+                ],
+              ),
               const SizedBox(height: 8),
               for (final trip in grouped[c]!.entries) ...[
-                if (trip.key.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(children: [
-                          const Icon(Icons.flight_takeoff,
-                              size: 18, color: Color(0xFF2FA8A0)),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.flight_takeoff,
+                            size: 18,
+                            color: kTeal,
+                          ),
                           const SizedBox(width: 4),
                           Text(
-                              '${trip.key}${_hasCoverStar(c, trip.key) ? ' ⭐' : ''}',
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold, fontSize: 16)),
+                            trip.key,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
+                            ),
+                          ),
                           IconButton(
                             icon: const Icon(Icons.edit_note, size: 20),
-                            tooltip: '여행 심정 메모',
+                            tooltip: _s.tripMemo,
                             onPressed: () =>
                                 _editMemo('$c/${trip.key}', '$c ${trip.key}'),
                           ),
-                        ]),
-                        if (_showRoute)
-                          Text(_routeOf(trip.value),
-                              style: const TextStyle(
-                                  color: Color(0xFF2FA8A0), fontSize: 13)),
-                        if (_memos['$c/${trip.key}'] != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Text('💌 ${_memos['$c/${trip.key}']}',
-                                style: const TextStyle(
-                                    color: Colors.black54, fontStyle: FontStyle.italic)),
+                        ],
+                      ),
+                      if (_showRoute)
+                        Text(
+                          _routeOf(trip.value),
+                          style: const TextStyle(
+                            color: kTealDark,
+                            fontSize: 13,
                           ),
-                      ]),
+                        ),
+                      if (_memos['$c/${trip.key}'] != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            '💌 ${_memos['$c/${trip.key}']}',
+                            style: const TextStyle(
+                              color: Colors.black54,
+                              fontStyle: FontStyle.italic,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
                 for (final entry in trip.value.entries) ...[
-                if (entry.key.isNotEmpty) ...[
-                Row(children: [
-                  const Icon(Icons.place, size: 18, color: Color(0xFFE86A92)),
-                  const SizedBox(width: 4),
-                  Text('${entry.key} · ${entry.value.length}',
-                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
-                  IconButton(
-                    icon: const Icon(Icons.edit_note, size: 19),
-                    tooltip: '도시 심정 메모',
-                    onPressed: () => _editMemo(
-                        '$c/${trip.key}/${entry.key}', entry.key),
+                  if (entry.key.isNotEmpty) ...[
+                    Row(
+                      children: [
+                        const Icon(Icons.place, size: 18, color: kCoral),
+                        const SizedBox(width: 4),
+                        Text(
+                          '${entry.key} · ${entry.value.length}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 16,
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.edit_note, size: 19),
+                          tooltip: _s.cityMemo,
+                          onPressed: () => _editMemo(
+                            '$c/${trip.key}/${entry.key}',
+                            entry.key,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_memos['$c/${trip.key}/${entry.key}'] != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(
+                          '💌 ${_memos['$c/${trip.key}/${entry.key}']}',
+                          style: const TextStyle(
+                            color: Colors.black54,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ),
+                  ],
+                  const SizedBox(height: 8),
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 2,
+                          crossAxisSpacing: 10,
+                          mainAxisSpacing: 10,
+                          childAspectRatio: 1.15,
+                        ),
+                    itemCount: entry.value.length,
+                    itemBuilder: (context, i) => _PhotoTile(
+                      photo: entry.value[i],
+                      strings: _s,
+                      folderLangCode: _folderLangCode,
+                      isCover: _isCover(entry.value[i]),
+                      thumb: _thumbOf(entry.value[i]),
+                      onTap: () => _placeManually(entry.value[i]),
+                      onLongPress: () => _chooseCover(entry.value[i]),
+                    ),
                   ),
-                ]),
-                if (_memos['$c/${trip.key}/${entry.key}'] != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Text('💌 ${_memos['$c/${trip.key}/${entry.key}']}',
-                        style: const TextStyle(
-                            color: Colors.black54, fontStyle: FontStyle.italic)),
-                  ),
-                ],
-                const SizedBox(height: 8),
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 3,
-                    crossAxisSpacing: 8,
-                    mainAxisSpacing: 8,
-                  ),
-                  itemCount: entry.value.length,
-                  itemBuilder: (context, i) => _PhotoTile(
-                    photo: entry.value[i],
-                    strings: _s,
-                    folderLangCode: _folderLangCode,
-                    isCover: _isCover(entry.value[i]),
-                    onTap: () => _placeManually(entry.value[i]),
-                    onLongPress: () => _chooseCover(entry.value[i]),
-                  ),
-                ),
-                const SizedBox(height: 18),
+                  const SizedBox(height: 18),
                 ],
               ],
             ],
           ],
         ],
       ),
+    );
+  }
+
+  String _flagForDisplay(String displayCountry) {
+    for (final e in kCountryIso.entries) {
+      if (countryNameIn(e.key, _folderLangCode) == displayCountry) {
+        return flagEmoji(e.key);
+      }
+    }
+    return '';
+  }
+
+  String? _isoForDisplay(String displayCountry) {
+    for (final e in kCountryIso.entries) {
+      if (countryNameIn(e.key, _folderLangCode) == displayCountry) {
+        return e.value;
+      }
+    }
+    return null;
+  }
+}
+
+/// 앨범 고르기: 표지 + 사진 수, 다중 선택, 핀치/슬라이더로 크기 조절
+class AlbumPickerPage extends StatefulWidget {
+  final List<Map<String, dynamic>> albums;
+  final Set<String> initialSelected;
+  final AppStrings strings;
+  const AlbumPickerPage({
+    super.key,
+    required this.albums,
+    required this.initialSelected,
+    required this.strings,
+  });
+
+  @override
+  State<AlbumPickerPage> createState() => _AlbumPickerPageState();
+}
+
+class _AlbumPickerPageState extends State<AlbumPickerPage> {
+  late final Set<String> _selected = {...widget.initialSelected};
+  int _columns = 3;
+  double _scaleStart = 1;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.strings;
+    return Scaffold(
+      appBar: AppBar(title: Text(s.pickAlbums)),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: FilledButton(
+            onPressed: _selected.isEmpty
+                ? null
+                : () => Navigator.pop(context, _selected.toList()),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+            ),
+            child: Text(s.albumsSelected(_selected.length)),
+          ),
+        ),
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Row(
+              children: [
+                const Icon(Icons.grid_view, size: 18, color: Colors.black45),
+                Expanded(
+                  child: Slider(
+                    value: (6 - _columns).toDouble(),
+                    min: 1,
+                    max: 4,
+                    divisions: 3,
+                    onChanged: (v) => setState(() => _columns = 6 - v.round()),
+                  ),
+                ),
+                const Icon(Icons.grid_on, size: 18, color: Colors.black45),
+              ],
+            ),
+          ),
+          Expanded(
+            child: GestureDetector(
+              onScaleStart: (_) => _scaleStart = 1,
+              onScaleUpdate: (d) {
+                if (d.scale > 1.25 && _scaleStart == 1) {
+                  _scaleStart = d.scale;
+                  if (_columns > 2) setState(() => _columns--);
+                } else if (d.scale < 0.8 && _scaleStart == 1) {
+                  _scaleStart = d.scale;
+                  if (_columns < 5) setState(() => _columns++);
+                }
+              },
+              child: GridView.builder(
+                padding: const EdgeInsets.all(16),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: _columns,
+                  crossAxisSpacing: 10,
+                  mainAxisSpacing: 10,
+                  childAspectRatio: 0.82,
+                ),
+                itemCount: widget.albums.length,
+                itemBuilder: (_, i) {
+                  final a = widget.albums[i];
+                  final id = a['id'].toString();
+                  final selected = _selected.contains(id);
+                  return GestureDetector(
+                    onTap: () => setState(() {
+                      selected ? _selected.remove(id) : _selected.add(id);
+                    }),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(14),
+                                child: _AlbumCover(
+                                  coverUri: a['coverUri']?.toString() ?? '',
+                                ),
+                              ),
+                              if (selected)
+                                Container(
+                                  decoration: BoxDecoration(
+                                    color: kTeal.withValues(alpha: 0.25),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: kTealDark,
+                                      width: 3,
+                                    ),
+                                  ),
+                                ),
+                              Positioned(
+                                top: 6,
+                                right: 6,
+                                child: CircleAvatar(
+                                  radius: 13,
+                                  backgroundColor: selected
+                                      ? kTealDark
+                                      : Colors.white70,
+                                  child: Icon(
+                                    Icons.check,
+                                    size: 16,
+                                    color: selected
+                                        ? Colors.white
+                                        : Colors.black38,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          a['name']?.toString() ?? '',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        Text(
+                          '${a['count']}',
+                          style: const TextStyle(
+                            color: Colors.black45,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AlbumCover extends StatefulWidget {
+  final String coverUri;
+  const _AlbumCover({required this.coverUri});
+
+  @override
+  State<_AlbumCover> createState() => _AlbumCoverState();
+}
+
+class _AlbumCoverState extends State<_AlbumCover> {
+  String? _path;
+
+  @override
+  void initState() {
+    super.initState();
+    _saf
+        .invokeMethod<String>('thumbnail', {'uri': widget.coverUri})
+        .then((p) {
+          if (mounted) setState(() => _path = p);
+        })
+        .catchError((_) => null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_path == null) {
+      return Container(
+        color: kMint,
+        child: const Icon(Icons.photo_album_outlined, color: kTeal, size: 36),
+      );
+    }
+    return Image.file(
+      File(_path!),
+      fit: BoxFit.cover,
+      cacheWidth: 400,
+      errorBuilder: (_, __, ___) => Container(color: kMint),
     );
   }
 }
@@ -1464,8 +2634,10 @@ class _PlacePickerSheetState extends State<_PlacePickerSheet> {
     final filtered = _query.isEmpty
         ? kCities
         : kCities
-            .where((c) => c.city.contains(_query) || c.country.contains(_query))
-            .toList();
+              .where(
+                (c) => c.city.contains(_query) || c.country.contains(_query),
+              )
+              .toList();
     return DraggableScrollableSheet(
       expand: false,
       initialChildSize: 0.75,
@@ -1474,14 +2646,16 @@ class _PlacePickerSheetState extends State<_PlacePickerSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(photo.name,
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis),
+            Text(
+              photo.name,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             const SizedBox(height: 4),
             Text(
               photo.place != null
-                  ? '현재: ${photo.place!.country} ${photo.place!.city}'
+                  ? '${photo.place!.country} ${photo.place!.city}'
                   : s.noLocation,
               style: const TextStyle(color: Colors.black54),
             ),
@@ -1491,19 +2665,27 @@ class _PlacePickerSheetState extends State<_PlacePickerSheet> {
                 onPressed: () => Navigator.pop(ctx, photo.recommended),
                 icon: const Icon(Icons.auto_awesome),
                 label: Text(
-                    '${s.applyRecommendation}: ${photo.recommended!.country} ${photo.recommended!.city}'
-                    '${photo.recommendReason != null ? ' (${photo.recommendReason})' : ''}'),
-                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                  '${s.applyRecommendation}: ${photo.recommended!.country} ${photo.recommended!.city}'
+                  '${photo.recommendReason != null ? ' (${photo.recommendReason})' : ''}',
+                ),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
               ),
             ],
             const SizedBox(height: 14),
-            Text(s.choosePlace, style: const TextStyle(fontWeight: FontWeight.bold)),
+            Text(
+              s.choosePlace,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 8),
             TextField(
               decoration: InputDecoration(
                 hintText: s.searchCity,
                 prefixIcon: const Icon(Icons.search),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
               onChanged: (v) => setState(() => _query = v.trim()),
             ),
@@ -1516,7 +2698,7 @@ class _PlacePickerSheetState extends State<_PlacePickerSheet> {
                   final c = filtered[i];
                   return ListTile(
                     dense: true,
-                    leading: const Icon(Icons.place_outlined, color: Color(0xFFE86A92)),
+                    leading: Text(flagEmoji(c.country)),
                     title: Text('${c.city} · ${c.country}'),
                     onTap: () => Navigator.pop(ctx, c),
                   );
@@ -1537,57 +2719,55 @@ class _PhotoTile extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final bool isCover;
-  const _PhotoTile(
-      {required this.photo,
-      required this.strings,
-      this.folderLangCode = 'ko',
-      required this.onTap,
-      this.onLongPress,
-      this.isCover = false});
+  final Widget thumb;
+  const _PhotoTile({
+    required this.photo,
+    required this.strings,
+    this.folderLangCode = 'ko',
+    required this.onTap,
+    this.onLongPress,
+    this.isCover = false,
+    required this.thumb,
+  });
 
   @override
   Widget build(BuildContext context) {
     final label = photo.place != null
-        ? cityNameIn(photo.place!.city, folderLangCode)
+        ? '${flagEmoji(photo.place!.country)} ${cityNameIn(photo.place!.city, folderLangCode)}'
         : photo.recommended != null
-            ? '${strings.recommended}: ${cityNameIn(photo.recommended!.city, folderLangCode)}'
-            : strings.noLocation;
+        ? '${strings.recommended}: ${cityNameIn(photo.recommended!.city, folderLangCode)}'
+        : strings.noLocation;
     return GestureDetector(
       onTap: onTap,
       onLongPress: onLongPress,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (photo.path.isNotEmpty || photo.thumbPath != null)
-              Image.file(File(photo.path.isNotEmpty ? photo.path : photo.thumbPath!),
-                  fit: BoxFit.cover,
-                  cacheWidth: 300,
-                  errorBuilder: (_, __, ___) => Container(color: photo.sampleColor))
-            else
-              Container(
-                color: photo.sampleColor,
-                child: Icon(photo.sampleIcon, size: 40, color: Colors.white),
-              ),
+            thumb,
             if (isCover)
               const Positioned(
-                top: 6,
-                left: 6,
+                top: 8,
+                left: 8,
                 child: CircleAvatar(
-                  radius: 13,
-                  backgroundColor: Color(0xFFF2B84B),
-                  child: Icon(Icons.star, size: 15, color: Colors.white),
+                  radius: 14,
+                  backgroundColor: kAmber,
+                  child: Icon(Icons.star, size: 16, color: Colors.white),
                 ),
               ),
             if (photo.recommended != null && photo.place == null)
               const Positioned(
-                top: 6,
-                right: 6,
+                top: 8,
+                right: 8,
                 child: CircleAvatar(
-                  radius: 13,
-                  backgroundColor: Color(0xFFE86A92),
-                  child: Icon(Icons.auto_awesome, size: 15, color: Colors.white),
+                  radius: 14,
+                  backgroundColor: kCoral,
+                  child: Icon(
+                    Icons.auto_awesome,
+                    size: 16,
+                    color: Colors.white,
+                  ),
                 ),
               ),
             Positioned(
@@ -1595,12 +2775,14 @@ class _PhotoTile extends StatelessWidget {
               right: 0,
               bottom: 0,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                color: Colors.black.withValues(alpha: 0.45),
-                child: Text(label,
-                    style: const TextStyle(color: Colors.white, fontSize: 11),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                color: Colors.black.withValues(alpha: 0.42),
+                child: Text(
+                  label,
+                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ),
           ],

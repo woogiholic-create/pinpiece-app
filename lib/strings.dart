@@ -7,65 +7,214 @@ class AppStrings {
 
   String _t(Map<String, String> m) => m[lang] ?? m['ko']!;
 
-  String get appTitle => _t({'ko': 'PinPiece', 'en': 'PinPiece', 'ja': 'PinPiece'});
+  String get appTitle =>
+      _t({'ko': 'PinPiece', 'en': 'PinPiece', 'ja': 'PinPiece'});
   String get headline => _t({
-        'ko': '사진을 넣으면\n나라 · 도시로 자동 분류해요',
-        'en': 'Drop in photos,\nsorted by country & city',
-        'ja': '写真を入れると\n国・都市に自動分類',
-      });
+    'ko': '사진을 넣으면\n나라 · 도시로 자동 분류해요',
+    'en': 'Drop in photos,\nsorted by country & city',
+    'ja': '写真を入れると\n国・都市に自動分類',
+  });
   String get privacyNote => _t({
-        'ko': '사진 GPS를 기기 안에서만 읽어요. 사진은 밖으로 전송되지 않아요.',
-        'en': 'GPS is read on-device only. Photos never leave your device.',
-        'ja': 'GPSは端末内でのみ読み取ります。写真は送信されません。',
-      });
-  String get pickPhotos => _t({'ko': '사진 선택하기', 'en': 'Pick photos', 'ja': '写真を選ぶ'});
-  String get pickFolder => _t({'ko': '폴더 지정해서 불러오기', 'en': 'Pick a folder', 'ja': 'フォルダを指定'});
+    'ko': '사진 GPS를 기기 안에서만 읽어요. 사진은 밖으로 전송되지 않아요.',
+    'en': 'GPS is read on-device only. Photos never leave your device.',
+    'ja': 'GPSは端末内でのみ読み取ります。写真は送信されません。',
+  });
+  String get pickPhotos =>
+      _t({'ko': '사진 선택하기', 'en': 'Pick photos', 'ja': '写真を選ぶ'});
+  String get pickFolder =>
+      _t({'ko': '폴더 지정해서 불러오기', 'en': 'Pick a folder', 'ja': 'フォルダを指定'});
   String get sample => _t({'ko': '샘플 보기', 'en': 'Sample', 'ja': 'サンプル'});
   String get sorting => _t({'ko': '분류 중…', 'en': 'Sorting…', 'ja': '分類中…'});
   String get empty => _t({
-        'ko': '아직 사진이 없어요.\n폴더나 사진을 선택하거나 샘플을 눌러보세요.',
-        'en': 'No photos yet.\nPick a folder or photos, or try the sample.',
-        'ja': 'まだ写真がありません。\nフォルダか写真を選ぶか、サンプルをどうぞ。',
-      });
+    'ko': '아직 사진이 없어요.\n폴더나 사진을 선택하거나 샘플을 눌러보세요.',
+    'en': 'No photos yet.\nPick a folder or photos, or try the sample.',
+    'ja': 'まだ写真がありません。\nフォルダか写真を選ぶか、サンプルをどうぞ。',
+  });
   String get all => _t({'ko': '전체', 'en': 'All', 'ja': 'すべて'});
-  String get folderPreview => _t({'ko': '폴더 미리보기', 'en': 'Folder preview', 'ja': 'フォルダプレビュー'});
-  String get rootFolder => _t({'ko': '여행사진', 'en': 'TravelPhotos', 'ja': '旅行写真'});
-  String get noLocation => _t({'ko': '위치 없음', 'en': 'No location', 'ja': '位置なし'});
-  String get noGpsPhotos => _t({'ko': 'GPS 없는 사진', 'en': 'Photos without GPS', 'ja': 'GPSのない写真'});
+  String get folderPreview =>
+      _t({'ko': '폴더 미리보기', 'en': 'Folder preview', 'ja': 'フォルダプレビュー'});
+  String get rootFolder =>
+      _t({'ko': '여행사진', 'en': 'TravelPhotos', 'ja': '旅行写真'});
+  String get noLocation =>
+      _t({'ko': '위치 없음', 'en': 'No location', 'ja': '位置なし'});
+  String get noGpsPhotos =>
+      _t({'ko': 'GPS 없는 사진', 'en': 'Photos without GPS', 'ja': 'GPSのない写真'});
   String get copy => _t({'ko': '복사', 'en': 'Copy', 'ja': 'コピー'});
   String get move => _t({'ko': '이동', 'en': 'Move', 'ja': '移動'});
-  String get organize => _t({'ko': '이대로 정리 실행', 'en': 'Organize now', 'ja': 'このまま整理する'});
+  String get organize =>
+      _t({'ko': '이대로 정리 실행', 'en': 'Organize now', 'ja': 'このまま整理する'});
   String get tapToPlace => _t({
-        'ko': '사진을 누르면 직접 위치를 바꿀 수 있어요',
-        'en': 'Tap a photo to change its place manually',
-        'ja': '写真をタップすると場所を手動で変更できます',
-      });
+    'ko': '사진을 누르면 직접 위치를 바꿀 수 있어요',
+    'en': 'Tap a photo to change its place manually',
+    'ja': '写真をタップすると場所を手動で変更できます',
+  });
   String get recommended => _t({'ko': '추천', 'en': 'Suggested', 'ja': 'おすすめ'});
   String get applyRecommendation =>
       _t({'ko': '추천 위치 적용', 'en': 'Apply suggestion', 'ja': 'おすすめを適用'});
-  String get choosePlace => _t({'ko': '위치 직접 선택', 'en': 'Choose place', 'ja': '場所を選ぶ'});
+  String get choosePlace =>
+      _t({'ko': '위치 직접 선택', 'en': 'Choose place', 'ja': '場所を選ぶ'});
   String get mediaLocationTitle => _t({
-        'ko': '사진 위치 정보 허용',
-        'en': 'Allow photo location',
-        'ja': '写真の位置情報を許可',
-      });
+    'ko': '사진 위치 정보 허용',
+    'en': 'Allow photo location',
+    'ja': '写真の位置情報を許可',
+  });
   String get mediaLocationBody => _t({
-        'ko': '사진에 찍힌 위치(GPS)로 나라·도시를 자동 분류하려면 위치 정보 접근을 허용해주세요. 위치는 기기 안에서만 읽고 밖으로 보내지 않아요.',
-        'en': 'To sort photos by country & city using their GPS, please allow location access. It is read on-device only.',
-        'ja': '写真のGPSで国・都市に自動分類するため、位置情報へのアクセスを許可してください。端末内でのみ読み取ります。',
-      });
+    'ko':
+        '사진에 찍힌 위치(GPS)로 나라·도시를 자동 분류하려면 위치 정보 접근을 허용해주세요. 위치는 기기 안에서만 읽고 밖으로 보내지 않아요.',
+    'en':
+        'To sort photos by country & city using their GPS, please allow location access. It is read on-device only.',
+    'ja': '写真のGPSで国・都市に自動分類するため、位置情報へのアクセスを許可してください。端末内でのみ読み取ります。',
+  });
   String get allow => _t({'ko': '허용하기', 'en': 'Allow', 'ja': '許可する'});
   String get later => _t({'ko': '나중에', 'en': 'Later', 'ja': 'あとで'});
   String get mediaLocationDenied => _t({
-        'ko': '위치 정보가 허용되지 않아 GPS 없는 사진으로 분류될 수 있어요.',
-        'en': 'Without location access, photos may be grouped as having no GPS.',
-        'ja': '位置情報が許可されていないため、GPSなしとして分類される場合があります。',
-      });
-  String get searchCity => _t({'ko': '도시 검색 (예: 퀸스타운)', 'en': 'Search city', 'ja': '都市を検索'});
-  String get folderLang => _t({'ko': '폴더명 언어', 'en': 'Folder name language', 'ja': 'フォルダ名の言語'});
-  String get followUi => _t({'ko': 'UI 언어 따름', 'en': 'Follow UI', 'ja': 'UI言語に従う'});
-  String get depth => _t({'ko': '분류 깊이', 'en': 'Grouping depth', 'ja': '分類の深さ'});
-  String get countryOnly => _t({'ko': '나라까지만', 'en': 'Country only', 'ja': '国まで'});
-  String get countryCity => _t({'ko': '나라 > 도시', 'en': 'Country > City', 'ja': '国 > 都市'});
-  String get unknownDate => _t({'ko': '날짜 미상', 'en': 'Unknown date', 'ja': '日付不明'});
+    'ko': '위치 정보가 허용되지 않아 GPS 없는 사진으로 분류될 수 있어요.',
+    'en': 'Without location access, photos may be grouped as having no GPS.',
+    'ja': '位置情報が許可されていないため、GPSなしとして分類される場合があります。',
+  });
+  String get searchCity =>
+      _t({'ko': '도시 검색 (예: 퀸스타운)', 'en': 'Search city', 'ja': '都市を検索'});
+  String get folderLang =>
+      _t({'ko': '폴더명 언어', 'en': 'Folder name language', 'ja': 'フォルダ名の言語'});
+  String get followUi =>
+      _t({'ko': 'UI 언어 따름', 'en': 'Follow UI', 'ja': 'UI言語に従う'});
+  String get depth =>
+      _t({'ko': '분류 깊이', 'en': 'Grouping depth', 'ja': '分類の深さ'});
+  String get countryOnly =>
+      _t({'ko': '나라까지만', 'en': 'Country only', 'ja': '国まで'});
+  String get countryCity =>
+      _t({'ko': '나라 > 도시', 'en': 'Country > City', 'ja': '国 > 都市'});
+  String get unknownDate =>
+      _t({'ko': '날짜 미상', 'en': 'Unknown date', 'ja': '日付不明'});
+  String get pickAlbums => _t({'ko': '앨범 고르기', 'en': 'Pick albums'});
+  String get closeSample => _t({'ko': '샘플 닫기', 'en': 'Close sample'});
+  String get periodAll => _t({'ko': '전체 기간', 'en': 'All time'});
+  String get period7 => _t({'ko': '지난 7일', 'en': 'Last 7 days'});
+  String get period30 => _t({'ko': '지난 1달', 'en': 'Last month'});
+  String get periodCustom => _t({'ko': '기간 지정', 'en': 'Custom period'});
+  String get pickPeriod => _t({'ko': '정리할 기간 선택', 'en': 'Pick a period'});
+  String get countriesUnit => _t({'ko': '개 나라', 'en': 'countries'});
+  String get showRoute => _t({'ko': '이동 경로', 'en': 'Route'});
+  String get tapHint =>
+      _t({'ko': '눌러서 위치 변경 · 길게 눌러 표지', 'en': 'Tap to move · hold for cover'});
+  String get folderNameTitle => _t({'ko': '폴더 이름 만들기', 'en': 'Folder name'});
+  String get folderNameHint => _t({
+    'ko': '버튼을 누른 순서대로 이름이 만들어져요. 다시 누르면 빠져요.',
+    'en': 'Tap parts in order to build the name. Tap again to remove.',
+  });
+  String get partDate => _t({'ko': '날짜', 'en': 'Date'});
+  String get partFlag => _t({'ko': '국기', 'en': 'Flag'});
+  String get partCountry => _t({'ko': '나라명', 'en': 'Country'});
+  String get partCity => _t({'ko': '도시명', 'en': 'City'});
+  String get nestInCountry =>
+      _t({'ko': '나라 폴더 안에 넣기', 'en': 'Put inside country folder'});
+  String get galleryPreview =>
+      _t({'ko': '갤러리에서 이렇게 보여요', 'en': 'How it looks in your gallery'});
+  String get travelMode => _t({'ko': '여행 모드', 'en': 'Trip mode'});
+  String get travelModeHint => _t({
+    'ko': '여행 기간과 폴더 이름을 정해두면, 그 기간 사진은 그 폴더로 모여요.',
+    'en': 'Set a trip period and folder name; photos from then go there.',
+  });
+  String get travelModeSet => _t({'ko': '여행 모드 정하기', 'en': 'Set trip mode'});
+  String get edit => _t({'ko': '수정', 'en': 'Edit'});
+  String get turnOff => _t({'ko': '끄기', 'en': 'Turn off'});
+  String get travelFolderName => _t({'ko': '폴더 이름', 'en': 'Folder name'});
+  String get travelFolderHint => _t({
+    'ko': '예: 26.12_🇳🇿_뉴질랜드 가족여행',
+    'en': 'e.g. 26.12_New Zealand trip',
+  });
+  String get travelModeSaved =>
+      _t({'ko': '여행 모드를 정했어요', 'en': 'Trip mode saved'});
+  String travelModeCount(int n) =>
+      _t({'ko': '해당 사진 $n장', 'en': '$n photos match'});
+  String get settings => _t({'ko': '설정', 'en': 'Settings'});
+  String get uiLang => _t({'ko': '앱 언어', 'en': 'App language'});
+  String get includeDomestic =>
+      _t({'ko': '국내 사진도 정리하기', 'en': 'Include home-country photos'});
+  String get includeDomesticHint => _t({
+    'ko': '끄면 국내 사진은 빼고 정리해요. 직접 고른 사진은 항상 정리해요.',
+    'en': 'Off skips home photos. Hand-picked photos are always included.',
+  });
+  String get developerMenu => _t({'ko': '개발자 메뉴', 'en': 'Developer'});
+  String get lifetimeTitle =>
+      _t({'ko': '평생 이용권 (한 번 결제)', 'en': 'Lifetime pass (one payment)'});
+  String get lifetimeBody => _t({
+    'ko': '광고 없이, 장수 제한 없이 평생 쓸 수 있어요.',
+    'en': 'No ads, no photo limit, forever.',
+  });
+  String get lifetimeOwned =>
+      _t({'ko': '평생 이용권 사용 중', 'en': 'Lifetime pass active'});
+  String freeRemaining(int n) => _t({
+    'ko': '무료로 ${n < 0 ? 0 : n}장 더 정리할 수 있어요',
+    'en': '${n < 0 ? 0 : n} free photos left',
+  });
+  String get buyLifetime => _t({'ko': '평생 이용권 구매', 'en': 'Buy lifetime pass'});
+  String get restorePurchase => _t({'ko': '구매 복원', 'en': 'Restore purchase'});
+  String get storeComingSoon => _t({
+    'ko': '스토어 결제는 출시 준비 중이에요.',
+    'en': 'Store payment is coming with the release.',
+  });
+  String get previewTitle =>
+      _t({'ko': '이대로 정리할까요?', 'en': 'Organize like this?'});
+  String get organizeConfirm => _t({'ko': '이대로 정리', 'en': 'Organize'});
+  String get appFolder => _t({'ko': '앱 폴더', 'en': 'App folder'});
+  String get pickedFolder => _t({'ko': '지정 폴더', 'en': 'Chosen folder'});
+  String get doneTitle => _t({'ko': '정리 완료', 'en': 'Done'});
+  String get resultTitle => _t({'ko': '정리 결과', 'en': 'Result'});
+  String doneBody(int done, int failed) => _t({
+    'ko': '$done장 정리했어요${failed > 0 ? ', $failed장은 못 했어요' : ''}',
+    'en': 'Organized $done photos${failed > 0 ? ', $failed failed' : ''}',
+  });
+  String get fallbackNote => _t({
+    'ko': '지정 폴더에 쓸 수 없어 앱 폴더에 정리했어요.',
+    'en': 'Could not write to the chosen folder, used the app folder.',
+  });
+  String deleteFailedNote(int n) => _t({
+    'ko': '$n장은 원본을 지우지 못해 복사만 됐어요.',
+    'en': '$n originals could not be deleted, so they were copied.',
+  });
+  String get ok => _t({'ko': '확인', 'en': 'OK'});
+  String get cancel => _t({'ko': '취소', 'en': 'Cancel'});
+  String get save => _t({'ko': '저장', 'en': 'Save'});
+  String get reasonNoPhotos =>
+      _t({'ko': '앨범이나 사진을 먼저 골라주세요', 'en': 'Pick albums or photos first'});
+  String get reasonSample => _t({
+    'ko': '샘플은 정리할 수 없어요. 내 사진을 골라보세요',
+    'en': 'Samples cannot be organized. Pick your photos',
+  });
+  String get reasonDomestic => _t({
+    'ko': '국내 사진만 있어서 정리할 게 없어요. 설정에서 국내 사진도 켤 수 있어요',
+    'en': 'Only home-country photos here. You can include them in settings',
+  });
+  String get reasonPeriod =>
+      _t({'ko': '이 기간에는 사진이 없어요', 'en': 'No photos in this period'});
+  String get reasonNoPlace => _t({
+    'ko': '위치를 아는 사진이 없어요. 사진을 눌러 직접 정해주세요',
+    'en': 'No photos with a known place. Tap one to set it',
+  });
+  String get photoAccessDenied => _t({
+    'ko': '사진 접근을 허용해야 앨범을 볼 수 있어요.',
+    'en': 'Photo access is needed to see albums.',
+  });
+  String get noAlbums => _t({'ko': '앨범을 찾지 못했어요.', 'en': 'No albums found.'});
+  String get noPhotosInAlbums =>
+      _t({'ko': '고른 앨범에 사진이 없어요.', 'en': 'No photos in those albums.'});
+  String get loadFailed =>
+      _t({'ko': '불러오지 못했어요. 다시 시도해주세요.', 'en': 'Could not load. Try again.'});
+  String loadedCount(int n) =>
+      _t({'ko': '$n장 불러왔어요', 'en': 'Loaded $n photos'});
+  String albumsSelected(int n) =>
+      _t({'ko': '앨범 $n개로 정리하기', 'en': 'Use $n albums'});
+  String domesticExcluded(int n) =>
+      _t({'ko': '국내 $n장 제외', 'en': '$n home photos skipped'});
+  String get coverNeedsPlace => _t({
+    'ko': '위치가 정해진 사진만 표지로 쓸 수 있어요.',
+    'en': 'Only placed photos can be a cover.',
+  });
+  String get setCover => _t({'ko': '⭐ 표지로 지정', 'en': '⭐ Set as cover'});
+  String get photoMemo =>
+      _t({'ko': '이 사진에 마음 남기기', 'en': 'Leave a note on this photo'});
+  String get memoHint => _t({'ko': '그때의 마음을 적어보세요', 'en': 'Write how it felt'});
+  String get tripMemo => _t({'ko': '여행 마음 메모', 'en': 'Trip note'});
+  String get cityMemo => _t({'ko': '도시 마음 메모', 'en': 'City note'});
 }

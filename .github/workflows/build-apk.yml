@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,8 +19,16 @@ jobs:
           channel: stable
           flutter-version: 3.35.6
       - run: flutter pub get
+      - run: flutter analyze lib
       - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
           name: travel-photo-mvp-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+      - name: Publish to Releases (latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk pinpiece.apk
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "PinPiece latest" --notes "자동 빌드 최신 APK"
+          gh release upload latest pinpiece.apk --clobber

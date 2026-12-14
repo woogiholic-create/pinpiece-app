@@ -2,6 +2,7 @@ package com.park.travel_photo
 
 import android.Manifest
 import android.app.Activity
+import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.ExifInterface
@@ -31,8 +32,12 @@ class MainActivity : FlutterActivity() {
     private val channelName = "pinpiece/saf"
     private val pickFolderRequest = 4101
     private val mediaLocationRequest = 4102
+    private val pickDestFolderRequest = 4103
+    private val photoAccessRequest = 4104
     private var pendingPick: MethodChannel.Result? = null
+    private var pendingPickDest: MethodChannel.Result? = null
     private var pendingPermission: MethodChannel.Result? = null
+    private var pendingPhotoPermission: MethodChannel.Result? = null
     private val io = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -47,19 +52,25 @@ class MainActivity : FlutterActivity() {
         when (call.method) {
             "pickFolder" -> {
                 pendingPick = result
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                    addFlags(
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-                            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
-                    )
-                }
-                startActivityForResult(intent, pickFolderRequest)
+                launchPickFolder(pickFolderRequest)
             }
             "savedFolder" -> result.success(savedFolderInfo())
+            "pickDestFolder" -> {
+                pendingPickDest = result
+                launchPickFolder(pickDestFolderRequest)
+            }
+            "savedDestFolder" -> result.success(savedDestFolderInfo())
             "hasMediaLocation" -> result.success(hasMediaLocation())
             "ensureMediaLocation" -> ensureMediaLocation(result)
+            "hasPhotoAccess" -> result.success(hasPhotoAccess())
+            "ensurePhotoAccess" -> ensurePhotoAccess(result)
+            "listAlbums" -> async(result) { listAlbums() }
+            "listAlbumPhotos" -> async(result) {
+                listAlbumPhotos(call.argument<List<String>>("albumIds") ?: emptyList())
+            }
+            "deleteOriginal" -> async(result) {
+                deleteOriginal(call.argument<String>("uri"))
+            }
             "readExif" -> async(result) { readExif(Uri.parse(call.argument<String>("uri"))) }
             "listPhotos" -> async(result) { listPhotos(Uri.parse(call.argument<String>("treeUri"))) }
             "readHead" -> async(result) {
@@ -91,6 +102,18 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun launchPickFolder(requestCode: Int) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            )
+        }
+        startActivityForResult(intent, requestCode)
+    }
+
     private fun async(result: MethodChannel.Result, block: () -> Any?) {
         io.execute {
             try {
@@ -104,9 +127,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != pickFolderRequest) return
-        val result = pendingPick ?: return
-        pendingPick = null
+        val isDest = when (requestCode) {
+            pickFolderRequest -> false
+            pickDestFolderRequest -> true
+            else -> return
+        }
+        val result = (if (isDest) pendingPickDest else pendingPick) ?: return
+        if (isDest) pendingPickDest = null else pendingPick = null
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) {
             result.success(null)
@@ -121,7 +148,14 @@ class MainActivity : FlutterActivity() {
         } catch (_: SecurityException) {
         }
         val name = docName(treeDocUri(uri)) ?: "지정 폴더"
-        prefs().edit().putString("treeUri", uri.toString()).putString("treeName", name).apply()
+        if (isDest) {
+            prefs().edit()
+                .putString("destTreeUri", uri.toString())
+                .putString("destTreeName", name)
+                .apply()
+        } else {
+            prefs().edit().putString("treeUri", uri.toString()).putString("treeName", name).apply()
+        }
         result.success(mapOf("treeUri" to uri.toString(), "name" to name))
     }
 
@@ -151,11 +185,188 @@ class MainActivity : FlutterActivity() {
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != mediaLocationRequest) return
         val granted = grantResults.isNotEmpty() &&
             grantResults[0] == PackageManager.PERMISSION_GRANTED
-        pendingPermission?.success(granted)
-        pendingPermission = null
+        when (requestCode) {
+            mediaLocationRequest -> {
+                pendingPermission?.success(granted)
+                pendingPermission = null
+            }
+            photoAccessRequest -> {
+                pendingPhotoPermission?.success(granted)
+                pendingPhotoPermission = null
+            }
+        }
+    }
+
+    /** 앨범(MediaStore) 사진 접근 권한. API 33+ READ_MEDIA_IMAGES, 이하 READ_EXTERNAL_STORAGE. */
+    private fun hasPhotoAccess(): Boolean {
+        if (Build.VERSION.SDK_INT < 23) return true
+        val permission = if (Build.VERSION.SDK_INT >= 33) {
+            Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun ensurePhotoAccess(result: MethodChannel.Result) {
+        if (hasPhotoAccess()) {
+            result.success(true)
+            return
+        }
+        // ensureMediaLocation과 동시에 호출되지 않으며, 별도 request code/pending으로 분리됨
+        pendingPhotoPermission = result
+        val permission = if (Build.VERSION.SDK_INT >= 33) {
+            Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        requestPermissions(arrayOf(permission), photoAccessRequest)
+    }
+
+    /**
+     * MediaStore 이미지 전체를 BUCKET(앨범)별로 그룹핑.
+     * coverUri/latest는 앨범 내 가장 최근(DATE_TAKEN, 없으면 DATE_MODIFIED) 사진 기준.
+     * 권한이 없으면 빈 리스트.
+     */
+    private fun listAlbums(): List<Map<String, Any?>> {
+        if (!hasPhotoAccess()) return emptyList()
+        class Album(
+            val id: String,
+            var name: String,
+            var count: Int,
+            var coverId: Long,
+            var latest: Long
+        )
+        val albums = LinkedHashMap<String, Album>()
+        val cols = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.BUCKET_ID,
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Images.Media.DATE_TAKEN,
+            MediaStore.Images.Media.DATE_MODIFIED
+        )
+        try {
+            contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cols, null, null, null
+            )?.use { c ->
+                val idIdx = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                val bucketIdx = c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID)
+                val nameIdx =
+                    c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+                val takenIdx = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
+                val modifiedIdx =
+                    c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
+                while (c.moveToNext()) {
+                    val bucketId = if (c.isNull(bucketIdx)) "" else c.getLong(bucketIdx).toString()
+                    val photoId = c.getLong(idIdx)
+                    val taken = if (c.isNull(takenIdx)) 0L else c.getLong(takenIdx)
+                    // DATE_MODIFIED는 초 단위 → ms로 변환
+                    val modifiedMs =
+                        if (c.isNull(modifiedIdx)) 0L else c.getLong(modifiedIdx) * 1000L
+                    val ts = if (taken > 0L) taken else modifiedMs
+                    val album = albums.getOrPut(bucketId) {
+                        Album(
+                            id = bucketId,
+                            name = c.getString(nameIdx) ?: "",
+                            count = 0,
+                            coverId = photoId,
+                            latest = ts
+                        )
+                    }
+                    album.count++
+                    if (album.name.isEmpty()) album.name = c.getString(nameIdx) ?: ""
+                    if (ts >= album.latest) {
+                        album.latest = ts
+                        album.coverId = photoId
+                    }
+                }
+            }
+        } catch (_: SecurityException) {
+            return emptyList()
+        }
+        return albums.values
+            .sortedByDescending { it.count }
+            .map { album ->
+                mapOf<String, Any?>(
+                    "id" to album.id,
+                    "name" to album.name,
+                    "count" to album.count,
+                    "coverUri" to ContentUris.withAppendedId(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, album.coverId
+                    ).toString(),
+                    "latest" to album.latest
+                )
+            }
+    }
+
+    /**
+     * 선택한 앨범들의 사진 목록. DATE_TAKEN 내림차순, 최대 3000장.
+     * taken은 DATE_TAKEN(ms), 없으면 0. modified는 DATE_MODIFIED를 ms로 변환.
+     */
+    private fun listAlbumPhotos(albumIds: List<String>): List<Map<String, Any?>> {
+        if (!hasPhotoAccess() || albumIds.isEmpty()) return emptyList()
+        val cols = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DISPLAY_NAME,
+            MediaStore.Images.Media.DATE_MODIFIED,
+            MediaStore.Images.Media.DATE_TAKEN,
+            MediaStore.Images.Media.BUCKET_ID
+        )
+        val placeholders = albumIds.joinToString(",") { "?" }
+        val selection = "${MediaStore.Images.Media.BUCKET_ID} IN ($placeholders)"
+        val sortOrder = "${MediaStore.Images.Media.DATE_TAKEN} DESC"
+        val out = mutableListOf<Map<String, Any?>>()
+        try {
+            contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                cols,
+                selection,
+                albumIds.toTypedArray(),
+                sortOrder
+            )?.use { c ->
+                val idIdx = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                val nameIdx = c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+                val modifiedIdx =
+                    c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
+                val takenIdx = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
+                val bucketIdx = c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID)
+                while (c.moveToNext() && out.size < 3000) {
+                    val photoId = c.getLong(idIdx)
+                    out.add(
+                        mapOf<String, Any?>(
+                            "uri" to ContentUris.withAppendedId(
+                                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, photoId
+                            ).toString(),
+                            "name" to (c.getString(nameIdx) ?: ""),
+                            "modified" to
+                                if (c.isNull(modifiedIdx)) 0L else c.getLong(modifiedIdx) * 1000L,
+                            "taken" to if (c.isNull(takenIdx)) 0L else c.getLong(takenIdx),
+                            "albumId" to
+                                if (c.isNull(bucketIdx)) "" else c.getLong(bucketIdx).toString()
+                        )
+                    )
+                }
+            }
+        } catch (_: SecurityException) {
+            return emptyList()
+        }
+        return out
+    }
+
+    /**
+     * 원본 삭제 시도 (이동 모드에서 복사 후 호출).
+     * Android 11+에서 다른 앱 소유 미디어는 사용자 동의(RecoverableSecurityException)가
+     * 필요할 수 있으며, 그 경우 false를 반환합니다.
+     */
+    private fun deleteOriginal(uriStr: String?): Boolean {
+        if (uriStr.isNullOrEmpty()) return false
+        return try {
+            contentResolver.delete(Uri.parse(uriStr), null, null) > 0
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /**
@@ -208,8 +419,14 @@ class MainActivity : FlutterActivity() {
         return mapOf("lat" to lat, "lng" to lng, "date" to date)
     }
 
-    private fun savedFolderInfo(): Map<String, Any?>? {
-        val uriStr = prefs().getString("treeUri", null) ?: return null
+    private fun savedFolderInfo(): Map<String, Any?>? =
+        savedFolderInfo("treeUri", "treeName")
+
+    private fun savedDestFolderInfo(): Map<String, Any?>? =
+        savedFolderInfo("destTreeUri", "destTreeName")
+
+    private fun savedFolderInfo(uriKey: String, nameKey: String): Map<String, Any?>? {
+        val uriStr = prefs().getString(uriKey, null) ?: return null
         val uri = Uri.parse(uriStr)
         val granted = contentResolver.persistedUriPermissions.any {
             it.uri == uri && it.isReadPermission && it.isWritePermission
@@ -217,7 +434,7 @@ class MainActivity : FlutterActivity() {
         if (!granted) return null
         return mapOf(
             "treeUri" to uriStr,
-            "name" to (prefs().getString("treeName", null) ?: docName(treeDocUri(uri)) ?: "지정 폴더")
+            "name" to (prefs().getString(nameKey, null) ?: docName(treeDocUri(uri)) ?: "지정 폴더")
         )
     }
 
