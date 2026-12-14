@@ -2050,6 +2050,79 @@ class _HomePageState extends State<HomePage> {
                       ),
                   ],
                 ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Text(
+                      _s.depth,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(width: 10),
+                    SegmentedButton<DepthMode>(
+                      segments: [
+                        ButtonSegment(
+                          value: DepthMode.countryOnly,
+                          label: Text(_s.countryOnly),
+                        ),
+                        ButtonSegment(
+                          value: DepthMode.countryCity,
+                          label: Text(_s.countryCity),
+                        ),
+                      ],
+                      selected: {_depth},
+                      onSelectionChanged: (v) {
+                        setState(() => _depth = v.first);
+                        setSheet(() {});
+                        _saveSettings();
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        _s.folderLang,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ChoiceChip(
+                            label: Text(_s.followUi),
+                            selected: _folderLang == FolderLang.followUi,
+                            onSelected: (_) {
+                              setState(() => _folderLang = FolderLang.followUi);
+                              setSheet(() {});
+                              _saveSettings();
+                            },
+                          ),
+                          for (final (mode, label) in const [
+                            (FolderLang.ko, '한국어'),
+                            (FolderLang.en, 'English'),
+                            (FolderLang.ja, '日本語'),
+                          ])
+                            ChoiceChip(
+                              label: Text(label),
+                              selected: _folderLang == mode,
+                              onSelected: (_) {
+                                setState(() => _folderLang = mode);
+                                setSheet(() {});
+                                _saveSettings();
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(_s.includeDomestic),
@@ -2085,7 +2158,7 @@ class _HomePageState extends State<HomePage> {
                     Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        'PinPiece 0.3.0\n'
+                        'PinPiece 0.3.7\n'
                         'organized=$_organizedCount lifetime=$_lifetimeOwned\n'
                         '${_logs.isEmpty ? '(로그 없음)' : _logs.reversed.take(30).join('\n')}',
                         style: const TextStyle(
