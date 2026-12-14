@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 import 'world_map.dart' show MapPin;
@@ -20,6 +21,7 @@ class TileMap extends StatefulWidget {
   final double focusZoom;
   final double height;
   final String offlineText;
+  final String lang; // ko/en/ja — 지도 라벨 언어
   final void Function(MapPin pin)? onPinTap;
 
   const TileMap({
@@ -29,6 +31,7 @@ class TileMap extends StatefulWidget {
     this.focusLng,
     this.focusZoom = 5,
     this.height = 380,
+    this.lang = 'ko',
     this.offlineText = '지도를 불러오지 못했어요. 인터넷 연결을 확인해주세요.',
     this.onPinTap,
   });
@@ -42,6 +45,7 @@ class _TileMapState extends State<TileMap> {
   bool _styleLoaded = false;
   bool _loadTimedOut = false;
   Timer? _loadTimer;
+  String? _styleJson;
 
   ({double lat, double lng, double zoom}) get _initialCamera {
     if (widget.focusLat != null && widget.focusLng != null) {
@@ -77,13 +81,35 @@ class _TileMapState extends State<TileMap> {
   @override
   void initState() {
     super.initState();
+    _loadStyle();
     _loadTimer = Timer(const Duration(seconds: 10), () {
       if (mounted && !_styleLoaded) setState(() => _loadTimedOut = true);
     });
   }
 
+  Future<void> _loadStyle() async {
+    try {
+      final raw = await rootBundle.loadString('assets/map_style.json');
+      final field = switch (widget.lang) {
+        'en' => 'name_en',
+        'ja' => 'name:ja',
+        _ => 'name:ko',
+      };
+      if (mounted) {
+        setState(() => _styleJson = raw.replaceAll('__LANG_FIELD__', field));
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _styleJson = 'https://tiles.openfreemap.org/styles/bright',
+        );
+      }
+    }
+  }
+
   @override
   void didUpdateWidget(TileMap old) {
+    if (widget.lang != old.lang) _loadStyle();
     super.didUpdateWidget(old);
     if (widget.focusLat != null &&
         widget.focusLng != null &&
@@ -189,7 +215,8 @@ class _TileMapState extends State<TileMap> {
               child: Container(color: const Color(0xFFDCE8D8)),
             ),
             MapLibreMap(
-              styleString: 'https://tiles.openfreemap.org/styles/bright',
+              key: ValueKey('map-${widget.lang}-${_styleJson == null}'),
+              styleString: _styleJson ?? 'https://tiles.openfreemap.org/styles/bright',
               initialCameraPosition: CameraPosition(
                 target: LatLng(cam.lat, cam.lng),
                 zoom: cam.zoom,

@@ -2955,6 +2955,7 @@ class _HomePageState extends State<HomePage> {
 
     Widget mapTab() {
       final map = TileMap(
+        lang: _s.lang,
         pins: mapPins,
         focusLat: _focusLat,
         focusLng: _focusLng,
