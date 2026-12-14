@@ -403,22 +403,291 @@ class TravelPhotoApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
+        fontFamily: 'Pretendard',
         colorScheme: const ColorScheme.dark(
           primary: kTeal,
+          onPrimary: Colors.white,
+          secondary: kAmber,
           surface: kCard,
           onSurface: kInk,
         ),
         scaffoldBackgroundColor: kCream,
+        // 상용앱 타이포 체계: 큰 굵은 제목, 촘촘한 자간, 넉넉한 행간
+        textTheme: const TextTheme(
+          displaySmall: TextStyle(
+            fontSize: 32,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.8,
+            height: 1.2,
+            color: kInk,
+          ),
+          headlineMedium: TextStyle(
+            fontSize: 26,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.6,
+            height: 1.25,
+            color: kInk,
+          ),
+          headlineSmall: TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.5,
+            height: 1.3,
+            color: kInk,
+          ),
+          titleLarge: TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.4,
+            height: 1.3,
+            color: kInk,
+          ),
+          titleMedium: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.3,
+            height: 1.35,
+            color: kInk,
+          ),
+          titleSmall: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.2,
+            height: 1.35,
+            color: kInk,
+          ),
+          bodyLarge: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w500,
+            letterSpacing: -0.2,
+            height: 1.5,
+            color: kInk,
+          ),
+          bodyMedium: TextStyle(
+            fontSize: 14.5,
+            fontWeight: FontWeight.w500,
+            letterSpacing: -0.15,
+            height: 1.5,
+            color: kInk,
+          ),
+          bodySmall: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            letterSpacing: -0.1,
+            height: 1.45,
+            color: Color(0xFFB8C6DA),
+          ),
+          labelLarge: TextStyle(
+            fontSize: 15.5,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.2,
+            color: kInk,
+          ),
+          labelMedium: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.1,
+            color: kInk,
+          ),
+          labelSmall: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0,
+            color: Color(0xFFB8C6DA),
+          ),
+        ),
         appBarTheme: const AppBarTheme(
           backgroundColor: kCream,
           foregroundColor: kInk,
           elevation: 0,
+          scrolledUnderElevation: 0,
+          centerTitle: false,
+          titleTextStyle: TextStyle(
+            fontFamily: 'Pretendard',
+            fontSize: 22,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.5,
+            color: kInk,
+          ),
+        ),
+        cardTheme: CardThemeData(
+          color: kCard,
+          elevation: 0,
+          margin: EdgeInsets.zero,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+            side: const BorderSide(color: kBorder),
+          ),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: kTeal,
+            foregroundColor: Colors.white,
+            minimumSize: const Size(0, 54),
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+            textStyle: const TextStyle(
+              fontFamily: 'Pretendard',
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.3,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(999),
+            ),
+          ),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: kTealDark,
+            minimumSize: const Size(0, 50),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            textStyle: const TextStyle(
+              fontFamily: 'Pretendard',
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.2,
+            ),
+            side: const BorderSide(color: Color(0xFF3D5A80), width: 1.4),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(999),
+            ),
+          ),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+            foregroundColor: kTealDark,
+            textStyle: const TextStyle(
+              fontFamily: 'Pretendard',
+              fontSize: 14.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.2,
+            ),
+          ),
         ),
         chipTheme: ChipThemeData(
-          selectedColor: const Color(0xFF1E4A6B),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
+          backgroundColor: kMint,
+          selectedColor: kTeal,
+          labelStyle: const TextStyle(
+            fontFamily: 'Pretendard',
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.2,
+            color: kInk,
           ),
+          secondaryLabelStyle: const TextStyle(
+            fontFamily: 'Pretendard',
+            fontSize: 14,
+            fontWeight: FontWeight.w800,
+            color: Colors.white,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(999),
+            side: const BorderSide(color: kBorder),
+          ),
+          showCheckmark: false,
+        ),
+        segmentedButtonTheme: SegmentedButtonThemeData(
+          style: SegmentedButton.styleFrom(
+            backgroundColor: kMint,
+            foregroundColor: kInk,
+            selectedBackgroundColor: kTeal,
+            selectedForegroundColor: Colors.white,
+            textStyle: const TextStyle(
+              fontFamily: 'Pretendard',
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.2,
+            ),
+            side: const BorderSide(color: kBorder),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(999),
+            ),
+          ),
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: kMint,
+          hintStyle: const TextStyle(color: Color(0xFF7E93B2)),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 14,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: const BorderSide(color: kBorder),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: const BorderSide(color: kBorder),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: const BorderSide(color: kTeal, width: 1.6),
+          ),
+        ),
+        bottomSheetTheme: const BottomSheetThemeData(
+          backgroundColor: Color(0xFF131F36),
+          surfaceTintColor: Colors.transparent,
+          showDragHandle: true,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+        ),
+        dialogTheme: DialogThemeData(
+          backgroundColor: const Color(0xFF16233C),
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          titleTextStyle: const TextStyle(
+            fontFamily: 'Pretendard',
+            fontSize: 19,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.4,
+            color: kInk,
+          ),
+          contentTextStyle: const TextStyle(
+            fontFamily: 'Pretendard',
+            fontSize: 15,
+            fontWeight: FontWeight.w500,
+            height: 1.5,
+            color: Color(0xFFD5DFEF),
+          ),
+        ),
+        snackBarTheme: SnackBarThemeData(
+          backgroundColor: const Color(0xFF24365A),
+          contentTextStyle: const TextStyle(
+            fontFamily: 'Pretendard',
+            fontSize: 14.5,
+            fontWeight: FontWeight.w600,
+            color: Colors.white,
+          ),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+        ),
+        listTileTheme: const ListTileThemeData(
+          titleTextStyle: TextStyle(
+            fontFamily: 'Pretendard',
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -0.2,
+            color: kInk,
+          ),
+          subtitleTextStyle: TextStyle(
+            fontFamily: 'Pretendard',
+            fontSize: 13.5,
+            fontWeight: FontWeight.w500,
+            height: 1.45,
+            color: Color(0xFF9FB2CC),
+          ),
+        ),
+        dividerTheme: const DividerThemeData(color: kBorder, thickness: 1),
+        progressIndicatorTheme: const ProgressIndicatorThemeData(
+          color: kTeal,
+          linearTrackColor: kMint,
         ),
       ),
       home: const HomePage(),
@@ -784,7 +1053,7 @@ class _HomePageState extends State<HomePage> {
               child: Text(
                 _s.setCover,
                 style: const TextStyle(
-                  fontWeight: FontWeight.bold,
+                  fontWeight: FontWeight.w800,
                   fontSize: 17,
                 ),
               ),
@@ -844,7 +1113,7 @@ class _HomePageState extends State<HomePage> {
                     child: Text(
                       '${_flagForDisplay(country)} $country · ${_s.stampCover}',
                       style: const TextStyle(
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w800,
                         fontSize: 17,
                       ),
                     ),
@@ -1337,7 +1606,7 @@ class _HomePageState extends State<HomePage> {
                 _s.lifetimeTitle,
                 style: const TextStyle(
                   fontSize: 19,
-                  fontWeight: FontWeight.bold,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
               const SizedBox(height: 8),
@@ -1399,7 +1668,7 @@ class _HomePageState extends State<HomePage> {
                   _s.previewTitle,
                   style: const TextStyle(
                     fontSize: 18,
-                    fontWeight: FontWeight.bold,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -1831,7 +2100,7 @@ class _HomePageState extends State<HomePage> {
                     '${idx + 1}',
                     style: const TextStyle(
                       color: kTealDark,
-                      fontWeight: FontWeight.bold,
+                      fontWeight: FontWeight.w800,
                       fontSize: 13,
                     ),
                   ),
@@ -1878,7 +2147,7 @@ class _HomePageState extends State<HomePage> {
                   child: Text(
                     _s.folderNameTitle,
                     style: const TextStyle(
-                      fontWeight: FontWeight.bold,
+                      fontWeight: FontWeight.w800,
                       fontSize: 17,
                     ),
                   ),
@@ -1939,7 +2208,7 @@ class _HomePageState extends State<HomePage> {
                 Text(
                   _s.travelMode,
                   style: const TextStyle(
-                    fontWeight: FontWeight.bold,
+                    fontWeight: FontWeight.w800,
                     fontSize: 16,
                   ),
                 ),
@@ -2046,7 +2315,7 @@ class _HomePageState extends State<HomePage> {
                   _s.settings,
                   style: const TextStyle(
                     fontSize: 18,
-                    fontWeight: FontWeight.bold,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -2054,7 +2323,7 @@ class _HomePageState extends State<HomePage> {
                   children: [
                     Text(
                       _s.uiLang,
-                      style: const TextStyle(fontWeight: FontWeight.bold),
+                      style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(width: 10),
                     for (final (code, label) in const [
@@ -2081,7 +2350,7 @@ class _HomePageState extends State<HomePage> {
                   children: [
                     Text(
                       _s.depth,
-                      style: const TextStyle(fontWeight: FontWeight.bold),
+                      style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(width: 10),
                     SegmentedButton<DepthMode>(
@@ -2112,7 +2381,7 @@ class _HomePageState extends State<HomePage> {
                       padding: const EdgeInsets.only(top: 8),
                       child: Text(
                         _s.folderLang,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
+                        style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -2277,9 +2546,10 @@ class _HomePageState extends State<HomePage> {
             Text(
               _s.headline,
               style: const TextStyle(
-                fontSize: 23,
-                fontWeight: FontWeight.bold,
-                height: 1.3,
+                fontSize: 27,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.7,
+                height: 1.25,
               ),
             ),
             const SizedBox(height: 8),
@@ -2382,7 +2652,7 @@ class _HomePageState extends State<HomePage> {
     padding: const EdgeInsets.only(top: 22, bottom: 10),
     child: Text(
       text,
-      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
     ),
   );
 
@@ -2503,7 +2773,7 @@ class _HomePageState extends State<HomePage> {
                     '${_flagForDisplay(country)} $country',
                     style: const TextStyle(
                       fontSize: 26,
-                      fontWeight: FontWeight.bold,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -2631,7 +2901,7 @@ class _HomePageState extends State<HomePage> {
             const SizedBox(width: 4),
             Text(
               '${cityNameIn(parts[1], _s.lang)} · ${photos.length}',
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 19),
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 19),
             ),
           ],
         ),
@@ -2665,7 +2935,7 @@ class _HomePageState extends State<HomePage> {
               Text(
                 '${_flagForDisplay(c)} $c',
                 style: const TextStyle(
-                  fontWeight: FontWeight.bold,
+                  fontWeight: FontWeight.w800,
                   fontSize: 21,
                 ),
               ),
@@ -2687,7 +2957,7 @@ class _HomePageState extends State<HomePage> {
                     Text(
                       trip.key,
                       style: const TextStyle(
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w800,
                         fontSize: 16,
                       ),
                     ),
@@ -2902,7 +3172,7 @@ class _HomePageState extends State<HomePage> {
                   Text(
                     cityNameIn(parts[1], _s.lang),
                     style: const TextStyle(
-                      fontWeight: FontWeight.bold,
+                      fontWeight: FontWeight.w800,
                       fontSize: 17,
                     ),
                   ),
@@ -2916,7 +3186,7 @@ class _HomePageState extends State<HomePage> {
                     _s.countOnly(e.value.length),
                     style: const TextStyle(
                       color: kTeal,
-                      fontWeight: FontWeight.bold,
+                      fontWeight: FontWeight.w800,
                       fontSize: 16,
                     ),
                   ),
@@ -2980,7 +3250,7 @@ class _HomePageState extends State<HomePage> {
                                 '${flagEmoji(p.place!.country)} ${cityNameIn(p.place!.city, _s.lang)}',
                                 style: const TextStyle(
                                   color: Color(0xFF263238),
-                                  fontWeight: FontWeight.bold,
+                                  fontWeight: FontWeight.w800,
                                   fontSize: 13,
                                 ),
                               ),
@@ -3026,7 +3296,7 @@ class _HomePageState extends State<HomePage> {
                                   style: const TextStyle(
                                     color: Color(0xFF4ADE80),
                                     fontSize: 11.5,
-                                    fontWeight: FontWeight.bold,
+                                    fontWeight: FontWeight.w800,
                                   ),
                                 ),
                               ),
@@ -3160,7 +3430,7 @@ class _HomePageState extends State<HomePage> {
                         Text(
                           '📁 $year${_s.tripTitle(countryNames.join(' · '))}',
                           style: const TextStyle(
-                            fontWeight: FontWeight.bold,
+                            fontWeight: FontWeight.w800,
                             fontSize: 19,
                           ),
                         ),
@@ -3473,7 +3743,7 @@ class _HomePageState extends State<HomePage> {
                               flag.isEmpty ? c : '$flag $c',
                               style: const TextStyle(
                                 color: Color(0xFF263238),
-                                fontWeight: FontWeight.bold,
+                                fontWeight: FontWeight.w800,
                                 fontSize: 13,
                               ),
                             ),
@@ -3522,7 +3792,7 @@ class _HomePageState extends State<HomePage> {
                                 style: const TextStyle(
                                   color: Color(0xFF4ADE80),
                                   fontSize: 11.5,
-                                  fontWeight: FontWeight.bold,
+                                  fontWeight: FontWeight.w800,
                                 ),
                               ),
                             ),
@@ -3698,7 +3968,7 @@ class _HomePageState extends State<HomePage> {
         ' · ${countries.where((c) => c != _fs.noLocation).length} ${_s.countriesUnit}'
         '${recommendCount > 0 ? ' · ${_s.recommended} $recommendCount' : ''}'
         '${_domesticExcluded > 0 ? ' · ${_s.domesticExcluded(_domesticExcluded)}' : ''}',
-        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
       ),
       _sectionTitle(_s.folderComposition),
       _nameBuilderCard(),
@@ -3875,7 +4145,7 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         title: const Text(
           'PinPiece',
-          style: TextStyle(fontWeight: FontWeight.bold),
+          style: TextStyle(fontWeight: FontWeight.w800),
         ),
         actions: [
           _modeSwitch(),
@@ -4188,7 +4458,7 @@ class _PlacePickerSheetState extends State<_PlacePickerSheet> {
           children: [
             Text(
               photo.name,
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -4216,7 +4486,7 @@ class _PlacePickerSheetState extends State<_PlacePickerSheet> {
             const SizedBox(height: 14),
             Text(
               s.choosePlace,
-              style: const TextStyle(fontWeight: FontWeight.bold),
+              style: const TextStyle(fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 8),
             TextField(

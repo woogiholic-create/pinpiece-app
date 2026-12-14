@@ -1,5 +1,5 @@
 name: travel_photo
-description: "여행 사진 GPS 자동 분류 MVP"
+description: "PinPiece - 여행 사진 자동 정리"
 publish_to: 'none'
 version: 0.3.8+15
 
@@ -26,3 +26,15 @@ flutter:
   assets:
     - assets/world.json
     - assets/map_style.json
+
+  fonts:
+    - family: Pretendard
+      fonts:
+        - asset: assets/fonts/Pretendard-Regular.otf
+          weight: 400
+        - asset: assets/fonts/Pretendard-Medium.otf
+          weight: 500
+        - asset: assets/fonts/Pretendard-Bold.otf
+          weight: 700
+        - asset: assets/fonts/Pretendard-ExtraBold.otf
+          weight: 800

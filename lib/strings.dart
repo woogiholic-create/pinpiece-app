@@ -137,7 +137,7 @@ class AppStrings {
     'ko': '끄면 국내 사진은 빼고 정리해요. 직접 고른 사진은 항상 정리해요.',
     'en': 'Off skips home photos. Hand-picked photos are always included.',
   });
-  String get developerMenu => _t({'ko': '개발자 메뉴', 'en': 'Developer'});
+  String get developerMenu => _t({'ko': '앱 정보', 'en': 'About', 'ja': 'アプリ情報'});
   String get lifetimeTitle =>
       _t({'ko': '평생 이용권 (한 번 결제)', 'en': 'Lifetime pass (one payment)'});
   String get lifetimeBody => _t({
