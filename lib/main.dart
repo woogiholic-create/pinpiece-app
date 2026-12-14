@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -8,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'cities.dart';
+import 'names.dart';
 import 'strings.dart';
 
 void main() => runApp(const TravelPhotoApp());
@@ -24,7 +26,7 @@ class PhotoItem {
   final double? distanceKm;
   CityInfo? recommended; // GPS 없을 때 추천 위치
   String? tripLabel; // 예: 26.11 (여행 시작 연-월, 날짜 간격으로 자동 분리)
-  String? segmentLabel; // 예: 26.11_뉴질랜드 (날짜+나라 구조용)
+  String? segmentDate; // 예: 26.11 또는 26.11.5 (날짜+나라 구조의 날짜 부분, null=날짜 미상)
   String? recommendReason;
   final Color sampleColor;
   final IconData sampleIcon;
@@ -44,8 +46,11 @@ class PhotoItem {
   });
 
   bool get hasGps => lat != null && lng != null;
-  String countryOf(AppStrings s) => place?.country ?? s.noLocation;
-  String cityOf(AppStrings s) => place?.city ?? s.noGpsPhotos;
+  // [lang]은 폴더명 언어 코드('ko'/'en'/'ja')
+  String countryOf(String lang, AppStrings fs) =>
+      place == null ? fs.noLocation : countryNameIn(place!.country, lang);
+  String cityOf(String lang, AppStrings fs) =>
+      place == null ? fs.noGpsPhotos : cityNameIn(place!.city, lang);
 }
 
 double _haversineKm(double lat1, double lng1, double lat2, double lng2) {
@@ -269,6 +274,12 @@ enum OrganizeMode { copy, move }
 /// 분류 구조: 나라 > 날짜 / 날짜+나라
 enum StructureMode { countryFirst, dateFirst }
 
+/// 폴더명 언어: UI 언어 따름 / 한국어 / English / 日本語
+enum FolderLang { followUi, ko, en, ja }
+
+/// 분류 깊이: 나라까지만(기본) / 나라 > 도시
+enum DepthMode { countryOnly, countryCity }
+
 const _saf = MethodChannel('pinpiece/saf');
 
 class HomePage extends StatefulWidget {
@@ -290,6 +301,19 @@ class _HomePageState extends State<HomePage> {
   String? _savedTreeName;
   OrganizeMode _mode = OrganizeMode.copy;
   StructureMode _structure = StructureMode.countryFirst;
+  FolderLang _folderLang = FolderLang.followUi;
+  DepthMode _depth = DepthMode.countryOnly; // 기본: 나라까지만
+
+  /// 실제 폴더명 언어 코드
+  String get _folderLangCode => switch (_folderLang) {
+        FolderLang.followUi => _s.lang,
+        FolderLang.ko => 'ko',
+        FolderLang.en => 'en',
+        FolderLang.ja => 'ja',
+      };
+
+  /// 폴더명 언어 기준 문자열 (루트 폴더명·위치 없음 등)
+  AppStrings get _fs => AppStrings(_folderLangCode);
   // 대표사진: 키 '나라' / '나라/여행' / '나라/여행/도시' → 사진 경로(샘플은 이름)
   final Map<String, String> _covers = {};
   // 심정 메모: 키 '나라/여행' / '나라/여행/도시' / 'photo:파일명' → 메모
@@ -332,6 +356,45 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _loadSavedFolder();
+    _loadSettings();
+  }
+
+  Future<File> _settingsFile() async =>
+      File('${(await getApplicationDocumentsDirectory()).path}/settings.json');
+
+  Future<void> _loadSettings() async {
+    try {
+      final f = await _settingsFile();
+      if (!await f.exists()) return;
+      final m = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+      if (!mounted) return;
+      setState(() {
+        final ui = m['uiLang'] as String?;
+        if (ui != null && AppStrings.supported.contains(ui)) {
+          _s = AppStrings(ui);
+        }
+        _folderLang = FolderLang.values.firstWhere(
+            (e) => e.name == m['folderLang'],
+            orElse: () => FolderLang.followUi);
+        _depth = DepthMode.values.firstWhere((e) => e.name == m['depth'],
+            orElse: () => DepthMode.countryOnly);
+        _structure = StructureMode.values.firstWhere(
+            (e) => e.name == m['structure'],
+            orElse: () => StructureMode.countryFirst);
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _saveSettings() async {
+    try {
+      final f = await _settingsFile();
+      await f.writeAsString(jsonEncode({
+        'uiLang': _s.lang,
+        'folderLang': _folderLang.name,
+        'depth': _depth.name,
+        'structure': _structure.name,
+      }));
+    } catch (_) {}
   }
 
   Future<void> _loadSavedFolder() async {
@@ -394,11 +457,9 @@ class _HomePageState extends State<HomePage> {
     for (final p in dated) {
       final d = segStart['${tripOf[p]}/${p.place!.country}']!;
       p.tripLabel = ym(d);
-      var label = '${ym(d)}_${p.place!.country}';
-      if ((labelCount[label] ?? 0) > 1) {
-        label = '${ym(d)}.${d.day}_${p.place!.country}';
-      }
-      p.segmentLabel = label;
+      final label = '${ym(d)}_${p.place!.country}';
+      p.segmentDate =
+          (labelCount[label] ?? 0) > 1 ? '${ym(d)}.${d.day}' : ym(d);
     }
     // 날짜 없는 사진: 같은 도시 구간 우선, 없으면 같은 나라 첫 구간, 없으면 날짜 미상
     for (final p in placed.where((p) => p.takenAt == null)) {
@@ -411,10 +472,10 @@ class _HomePageState extends State<HomePage> {
           : (sameCountry.isNotEmpty ? sameCountry.first : null);
       if (ref != null) {
         p.tripLabel = ref.tripLabel;
-        p.segmentLabel = ref.segmentLabel;
+        p.segmentDate = ref.segmentDate;
       } else {
-        p.tripLabel = '날짜 미상';
-        p.segmentLabel = '날짜미상_${p.place!.country}';
+        p.tripLabel = null;
+        p.segmentDate = null;
       }
     }
   }
@@ -428,9 +489,9 @@ class _HomePageState extends State<HomePage> {
       _toast('위치가 분류된 사진만 대표사진으로 지정할 수 있어요.');
       return;
     }
-    final country = photo.place!.country;
-    final trip = photo.tripLabel ?? '날짜 미상';
-    final city = photo.place!.city;
+    final country = photo.countryOf(_folderLangCode, _fs);
+    final trip = photo.tripLabel ?? _fs.unknownDate;
+    final city = photo.cityOf(_folderLangCode, _fs);
     final chosen = await showModalBottomSheet<String>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -512,7 +573,22 @@ class _HomePageState extends State<HomePage> {
             .fold(DateTime(9999), (x, y) => x.isBefore(y) ? x : y);
         return firstOf(a.value).compareTo(firstOf(b.value));
       });
-    return entries.map((e) => e.key).join(' → ');
+    // 나라까지만 분류면 도시 키가 비어 있어 사진에서 도시명을 뽑는다
+    final names = <String>[];
+    for (final e in entries) {
+      if (e.key.isNotEmpty) {
+        names.add(e.key);
+      } else {
+        final sorted = [...e.value]
+          ..sort((a, b) => (a.takenAt ?? DateTime(9999))
+              .compareTo(b.takenAt ?? DateTime(9999)));
+        for (final photo in sorted) {
+          final name = photo.cityOf(_folderLangCode, _fs);
+          if (!names.contains(name)) names.add(name);
+        }
+      }
+    }
+    return names.join(' → ');
   }
 
   /// 사진 GPS를 읽으려면 ACCESS_MEDIA_LOCATION 권한이 필요해요.
@@ -652,22 +728,29 @@ class _HomePageState extends State<HomePage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  /// 구조에 따른 그룹핑.
-  /// countryFirst: 나라 → 날짜(26.1) → 도시 / dateFirst: 날짜_나라(26.1_그리스) → 도시
+  /// 날짜+나라 구조의 구간 이름 (폴더명 언어 적용). 예: 26.1_Greece
+  String _segmentName(PhotoItem p) =>
+      '${p.segmentDate ?? _fs.unknownDate}_${p.countryOf(_folderLangCode, _fs)}';
+
+  /// 구조·깊이에 따른 그룹핑. 도시 단계 키가 ''이면 나라까지만 분류.
+  /// countryFirst: 나라 → 날짜(26.1) → (도시) / dateFirst: 날짜_나라(26.1_그리스) → (도시)
   Map<String, Map<String, Map<String, List<PhotoItem>>>> get _grouped {
     final result = <String, Map<String, Map<String, List<PhotoItem>>>>{};
+    String cityKey(PhotoItem p) => _depth == DepthMode.countryCity
+        ? p.cityOf(_folderLangCode, _fs)
+        : '';
     for (final p in _visiblePhotos) {
       if (_structure == StructureMode.countryFirst || p.place == null) {
         result
-            .putIfAbsent(p.countryOf(_s), () => {})
-            .putIfAbsent(p.tripLabel ?? '날짜 미상', () => {})
-            .putIfAbsent(p.cityOf(_s), () => [])
+            .putIfAbsent(p.countryOf(_folderLangCode, _fs), () => {})
+            .putIfAbsent(p.tripLabel ?? _fs.unknownDate, () => {})
+            .putIfAbsent(cityKey(p), () => [])
             .add(p);
       } else {
         result
-            .putIfAbsent(p.segmentLabel ?? '날짜미상_${p.place!.country}', () => {})
+            .putIfAbsent(_segmentName(p), () => {})
             .putIfAbsent('', () => {})
-            .putIfAbsent(p.cityOf(_s), () => [])
+            .putIfAbsent(cityKey(p), () => [])
             .add(p);
       }
     }
@@ -680,8 +763,8 @@ class _HomePageState extends State<HomePage> {
 
     final sorted = result.entries.toList()
       ..sort((a, b) {
-        if (a.key == _s.noLocation) return 1;
-        if (b.key == _s.noLocation) return -1;
+        if (a.key == _fs.noLocation) return 1;
+        if (b.key == _fs.noLocation) return -1;
         final ka = _structure == StructureMode.dateFirst ? dateKey(a.key) : 0;
         final kb = _structure == StructureMode.dateFirst ? dateKey(b.key) : 0;
         if (ka != kb) return ka.compareTo(kb);
@@ -697,19 +780,31 @@ class _HomePageState extends State<HomePage> {
         (city != null && k.endsWith('/$city')));
   }
 
-  /// 선택한 구조에 따른 대상 폴더 경로 조각 (루트 폴더 포함)
+  /// 선택한 구조·깊이·폴더명 언어에 따른 대상 폴더 경로 조각 (루트 폴더 포함)
   List<String> _destSegments(PhotoItem p) {
-    final country = p.place!.country;
-    final city = p.place!.city;
+    final country = p.countryOf(_folderLangCode, _fs);
+    final city = p.cityOf(_folderLangCode, _fs);
+    final withCity = _depth == DepthMode.countryCity;
     if (_structure == StructureMode.countryFirst) {
-      return [_s.rootFolder, country, p.tripLabel ?? '날짜 미상', city];
+      return [
+        _fs.rootFolder,
+        country,
+        p.tripLabel ?? _fs.unknownDate,
+        if (withCity) city,
+      ];
     }
-    return [_s.rootFolder, p.segmentLabel ?? '날짜미상_$country', city];
+    return [_fs.rootFolder, _segmentName(p), if (withCity) city];
   }
 
-  String get _structureDescription => _structure == StructureMode.countryFirst
-      ? '${_s.rootFolder}/나라/날짜(예: 26.1)/도시'
-      : '${_s.rootFolder}/날짜_나라(예: 26.1_그리스)/도시';
+  String get _structureDescription {
+    final cityPart = _depth == DepthMode.countryCity
+        ? '/${cityNameIn('아테네', _folderLangCode)}'
+        : '';
+    final greece = countryNameIn('그리스', _folderLangCode);
+    return _structure == StructureMode.countryFirst
+        ? '${_fs.rootFolder}/$greece/26.1$cityPart'
+        : '${_fs.rootFolder}/26.1_$greece$cityPart';
+  }
 
   Future<void> _organize() async {
     final targets = _visiblePhotos
@@ -838,10 +933,10 @@ class _HomePageState extends State<HomePage> {
     }
     if (mounted) setState(() => _busy = false);
     final destDesc = usedFallback
-        ? '앱 폴더($appBase/${_s.rootFolder})'
+        ? '앱 폴더($appBase/${_fs.rootFolder})'
         : (_sourceTreeUri != null
-            ? '지정 폴더 안 ${_s.rootFolder}'
-            : '앱 폴더($appBase/${_s.rootFolder})');
+            ? '지정 폴더 안 ${_fs.rootFolder}'
+            : '앱 폴더($appBase/${_fs.rootFolder})');
     if (!mounted) return;
     await showDialog<void>(
       context: context,
@@ -871,7 +966,7 @@ class _HomePageState extends State<HomePage> {
         photo.recommended = null;
         _assignTrips(_photos);
       });
-      _toast('${photo.name} → ${chosen.country} ${chosen.city}');
+      _toast('${photo.name} → ${countryNameIn(chosen.country, _folderLangCode)} ${cityNameIn(chosen.city, _folderLangCode)}');
     }
   }
 
@@ -879,10 +974,11 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final grouped = _grouped;
     final sections = grouped.keys.toList();
-    final countries = _visiblePhotos.map((p) => p.countryOf(_s)).toSet().toList()
-      ..sort((a, b) {
-        if (a == _s.noLocation) return 1;
-        if (b == _s.noLocation) return -1;
+    final countries =
+        _visiblePhotos.map((p) => p.countryOf(_folderLangCode, _fs)).toSet().toList()
+          ..sort((a, b) {
+            if (a == _fs.noLocation) return 1;
+            if (b == _fs.noLocation) return -1;
         return a.compareTo(b);
       });
     bool sectionMatches(String section) =>
@@ -900,7 +996,10 @@ class _HomePageState extends State<HomePage> {
         actions: [
           PopupMenuButton<String>(
             icon: const Icon(Icons.language),
-            onSelected: (v) => setState(() => _s = AppStrings(v)),
+            onSelected: (v) {
+              setState(() => _s = AppStrings(v));
+              _saveSettings();
+            },
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'ko', child: Text('한국어')),
               PopupMenuItem(value: 'en', child: Text('English')),
@@ -991,7 +1090,7 @@ class _HomePageState extends State<HomePage> {
             const SizedBox(height: 18),
             Text(
               '${_isSample ? '샘플 ' : ''}${_visiblePhotos.length}장${_period != null ? ' (전체 ${_photos.length}장 중)' : ''} · GPS $gpsCount장 · '
-              '${countries.where((c) => c != _s.noLocation).length}개 나라'
+              '${countries.where((c) => c != _fs.noLocation).length}개 나라'
               '${recommendCount > 0 ? ' · 추천 $recommendCount장' : ''}',
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
             ),
@@ -1016,7 +1115,7 @@ class _HomePageState extends State<HomePage> {
                 for (final c in countries)
                   ChoiceChip(
                     label: Text(
-                        '$c ${_visiblePhotos.where((p) => p.countryOf(_s) == c).length}'),
+                        '$c ${_visiblePhotos.where((p) => p.countryOf(_folderLangCode, _fs) == c).length}'),
                     selected: _selectedCountry == c,
                     onSelected: (sel) => setState(() => _selectedCountry = sel ? c : null),
                   ),
@@ -1090,15 +1189,67 @@ class _HomePageState extends State<HomePage> {
                       value: StructureMode.dateFirst, label: Text('날짜+나라')),
                 ],
                 selected: {_structure},
-                onSelectionChanged: (v) => setState(() => _structure = v.first),
+                onSelectionChanged: (v) {
+                  setState(() => _structure = v.first);
+                  _saveSettings();
+                },
               ),
             ]),
             const SizedBox(height: 6),
-            Text(
-                _structure == StructureMode.countryFirst
-                    ? '예: 그리스/26.1, 그리스/26.12, 스위스/26.2'
-                    : '예: 26.1_그리스, 26.2_스위스 (2~3월 연속 여행은 한 폴더로 머지), 26.12_그리스',
+            Text('예: $_structureDescription',
                 style: const TextStyle(color: Colors.black54, fontSize: 13)),
+            const SizedBox(height: 10),
+            Row(children: [
+              Text(_s.depth, style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(width: 10),
+              SegmentedButton<DepthMode>(
+                segments: [
+                  ButtonSegment(
+                      value: DepthMode.countryOnly, label: Text(_s.countryOnly)),
+                  ButtonSegment(
+                      value: DepthMode.countryCity, label: Text(_s.countryCity)),
+                ],
+                selected: {_depth},
+                onSelectionChanged: (v) {
+                  setState(() => _depth = v.first);
+                  _saveSettings();
+                },
+              ),
+            ]),
+            const SizedBox(height: 10),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(_s.folderLang,
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Wrap(spacing: 8, runSpacing: 8, children: [
+                  ChoiceChip(
+                    label: Text(_s.followUi),
+                    selected: _folderLang == FolderLang.followUi,
+                    onSelected: (_) {
+                      setState(() => _folderLang = FolderLang.followUi);
+                      _saveSettings();
+                    },
+                  ),
+                  for (final (mode, label) in const [
+                    (FolderLang.ko, '한국어'),
+                    (FolderLang.en, 'English'),
+                    (FolderLang.ja, '日本語'),
+                  ])
+                    ChoiceChip(
+                      label: Text(label),
+                      selected: _folderLang == mode,
+                      onSelected: (_) {
+                        setState(() => _folderLang = mode);
+                        _saveSettings();
+                      },
+                    ),
+                ]),
+              ),
+            ]),
             const SizedBox(height: 12),
             Text(_s.folderPreview,
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
@@ -1118,7 +1269,7 @@ class _HomePageState extends State<HomePage> {
                     Row(children: [
                       const Icon(Icons.folder, color: Color(0xFFF2B84B), size: 20),
                       const SizedBox(width: 6),
-                      Text(_s.rootFolder, style: const TextStyle(fontWeight: FontWeight.bold)),
+                      Text(_fs.rootFolder, style: const TextStyle(fontWeight: FontWeight.bold)),
                     ]),
                     for (final c in sections) ...[
                       Padding(
@@ -1126,7 +1277,12 @@ class _HomePageState extends State<HomePage> {
                         child: Row(children: [
                           const Icon(Icons.folder, color: Color(0xFFF2B84B), size: 18),
                           const SizedBox(width: 6),
-                          Text(c, style: const TextStyle(fontWeight: FontWeight.w600)),
+                          Text(
+                              _depth == DepthMode.countryOnly &&
+                                      _structure == StructureMode.dateFirst
+                                  ? '$c  (${grouped[c]!.values.expand((t) => t.values).expand((l) => l).length})'
+                                  : c,
+                              style: const TextStyle(fontWeight: FontWeight.w600)),
                         ]),
                       ),
                       for (final trip in grouped[c]!.entries) ...[
@@ -1138,11 +1294,12 @@ class _HomePageState extends State<HomePage> {
                                 color: Color(0xFF2FA8A0), size: 16),
                             const SizedBox(width: 6),
                             Text(
-                                '${trip.key}${_hasCoverStar(c, trip.key) ? ' ⭐' : ''}',
+                                '${trip.key}${_depth == DepthMode.countryOnly ? '  (${trip.value.values.expand((l) => l).length})' : ''}${_hasCoverStar(c, trip.key) ? ' ⭐' : ''}',
                                 style: const TextStyle(fontWeight: FontWeight.w600)),
                           ]),
                         ),
-                        for (final entry in trip.value.entries)
+                        for (final entry
+                            in trip.value.entries.where((e) => e.key.isNotEmpty))
                           Padding(
                             padding: EdgeInsets.only(left: trip.key.isEmpty ? 48 : 74, top: 3),
                             child: Row(children: [
@@ -1237,6 +1394,7 @@ class _HomePageState extends State<HomePage> {
                       ]),
                 ),
                 for (final entry in trip.value.entries) ...[
+                if (entry.key.isNotEmpty) ...[
                 Row(children: [
                   const Icon(Icons.place, size: 18, color: Color(0xFFE86A92)),
                   const SizedBox(width: 4),
@@ -1256,6 +1414,7 @@ class _HomePageState extends State<HomePage> {
                         style: const TextStyle(
                             color: Colors.black54, fontStyle: FontStyle.italic)),
                   ),
+                ],
                 const SizedBox(height: 8),
                 GridView.builder(
                   shrinkWrap: true,
@@ -1269,6 +1428,7 @@ class _HomePageState extends State<HomePage> {
                   itemBuilder: (context, i) => _PhotoTile(
                     photo: entry.value[i],
                     strings: _s,
+                    folderLangCode: _folderLangCode,
                     isCover: _isCover(entry.value[i]),
                     onTap: () => _placeManually(entry.value[i]),
                     onLongPress: () => _chooseCover(entry.value[i]),
@@ -1373,12 +1533,14 @@ class _PlacePickerSheetState extends State<_PlacePickerSheet> {
 class _PhotoTile extends StatelessWidget {
   final PhotoItem photo;
   final AppStrings strings;
+  final String folderLangCode;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final bool isCover;
   const _PhotoTile(
       {required this.photo,
       required this.strings,
+      this.folderLangCode = 'ko',
       required this.onTap,
       this.onLongPress,
       this.isCover = false});
@@ -1386,9 +1548,9 @@ class _PhotoTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = photo.place != null
-        ? photo.place!.city
+        ? cityNameIn(photo.place!.city, folderLangCode)
         : photo.recommended != null
-            ? '${strings.recommended}: ${photo.recommended!.city}'
+            ? '${strings.recommended}: ${cityNameIn(photo.recommended!.city, folderLangCode)}'
             : strings.noLocation;
     return GestureDetector(
       onTap: onTap,

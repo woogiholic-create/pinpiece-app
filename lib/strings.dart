@@ -62,4 +62,10 @@ class AppStrings {
         'ja': '位置情報が許可されていないため、GPSなしとして分類される場合があります。',
       });
   String get searchCity => _t({'ko': '도시 검색 (예: 퀸스타운)', 'en': 'Search city', 'ja': '都市を検索'});
+  String get folderLang => _t({'ko': '폴더명 언어', 'en': 'Folder name language', 'ja': 'フォルダ名の言語'});
+  String get followUi => _t({'ko': 'UI 언어 따름', 'en': 'Follow UI', 'ja': 'UI言語に従う'});
+  String get depth => _t({'ko': '분류 깊이', 'en': 'Grouping depth', 'ja': '分類の深さ'});
+  String get countryOnly => _t({'ko': '나라까지만', 'en': 'Country only', 'ja': '国まで'});
+  String get countryCity => _t({'ko': '나라 > 도시', 'en': 'Country > City', 'ja': '国 > 都市'});
+  String get unknownDate => _t({'ko': '날짜 미상', 'en': 'Unknown date', 'ja': '日付不明'});
 }
