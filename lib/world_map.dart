@@ -10,7 +10,11 @@ class MapPin {
   final double lat;
   final double lng;
   final String label;
-  const MapPin(this.lat, this.lng, this.label);
+
+  /// 라벨 우선순위. 클수록 먼저(겹침에서 살아남고) 낮은 배율에서도 보인다.
+  /// 3=방문한 곳, 2=주요 나라/도시, 1=보통, 0=작은 곳.
+  final int priority;
+  const MapPin(this.lat, this.lng, this.label, {this.priority = 0});
 }
 
 /// 오프라인 내장 세계지도.
@@ -173,10 +177,10 @@ class _Projection {
 // 위젯
 // ---------------------------------------------------------------------------
 
-const Color _seaColor = Color(0xFFDDEEEA);
-const Color _landColor = Color(0xFFF3EAD8);
+const Color _seaColor = Color(0xFFE3F0EE);
+const Color _landColor = Color(0xFFF7F0DF);
 const Color _visitedColor = Color(0xFF2FA8A0);
-const Color _borderColor = Color(0xFFB9C4BC);
+const Color _borderColor = Color(0xFFC3CFC6);
 const Color _pinColor = Color(0xFFE86A92);
 
 class _WorldMapState extends State<WorldMap>
@@ -437,11 +441,11 @@ class _WorldPainter extends CustomPainter {
         text: TextSpan(
           text: text,
           style: TextStyle(
-            fontSize: country ? 10 : 9,
+            fontSize: country ? 9.5 : 8.5,
             fontWeight: country ? FontWeight.w600 : FontWeight.w500,
             letterSpacing: country ? 0.5 : 0,
-            color: country ? const Color(0xFF8D8B7E) : const Color(0xFF7C7A6E),
-            shadows: const [Shadow(color: Color(0xB3FFFFFF), blurRadius: 2)],
+            color: country ? const Color(0x66837F6E) : const Color(0x597A7668),
+            shadows: const [Shadow(color: Color(0x99FFFFFF), blurRadius: 2.5)],
           ),
         ),
         textDirection: TextDirection.ltr,
@@ -450,13 +454,29 @@ class _WorldPainter extends CustomPainter {
     });
   }
 
+  bool _labelVisibleAtScale(MapPin label, {required bool country}) {
+    // 확대할수록 더 작은 나라/도시까지 옅게 드러난다 (아이폰 지도처럼).
+    if (label.priority >= 3) return scale >= 1.15;
+    if (country) {
+      if (label.priority >= 2) return true;
+      if (label.priority >= 1) return scale >= 1.7;
+      return scale >= 3.0;
+    }
+    if (label.priority >= 2) return scale >= 1.9;
+    if (label.priority >= 1) return scale >= 3.0;
+    return scale >= 4.5;
+  }
+
   void _drawLabels(
     Canvas canvas,
     List<MapPin> labels, {
     required bool country,
     required List<Rect> taken,
   }) {
-    for (final label in labels) {
+    final sorted = [...labels]
+      ..sort((a, b) => b.priority.compareTo(a.priority));
+    for (final label in sorted) {
+      if (!_labelVisibleAtScale(label, country: country)) continue;
       if (label.label.isEmpty) continue;
       final point = projection.project(label.lng, label.lat);
       if (!visible.inflate(40 / scale).contains(point)) continue;
@@ -482,10 +502,18 @@ class _WorldPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = _seaColor);
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFEAF4F1), Color(0xFFDCEEEB)],
+        ).createShader(Offset.zero & size),
+    );
 
     final landPaint = Paint()..color = _landColor;
-    final visitedPaint = Paint()..color = _visitedColor.withValues(alpha: 0.55);
+    final visitedPaint = Paint()..color = _visitedColor.withValues(alpha: 0.42);
     for (var i = 0; i < countries.length; i++) {
       canvas.drawPath(paths[i], landPaint);
     }

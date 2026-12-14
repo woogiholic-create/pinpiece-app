@@ -1537,7 +1537,7 @@ class _HomePageState extends State<HomePage> {
       ..sort((a, b) => a.key.compareTo(b.key));
     if (entries.isEmpty) return const SizedBox.shrink();
     return SizedBox(
-      height: 118,
+      height: 86,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         itemCount: entries.length,
@@ -1549,15 +1549,15 @@ class _HomePageState extends State<HomePage> {
             orElse: () => e.value.first,
           );
           return SizedBox(
-            width: 92,
+            width: 64,
             child: Column(
               children: [
                 ClipRRect(
                   borderRadius: BorderRadius.circular(14),
                   child: SizedBox(
-                    width: 92,
-                    height: 76,
-                    child: _thumbOf(cover, iconSize: 30),
+                    width: 64,
+                    height: 52,
+                    child: _thumbOf(cover, iconSize: 22),
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -1937,7 +1937,7 @@ class _HomePageState extends State<HomePage> {
                     Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        'PinPiece 0.2.0\n'
+                        'PinPiece 0.2.1\n'
                         'organized=$_organizedCount lifetime=$_lifetimeOwned\n'
                         '${_logs.isEmpty ? '(로그 없음)' : _logs.reversed.take(30).join('\n')}',
                         style: const TextStyle(
@@ -1987,6 +1987,7 @@ class _HomePageState extends State<HomePage> {
             p.place!.lat,
             p.place!.lng,
             cityNameIn(p.place!.city, _s.lang),
+            priority: 3,
           ),
         );
       }
@@ -1996,8 +1997,85 @@ class _HomePageState extends State<HomePage> {
           list.map((p) => p.place!.lat).reduce((a, b) => a + b) / list.length;
       final lng =
           list.map((p) => p.place!.lng).reduce((a, b) => a + b) / list.length;
-      countryLabels.add(MapPin(lat, lng, countryNameIn(country, _s.lang)));
+      countryLabels.add(
+        MapPin(lat, lng, countryNameIn(country, _s.lang), priority: 3),
+      );
     });
+    // 방문 여부와 상관없이 주요 나라·도시명을 앱 언어로 옅게 깐다.
+    // 확대할수록 작은 곳까지 드러나고, 겹치면 우선순위 높은 쪽이 남는다.
+    const majorCountries = {
+      '한국',
+      '일본',
+      '중국',
+      '미국',
+      '캐나다',
+      '멕시코',
+      '브라질',
+      '영국',
+      '프랑스',
+      '독일',
+      '이탈리아',
+      '스페인',
+      '러시아',
+      '인도',
+      '호주',
+      '뉴질랜드',
+      '태국',
+      '베트남',
+      '인도네시아',
+      '튀르키예',
+      '이집트',
+      '남아프리카공화국',
+      '아르헨티나',
+      '칠레',
+      '페루',
+      '몽골',
+      '스위스',
+      '그리스',
+      '네덜란드',
+      '스웨덴',
+      '노르웨이',
+      '핀란드',
+      '폴란드',
+    };
+    final seenCountryLabel = {for (final l in countryLabels) l.label};
+    final firstCityOf = <String, CityInfo>{};
+    final cityCountOf = <String, int>{};
+    for (final c in kCities) {
+      firstCityOf.putIfAbsent(c.country, () => c);
+      cityCountOf[c.country] = (cityCountOf[c.country] ?? 0) + 1;
+    }
+    firstCityOf.forEach((country, city) {
+      final label = countryNameIn(country, _s.lang);
+      if (seenCountryLabel.contains(label)) return;
+      countryLabels.add(
+        MapPin(
+          city.lat,
+          city.lng,
+          label,
+          priority: majorCountries.contains(country)
+              ? 2
+              : ((cityCountOf[country] ?? 0) >= 3 ? 1 : 0),
+        ),
+      );
+    });
+    // 주요 도시: 나라별 첫 2개 도시(데이터 순서상 대표 도시)를 옅게.
+    final perCountryShown = <String, int>{};
+    for (final c in kCities) {
+      final shown = perCountryShown[c.country] ?? 0;
+      if (shown >= 2) continue;
+      perCountryShown[c.country] = shown + 1;
+      final key = '${c.country}/${c.city}';
+      if (seenCity.contains(key)) continue; // 방문 도시는 이미 priority 3
+      cityLabels.add(
+        MapPin(
+          c.lat,
+          c.lng,
+          cityNameIn(c.city, _s.lang),
+          priority: majorCountries.contains(c.country) ? 2 : 1,
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -2046,352 +2124,373 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      body: Stack(
         children: [
-          Card(
-            color: kMint,
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _s.headline,
-                    style: const TextStyle(
-                      fontSize: 23,
-                      fontWeight: FontWeight.bold,
-                      height: 1.3,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _s.privacyNote,
-                    style: const TextStyle(color: Colors.black54),
-                  ),
-                  const SizedBox(height: 16),
-                  FilledButton.icon(
-                    onPressed: _busy ? null : _pickAlbums,
-                    icon: const Icon(Icons.photo_album_outlined),
-                    label: Text(_s.pickAlbums),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(52),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
+          ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+            children: [
+              Card(
+                color: kMint,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _busy ? null : _pickPhotos,
-                          icon: const Icon(Icons.photo_library_outlined),
-                          label: Text(_s.pickPhotos),
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 13),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                          ),
+                      Text(
+                        _s.headline,
+                        style: const TextStyle(
+                          fontSize: 23,
+                          fontWeight: FontWeight.bold,
+                          height: 1.3,
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      OutlinedButton(
-                        onPressed: _busy ? null : _toggleSample,
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: 13,
-                            horizontal: 16,
-                          ),
+                      const SizedBox(height: 8),
+                      Text(
+                        _s.privacyNote,
+                        style: const TextStyle(color: Colors.black54),
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton.icon(
+                        onPressed: _busy ? null : _pickAlbums,
+                        icon: const Icon(Icons.photo_album_outlined),
+                        label: Text(_s.pickAlbums),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size.fromHeight(52),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
                           ),
                         ),
-                        child: Text(
-                          _isSample && _photos.isNotEmpty
-                              ? _s.closeSample
-                              : _s.sample,
-                        ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      ChoiceChip(
-                        label: Text(_s.periodAll),
-                        selected: _periodMode == PeriodMode.all,
-                        onSelected: (_) {
-                          setState(() => _periodMode = PeriodMode.all);
-                          _saveSettings();
-                        },
-                      ),
-                      ChoiceChip(
-                        label: Text(_s.period7),
-                        selected: _periodMode == PeriodMode.last7,
-                        onSelected: (_) {
-                          setState(() => _periodMode = PeriodMode.last7);
-                          _saveSettings();
-                        },
-                      ),
-                      ChoiceChip(
-                        label: Text(_s.period30),
-                        selected: _periodMode == PeriodMode.last30,
-                        onSelected: (_) {
-                          setState(() => _periodMode = PeriodMode.last30);
-                          _saveSettings();
-                        },
-                      ),
-                      ActionChip(
-                        avatar: const Icon(Icons.date_range, size: 18),
-                        label: Text(
-                          _periodMode == PeriodMode.custom &&
-                                  _customPeriod != null
-                              ? _fmtRange(_customPeriod!)
-                              : _s.periodCustom,
-                        ),
-                        onPressed: _pickCustomPeriod,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (_photos.isEmpty) ...[
-            const SizedBox(height: 36),
-            const Icon(Icons.map_outlined, size: 64, color: kTeal),
-            const SizedBox(height: 12),
-            Center(
-              child: Text(
-                _s.empty,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.black54, height: 1.5),
-              ),
-            ),
-            const SizedBox(height: 24),
-            _travelModeCard(),
-          ] else ...[
-            const SizedBox(height: 18),
-            Text(
-              '${_isSample ? '${_s.sample} ' : ''}${_visiblePhotos.length}'
-              ' · ${countries.where((c) => c != _fs.noLocation).length} ${_s.countriesUnit}'
-              '${recommendCount > 0 ? ' · ${_s.recommended} $recommendCount' : ''}'
-              '${_domesticExcluded > 0 ? ' · ${_s.domesticExcluded(_domesticExcluded)}' : ''}',
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-            ),
-            const SizedBox(height: 12),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(20),
-              child: WorldMap(
-                visitedIso: visitedIso,
-                pins: pins,
-                cityLabels: cityLabels,
-                countryLabels: countryLabels,
-                focusIso: _focusIso,
-                height: 280,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                ChoiceChip(
-                  label: Text(_s.all),
-                  selected: _selectedCountry == null,
-                  onSelected: (_) => setState(() {
-                    _selectedCountry = null;
-                    _focusIso = null;
-                  }),
-                ),
-                for (final c in countries)
-                  ChoiceChip(
-                    label: Text(
-                      '${_flagForDisplay(c)} $c ${grouped[c]!.values.expand((t) => t.values).expand((l) => l).length}',
-                    ),
-                    selected: _selectedCountry == c,
-                    onSelected: (sel) => setState(() {
-                      _selectedCountry = sel ? c : null;
-                      _focusIso = sel ? _isoForDisplay(c) : null;
-                    }),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                const Icon(Icons.route_outlined, size: 18, color: kTeal),
-                const SizedBox(width: 6),
-                Text(_s.showRoute),
-                Switch(
-                  value: _showRoute,
-                  onChanged: (v) {
-                    setState(() => _showRoute = v);
-                    _saveSettings();
-                  },
-                ),
-                const Spacer(),
-                Text(
-                  _s.tapHint,
-                  style: const TextStyle(color: Colors.black45, fontSize: 12),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            _nameBuilderCard(),
-            const SizedBox(height: 12),
-            _travelModeCard(),
-            const SizedBox(height: 20),
-            for (final c in visibleCountries) ...[
-              Row(
-                children: [
-                  if (_covers[c] != null && _covers[c]!.startsWith('/'))
-                    Padding(
-                      padding: const EdgeInsets.only(right: 10),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(10),
-                        child: Image.file(
-                          File(_covers[c]!),
-                          width: 44,
-                          height: 44,
-                          fit: BoxFit.cover,
-                          cacheWidth: 120,
-                        ),
-                      ),
-                    ),
-                  Text(
-                    '${_flagForDisplay(c)} $c',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 21,
-                    ),
-                  ),
-                  if (_covers[c] != null) const Text(' ⭐'),
-                ],
-              ),
-              const SizedBox(height: 8),
-              for (final trip in grouped[c]!.entries) ...[
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+                      const SizedBox(height: 10),
                       Row(
                         children: [
-                          const Icon(
-                            Icons.flight_takeoff,
-                            size: 18,
-                            color: kTeal,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            trip.key,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _busy ? null : _pickPhotos,
+                              icon: const Icon(Icons.photo_library_outlined),
+                              label: Text(_s.pickPhotos),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 13,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
                             ),
                           ),
-                          IconButton(
-                            icon: const Icon(Icons.edit_note, size: 20),
-                            tooltip: _s.tripMemo,
-                            onPressed: () =>
-                                _editMemo('$c/${trip.key}', '$c ${trip.key}'),
+                          const SizedBox(width: 10),
+                          OutlinedButton(
+                            onPressed: _busy ? null : _toggleSample,
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 13,
+                                horizontal: 16,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            child: Text(
+                              _isSample && _photos.isNotEmpty
+                                  ? _s.closeSample
+                                  : _s.sample,
+                            ),
                           ),
                         ],
                       ),
-                      if (_showRoute)
-                        Text(
-                          _routeOf(trip.value),
-                          style: const TextStyle(
-                            color: kTealDark,
-                            fontSize: 13,
+                      const SizedBox(height: 14),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ChoiceChip(
+                            label: Text(_s.periodAll),
+                            selected: _periodMode == PeriodMode.all,
+                            onSelected: (_) {
+                              setState(() => _periodMode = PeriodMode.all);
+                              _saveSettings();
+                            },
                           ),
-                        ),
-                      if (_memos['$c/${trip.key}'] != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Text(
-                            '💌 ${_memos['$c/${trip.key}']}',
-                            style: const TextStyle(
-                              color: Colors.black54,
-                              fontStyle: FontStyle.italic,
+                          ChoiceChip(
+                            label: Text(_s.period7),
+                            selected: _periodMode == PeriodMode.last7,
+                            onSelected: (_) {
+                              setState(() => _periodMode = PeriodMode.last7);
+                              _saveSettings();
+                            },
+                          ),
+                          ChoiceChip(
+                            label: Text(_s.period30),
+                            selected: _periodMode == PeriodMode.last30,
+                            onSelected: (_) {
+                              setState(() => _periodMode = PeriodMode.last30);
+                              _saveSettings();
+                            },
+                          ),
+                          ActionChip(
+                            avatar: const Icon(Icons.date_range, size: 18),
+                            label: Text(
+                              _periodMode == PeriodMode.custom &&
+                                      _customPeriod != null
+                                  ? _fmtRange(_customPeriod!)
+                                  : _s.periodCustom,
                             ),
+                            onPressed: _pickCustomPeriod,
                           ),
-                        ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
-                for (final entry in trip.value.entries) ...[
-                  if (entry.key.isNotEmpty) ...[
-                    Row(
-                      children: [
-                        const Icon(Icons.place, size: 18, color: kCoral),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${entry.key} · ${entry.value.length}',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 16,
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.edit_note, size: 19),
-                          tooltip: _s.cityMemo,
-                          onPressed: () => _editMemo(
-                            '$c/${trip.key}/${entry.key}',
-                            entry.key,
-                          ),
-                        ),
-                      ],
+              ),
+              if (_photos.isEmpty) ...[
+                const SizedBox(height: 36),
+                const Icon(Icons.map_outlined, size: 64, color: kTeal),
+                const SizedBox(height: 12),
+                Center(
+                  child: Text(
+                    _s.empty,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.black54, height: 1.5),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                _travelModeCard(),
+              ] else ...[
+                const SizedBox(height: 18),
+                Text(
+                  '${_isSample ? '${_s.sample} ' : ''}${_visiblePhotos.length}'
+                  ' · ${countries.where((c) => c != _fs.noLocation).length} ${_s.countriesUnit}'
+                  '${recommendCount > 0 ? ' · ${_s.recommended} $recommendCount' : ''}'
+                  '${_domesticExcluded > 0 ? ' · ${_s.domesticExcluded(_domesticExcluded)}' : ''}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: WorldMap(
+                    visitedIso: visitedIso,
+                    pins: pins,
+                    cityLabels: cityLabels,
+                    countryLabels: countryLabels,
+                    focusIso: _focusIso,
+                    height: 280,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: Text(_s.all),
+                      selected: _selectedCountry == null,
+                      onSelected: (_) => setState(() {
+                        _selectedCountry = null;
+                        _focusIso = null;
+                      }),
                     ),
-                    if (_memos['$c/${trip.key}/${entry.key}'] != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Text(
-                          '💌 ${_memos['$c/${trip.key}/${entry.key}']}',
-                          style: const TextStyle(
-                            color: Colors.black54,
-                            fontStyle: FontStyle.italic,
-                          ),
+                    for (final c in countries)
+                      ChoiceChip(
+                        label: Text(
+                          '${_flagForDisplay(c)} $c ${grouped[c]!.values.expand((t) => t.values).expand((l) => l).length}',
                         ),
+                        selected: _selectedCountry == c,
+                        onSelected: (sel) => setState(() {
+                          _selectedCountry = sel ? c : null;
+                          _focusIso = sel ? _isoForDisplay(c) : null;
+                        }),
                       ),
                   ],
-                  const SizedBox(height: 8),
-                  GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2,
-                          crossAxisSpacing: 10,
-                          mainAxisSpacing: 10,
-                          childAspectRatio: 1.15,
-                        ),
-                    itemCount: entry.value.length,
-                    itemBuilder: (context, i) => _PhotoTile(
-                      photo: entry.value[i],
-                      strings: _s,
-                      folderLangCode: _folderLangCode,
-                      isCover: _isCover(entry.value[i]),
-                      thumb: _thumbOf(entry.value[i]),
-                      onTap: () => _placeManually(entry.value[i]),
-                      onLongPress: () => _chooseCover(entry.value[i]),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    const Icon(Icons.route_outlined, size: 18, color: kTeal),
+                    const SizedBox(width: 6),
+                    Text(_s.showRoute),
+                    Switch(
+                      value: _showRoute,
+                      onChanged: (v) {
+                        setState(() => _showRoute = v);
+                        _saveSettings();
+                      },
                     ),
+                    const Spacer(),
+                    Text(
+                      _s.tapHint,
+                      style: const TextStyle(
+                        color: Colors.black45,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                _nameBuilderCard(),
+                const SizedBox(height: 12),
+                _travelModeCard(),
+                const SizedBox(height: 20),
+                for (final c in visibleCountries) ...[
+                  Row(
+                    children: [
+                      if (_covers[c] != null && _covers[c]!.startsWith('/'))
+                        Padding(
+                          padding: const EdgeInsets.only(right: 10),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.file(
+                              File(_covers[c]!),
+                              width: 44,
+                              height: 44,
+                              fit: BoxFit.cover,
+                              cacheWidth: 120,
+                            ),
+                          ),
+                        ),
+                      Text(
+                        '${_flagForDisplay(c)} $c',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 21,
+                        ),
+                      ),
+                      if (_covers[c] != null) const Text(' ⭐'),
+                    ],
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 8),
+                  for (final trip in grouped[c]!.entries) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.flight_takeoff,
+                                size: 18,
+                                color: kTeal,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                trip.key,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 16,
+                                ),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.edit_note, size: 20),
+                                tooltip: _s.tripMemo,
+                                onPressed: () => _editMemo(
+                                  '$c/${trip.key}',
+                                  '$c ${trip.key}',
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_showRoute)
+                            Text(
+                              _routeOf(trip.value),
+                              style: const TextStyle(
+                                color: kTealDark,
+                                fontSize: 13,
+                              ),
+                            ),
+                          if (_memos['$c/${trip.key}'] != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(
+                                '💌 ${_memos['$c/${trip.key}']}',
+                                style: const TextStyle(
+                                  color: Colors.black54,
+                                  fontStyle: FontStyle.italic,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    for (final entry in trip.value.entries) ...[
+                      if (entry.key.isNotEmpty) ...[
+                        Row(
+                          children: [
+                            const Icon(Icons.place, size: 18, color: kCoral),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${entry.key} · ${entry.value.length}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 16,
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.edit_note, size: 19),
+                              tooltip: _s.cityMemo,
+                              onPressed: () => _editMemo(
+                                '$c/${trip.key}/${entry.key}',
+                                entry.key,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_memos['$c/${trip.key}/${entry.key}'] != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Text(
+                              '💌 ${_memos['$c/${trip.key}/${entry.key}']}',
+                              style: const TextStyle(
+                                color: Colors.black54,
+                                fontStyle: FontStyle.italic,
+                              ),
+                            ),
+                          ),
+                      ],
+                      const SizedBox(height: 8),
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              crossAxisSpacing: 12,
+                              mainAxisSpacing: 12,
+                              childAspectRatio: 0.92,
+                            ),
+                        itemCount: entry.value.length,
+                        itemBuilder: (context, i) => _PhotoTile(
+                          photo: entry.value[i],
+                          strings: _s,
+                          folderLangCode: _folderLangCode,
+                          isCover: _isCover(entry.value[i]),
+                          thumb: _thumbOf(entry.value[i], iconSize: 72),
+                          onTap: () => _placeManually(entry.value[i]),
+                          onLongPress: () => _chooseCover(entry.value[i]),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                    ],
+                  ],
                 ],
               ],
             ],
-          ],
+          ),
+          if (_busy)
+            const Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: LinearProgressIndicator(minHeight: 3, color: kTeal),
+            ),
         ],
       ),
     );
@@ -2435,7 +2534,6 @@ class AlbumPickerPage extends StatefulWidget {
 class _AlbumPickerPageState extends State<AlbumPickerPage> {
   late final Set<String> _selected = {...widget.initialSelected};
   int _columns = 3;
-  double _scaleStart = 1;
 
   @override
   Widget build(BuildContext context) {
@@ -2477,97 +2575,87 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
             ),
           ),
           Expanded(
-            child: GestureDetector(
-              onScaleStart: (_) => _scaleStart = 1,
-              onScaleUpdate: (d) {
-                if (d.scale > 1.25 && _scaleStart == 1) {
-                  _scaleStart = d.scale;
-                  if (_columns > 2) setState(() => _columns--);
-                } else if (d.scale < 0.8 && _scaleStart == 1) {
-                  _scaleStart = d.scale;
-                  if (_columns < 5) setState(() => _columns++);
-                }
-              },
-              child: GridView.builder(
-                padding: const EdgeInsets.all(16),
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: _columns,
-                  crossAxisSpacing: 10,
-                  mainAxisSpacing: 10,
-                  childAspectRatio: 0.82,
-                ),
-                itemCount: widget.albums.length,
-                itemBuilder: (_, i) {
-                  final a = widget.albums[i];
-                  final id = a['id'].toString();
-                  final selected = _selected.contains(id);
-                  return GestureDetector(
-                    onTap: () => setState(() {
-                      selected ? _selected.remove(id) : _selected.add(id);
-                    }),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(14),
-                                child: _AlbumCover(
-                                  coverUri: a['coverUri']?.toString() ?? '',
-                                ),
-                              ),
-                              if (selected)
-                                Container(
-                                  decoration: BoxDecoration(
-                                    color: kTeal.withValues(alpha: 0.25),
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(
-                                      color: kTealDark,
-                                      width: 3,
-                                    ),
-                                  ),
-                                ),
-                              Positioned(
-                                top: 6,
-                                right: 6,
-                                child: CircleAvatar(
-                                  radius: 13,
-                                  backgroundColor: selected
-                                      ? kTealDark
-                                      : Colors.white70,
-                                  child: Icon(
-                                    Icons.check,
-                                    size: 16,
-                                    color: selected
-                                        ? Colors.white
-                                        : Colors.black38,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        Text(
-                          a['name']?.toString() ?? '',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        Text(
-                          '${a['count']}',
-                          style: const TextStyle(
-                            color: Colors.black45,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
+            // 핀치 제스처가 탭/스크롤을 가로채 앨범 선택이 안 되던 문제 수정.
+            // 크기 조절은 위 슬라이더로 한다.
+            child: GridView.builder(
+              padding: const EdgeInsets.all(16),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: _columns,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                childAspectRatio: 0.82,
               ),
+              itemCount: widget.albums.length,
+              itemBuilder: (_, i) {
+                final a = widget.albums[i];
+                final id = a['id'].toString();
+                final selected = _selected.contains(id);
+                return GestureDetector(
+                  onTap: () => setState(() {
+                    selected ? _selected.remove(id) : _selected.add(id);
+                  }),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(14),
+                              child: _AlbumCover(
+                                coverUri: a['coverUri']?.toString() ?? '',
+                              ),
+                            ),
+                            if (selected)
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: kTeal.withValues(alpha: 0.25),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: kTealDark,
+                                    width: 3,
+                                  ),
+                                ),
+                              ),
+                            Positioned(
+                              top: 6,
+                              right: 6,
+                              child: CircleAvatar(
+                                radius: 13,
+                                backgroundColor: selected
+                                    ? kTealDark
+                                    : Colors.white70,
+                                child: Icon(
+                                  Icons.check,
+                                  size: 16,
+                                  color: selected
+                                      ? Colors.white
+                                      : Colors.black38,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        a['name']?.toString() ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      Text(
+                        '${a['count']}',
+                        style: const TextStyle(
+                          color: Colors.black45,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
           ),
         ],
@@ -2779,7 +2867,7 @@ class _PhotoTile extends StatelessWidget {
                 color: Colors.black.withValues(alpha: 0.42),
                 child: Text(
                   label,
-                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                  style: const TextStyle(color: Colors.white, fontSize: 14),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),

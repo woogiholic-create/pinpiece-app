@@ -1,7 +1,7 @@
 name: travel_photo
 description: "여행 사진 GPS 자동 분류 MVP"
 publish_to: 'none'
-version: 0.2.0+5
+version: 0.2.1+6
 
 environment:
   sdk: ^3.9.0
