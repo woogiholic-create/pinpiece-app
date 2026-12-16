@@ -2,6 +2,7 @@ package com.park.travel_photo
 
 import android.Manifest
 import android.app.Activity
+import android.app.RecoverableSecurityException
 import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -42,6 +43,11 @@ class MainActivity : FlutterActivity() {
     private var pendingPermission: MethodChannel.Result? = null
     private var pendingPhotoPermission: MethodChannel.Result? = null
     private var pendingPickAny: MethodChannel.Result? = null
+    private val deleteRequestCode = 4106
+    private var pendingDelete: MethodChannel.Result? = null
+    private var pendingDeleteUris: List<Uri> = emptyList()
+    private var pendingDeleteDone: MutableList<String> = mutableListOf()
+    private var pendingDeleteLog: StringBuilder = StringBuilder()
     private val io = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -82,6 +88,9 @@ class MainActivity : FlutterActivity() {
             "deleteOriginal" -> async(result) {
                 deleteOriginal(call.argument<String>("uri"))
             }
+            "deleteOriginals" -> deleteOriginals(
+                call.argument<List<String>>("uris") ?: emptyList(), result
+            )
             "readExif" -> async(result) {
                 val uriStr = call.argument<String>("uri")
                 val pathStr = call.argument<String>("path")
@@ -167,6 +176,39 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == deleteRequestCode) {
+            val result = pendingDelete ?: return
+            pendingDelete = null
+            val uris = pendingDeleteUris
+            val done = pendingDeleteDone
+            val log = pendingDeleteLog
+            pendingDeleteUris = emptyList()
+            io.execute {
+                if (resultCode == Activity.RESULT_OK) {
+                    // createDeleteRequest는 동의 시 시스템이 삭제한다.
+                    // 남아 있는지 확인하고, 남은 건 직접 삭제를 한 번 더 시도.
+                    for (uri in uris) {
+                        val removed = !exists(uri) || try {
+                            tryDelete(uri, log)
+                        } catch (e: SecurityException) {
+                            log.append("\n동의 후 삭제 예외: ${e.message}")
+                            false
+                        }
+                        if (removed) {
+                            done.add(uri.toString())
+                        } else {
+                            log.append("\n동의 후에도 남음: $uri")
+                        }
+                    }
+                } else {
+                    log.append("\n사용자가 삭제 동의를 취소함 (resultCode=$resultCode)")
+                }
+                runOnUiThread {
+                    result.success(mapOf("deleted" to done, "log" to log.toString()))
+                }
+            }
+            return
+        }
         if (requestCode == pickAnyFolderRequest) {
             val anyResult = pendingPickAny ?: return
             pendingPickAny = null
@@ -456,16 +498,96 @@ class MainActivity : FlutterActivity() {
         return out.sortedByDescending { sortKey(it) }.take(3000)
     }
 
+    private fun exists(uri: Uri): Boolean = try {
+        contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)
+            ?.use { it.moveToFirst() } ?: false
+    } catch (_: Exception) {
+        false
+    }
+
+    /** SAF 문서 URI는 DocumentsContract로, MediaStore URI는 resolver로 삭제. */
+    private fun tryDelete(uri: Uri, log: StringBuilder? = null): Boolean {
+        return try {
+            if (DocumentsContract.isDocumentUri(this, uri)) {
+                DocumentsContract.deleteDocument(contentResolver, uri)
+            } else {
+                contentResolver.delete(uri, null, null) > 0
+            }
+        } catch (e: SecurityException) {
+            // 동의 필요 여부는 호출자가 판단하게 그대로 던진다
+            throw e
+        } catch (e: Exception) {
+            log?.append("\n삭제 예외 $uri: ${e.javaClass.simpleName} ${e.message}")
+            false
+        }
+    }
+
     /**
-     * 원본 삭제 시도 (이동 모드에서 복사 후 호출).
-     * Android 11+에서 다른 앱 소유 미디어는 사용자 동의(RecoverableSecurityException)가
-     * 필요할 수 있으며, 그 경우 false를 반환합니다.
+     * 원본 일괄 삭제 (이동 모드에서 복사 후 호출).
+     * Android 11+에서 다른 앱 소유 미디어는 그냥 delete하면
+     * RecoverableSecurityException으로 전부 실패한다. 정석은
+     * MediaStore.createDeleteRequest로 시스템 동의 창을 한 번 띄우는 것.
+     * 결과와 로그를 Dart로 돌려줘 개발자 모드에서 복사할 수 있게 한다.
      */
+    private fun deleteOriginals(uriStrs: List<String>, result: MethodChannel.Result) {
+        io.execute {
+            val done = mutableListOf<String>()
+            val needConsent = mutableListOf<Uri>()
+            var recoverable: RecoverableSecurityException? = null
+            val log = StringBuilder(
+                "sdk=${Build.VERSION.SDK_INT} 대상=${uriStrs.size}개"
+            )
+            for (str in uriStrs) {
+                val uri = Uri.parse(str)
+                try {
+                    if (tryDelete(uri)) {
+                        done.add(str)
+                    } else {
+                        needConsent.add(uri)
+                        log.append("\n직접 삭제 0건: $str")
+                    }
+                } catch (e: RecoverableSecurityException) {
+                    recoverable = e
+                    needConsent.add(uri)
+                    log.append("\n동의 필요: ${e.message}")
+                } catch (e: SecurityException) {
+                    needConsent.add(uri)
+                    log.append("\nSecurityException: ${e.message}")
+                }
+            }
+            if (needConsent.isEmpty() || Build.VERSION.SDK_INT < 29) {
+                runOnUiThread {
+                    result.success(mapOf("deleted" to done, "log" to log.toString()))
+                }
+                return@execute
+            }
+            runOnUiThread {
+                try {
+                    val sender = if (Build.VERSION.SDK_INT >= 30) {
+                        MediaStore.createDeleteRequest(contentResolver, needConsent)
+                            .intentSender
+                    } else {
+                        recoverable?.userAction?.actionIntent?.intentSender
+                            ?: throw IllegalStateException("동의 인텐트 없음")
+                    }
+                    pendingDelete = result
+                    pendingDeleteUris = needConsent
+                    pendingDeleteDone = done
+                    pendingDeleteLog = log
+                    startIntentSenderForResult(sender, deleteRequestCode, null, 0, 0, 0)
+                } catch (e: Exception) {
+                    log.append("\n동의 창 실패: ${e.javaClass.simpleName} ${e.message}")
+                    result.success(mapOf("deleted" to done, "log" to log.toString()))
+                }
+            }
+        }
+    }
+
     private fun deleteOriginal(uriStr: String?): Boolean {
         if (uriStr.isNullOrEmpty()) return false
         return try {
-            contentResolver.delete(Uri.parse(uriStr), null, null) > 0
-        } catch (_: Exception) {
+            tryDelete(Uri.parse(uriStr))
+        } catch (_: SecurityException) {
             false
         }
     }

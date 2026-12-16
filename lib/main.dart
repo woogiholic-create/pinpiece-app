@@ -788,13 +788,9 @@ void assignTrips(List<PhotoItem> items) {
     final d = segStart['${tripOf[p]}/${p.place!.country}']!;
     p.tripLabel = ym(d);
     final label = '${ym(d)}_${p.place!.country}';
-    p.segmentDate = (labelCount[label] ?? 0) > 1
-        ? '${ym(d)}.${d.day}'
-        : ym(d);
+    p.segmentDate = (labelCount[label] ?? 0) > 1 ? '${ym(d)}.${d.day}' : ym(d);
   }
-  for (final p in placed.where(
-    (p) => p.takenAt == null || p.inferredPlace,
-  )) {
+  for (final p in placed.where((p) => p.takenAt == null || p.inferredPlace)) {
     final sameAlbum = dated.where(
       (q) =>
           p.albumId != null &&
@@ -1350,6 +1346,74 @@ class _HomePageState extends State<HomePage> {
   void _log(String msg) {
     _logs.add('${DateTime.now().toIso8601String()} $msg');
     if (_logs.length > 200) _logs.removeAt(0);
+  }
+
+  // 사진 분류(불러오기) 진행 팝업 상태
+  bool _classifyCancelRequested = false;
+  bool _classifyDialogOpen = false;
+  final ValueNotifier<(int, int)> _classifyProgress = ValueNotifier((0, 0));
+
+  /// "사진 분류 중이에요" 팝업을 띄운다. 취소 버튼으로 중단 가능.
+  /// 닫을 때는 [_closeClassifyDialog]를 부른다.
+  void _showClassifyDialog(int total) {
+    _classifyCancelRequested = false;
+    _classifyDialogOpen = true;
+    _classifyProgress.value = (0, total);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        // 뒤로가기로 닫으면 분류 취소로 처리
+        onPopInvokedWithResult: (_, _) {
+          _classifyDialogOpen = false;
+          _classifyCancelRequested = true;
+        },
+        child: AlertDialog(
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Image.asset('assets/logo.png', width: 72, height: 72),
+              const SizedBox(height: 14),
+              const Text(
+                '사진 분류 중이에요',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 6),
+              ValueListenableBuilder<(int, int)>(
+                valueListenable: _classifyProgress,
+                builder: (_, v, _) => Column(
+                  children: [
+                    Text(
+                      '${v.$1} / ${v.$2}',
+                      style: TextStyle(color: kMuted, fontSize: 13),
+                    ),
+                    const SizedBox(height: 10),
+                    LinearProgressIndicator(
+                      value: v.$2 == 0 ? null : v.$1 / v.$2,
+                      minHeight: 6,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => _classifyCancelRequested = true,
+              child: Text(_s.cancel),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _closeClassifyDialog() {
+    if (_classifyDialogOpen && mounted) {
+      _classifyDialogOpen = false;
+      Navigator.pop(context);
+    }
   }
 
   DateTimeRange? get _period {
@@ -1977,63 +2041,78 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     final items = <PhotoItem>[];
-    for (final m in list) {
-      final uri = m['uri'] as String;
-      final name = m['name'] as String;
-      final isVideo = m['isVideo'] == true || isVideoName(name);
-      var durationMs = (m['duration'] as num?)?.toInt();
-      double? nativeLat;
-      double? nativeLng;
-      String? nativeDate;
-      try {
-        final exif = await _saf.invokeMapMethod<String, dynamic>('readExif', {
-          'uri': uri,
-          'isVideo': isVideo,
-        });
-        nativeLat = (exif?['lat'] as num?)?.toDouble();
-        nativeLng = (exif?['lng'] as num?)?.toDouble();
-        nativeDate = exif?['date'] as String?;
-        durationMs ??= (exif?['duration'] as num?)?.toInt();
-      } catch (_) {}
-      List<int> head = const [];
-      if (!isVideo && (nativeLat == null || nativeDate == null)) {
+    _showClassifyDialog(list.length);
+    var classifyCancelled = false;
+    try {
+      for (final m in list) {
+        if (_classifyCancelRequested) {
+          classifyCancelled = true;
+          break;
+        }
+        final uri = m['uri'] as String;
+        final name = m['name'] as String;
+        final isVideo = m['isVideo'] == true || isVideoName(name);
+        var durationMs = (m['duration'] as num?)?.toInt();
+        double? nativeLat;
+        double? nativeLng;
+        String? nativeDate;
         try {
-          head =
-              await _saf.invokeMethod<Uint8List>('readHead', {
-                'uri': uri,
-                'maxBytes': 512 * 1024,
-              }) ??
-              const [];
+          final exif = await _saf.invokeMapMethod<String, dynamic>('readExif', {
+            'uri': uri,
+            'isVideo': isVideo,
+          });
+          nativeLat = (exif?['lat'] as num?)?.toDouble();
+          nativeLng = (exif?['lng'] as num?)?.toDouble();
+          nativeDate = exif?['date'] as String?;
+          durationMs ??= (exif?['duration'] as num?)?.toInt();
         } catch (_) {}
+        List<int> head = const [];
+        if (!isVideo && (nativeLat == null || nativeDate == null)) {
+          try {
+            head =
+                await _saf.invokeMethod<Uint8List>('readHead', {
+                  'uri': uri,
+                  'maxBytes': 512 * 1024,
+                }) ??
+                const [];
+          } catch (_) {}
+        }
+        String? thumb;
+        try {
+          thumb = await _saf.invokeMethod<String>('thumbnail', {
+            'uri': uri,
+            'size': 480,
+          });
+        } catch (_) {}
+        final taken = (m['taken'] as num?)?.toInt() ?? 0;
+        final modified = (m['modified'] as num?)?.toInt() ?? 0;
+        items.add(
+          await _photoFromBytes(
+            head,
+            name,
+            uri: uri,
+            thumbPath: thumb,
+            nativeLat: nativeLat,
+            nativeLng: nativeLng,
+            nativeDate: nativeDate,
+            albumId: m['albumId']?.toString(),
+            isVideo: isVideo,
+            durationMs: durationMs,
+            fallbackDate: taken > 0
+                ? DateTime.fromMillisecondsSinceEpoch(taken)
+                : (modified > 0
+                      ? DateTime.fromMillisecondsSinceEpoch(modified)
+                      : null),
+          ),
+        );
+        _classifyProgress.value = (items.length, list.length);
       }
-      String? thumb;
-      try {
-        thumb = await _saf.invokeMethod<String>('thumbnail', {
-          'uri': uri,
-          'size': 480,
-        });
-      } catch (_) {}
-      final taken = (m['taken'] as num?)?.toInt() ?? 0;
-      final modified = (m['modified'] as num?)?.toInt() ?? 0;
-      items.add(
-        await _photoFromBytes(
-          head,
-          name,
-          uri: uri,
-          thumbPath: thumb,
-          nativeLat: nativeLat,
-          nativeLng: nativeLng,
-          nativeDate: nativeDate,
-          albumId: m['albumId']?.toString(),
-          isVideo: isVideo,
-          durationMs: durationMs,
-          fallbackDate: taken > 0
-              ? DateTime.fromMillisecondsSinceEpoch(taken)
-              : (modified > 0
-                    ? DateTime.fromMillisecondsSinceEpoch(modified)
-                    : null),
-        ),
-      );
+    } finally {
+      _closeClassifyDialog();
+    }
+    if (classifyCancelled) {
+      _toast('분류를 취소했어요');
+      return;
     }
     _setPhotos(items, sample: false);
     _toast(_s.loadedCount(items.length, items.where((e) => e.isVideo).length));
@@ -2049,51 +2128,66 @@ class _HomePageState extends State<HomePage> {
       _periodMode = PeriodMode.all; // 직접 고른 파일이 기간 필터에 빠지지 않게
       _saveSettings();
       final items = <PhotoItem>[];
-      for (final f in files) {
-        if (isVideoName(f.name)) {
-          double? nativeLat;
-          double? nativeLng;
-          String? nativeDate;
-          int? durationMs;
-          try {
-            final meta = await _saf.invokeMapMethod<String, dynamic>(
-              'readExif',
-              {'path': f.path, 'isVideo': true},
+      _showClassifyDialog(files.length);
+      var classifyCancelled = false;
+      try {
+        for (final f in files) {
+          if (_classifyCancelRequested) {
+            classifyCancelled = true;
+            break;
+          }
+          if (isVideoName(f.name)) {
+            double? nativeLat;
+            double? nativeLng;
+            String? nativeDate;
+            int? durationMs;
+            try {
+              final meta = await _saf.invokeMapMethod<String, dynamic>(
+                'readExif',
+                {'path': f.path, 'isVideo': true},
+              );
+              nativeLat = (meta?['lat'] as num?)?.toDouble();
+              nativeLng = (meta?['lng'] as num?)?.toDouble();
+              nativeDate = meta?['date'] as String?;
+              durationMs = (meta?['duration'] as num?)?.toInt();
+            } catch (_) {}
+            String? thumb;
+            try {
+              thumb = await _saf.invokeMethod<String>('thumbnail', {
+                'path': f.path,
+                'size': 480,
+              });
+            } catch (_) {}
+            DateTime? modified;
+            try {
+              modified = await File(f.path).lastModified();
+            } catch (_) {}
+            items.add(
+              await _photoFromBytes(
+                const [],
+                f.name,
+                path: f.path,
+                thumbPath: thumb,
+                nativeLat: nativeLat,
+                nativeLng: nativeLng,
+                nativeDate: nativeDate,
+                manualPick: true,
+                isVideo: true,
+                durationMs: durationMs,
+                fallbackDate: modified,
+              ),
             );
-            nativeLat = (meta?['lat'] as num?)?.toDouble();
-            nativeLng = (meta?['lng'] as num?)?.toDouble();
-            nativeDate = meta?['date'] as String?;
-            durationMs = (meta?['duration'] as num?)?.toInt();
-          } catch (_) {}
-          String? thumb;
-          try {
-            thumb = await _saf.invokeMethod<String>('thumbnail', {
-              'path': f.path,
-              'size': 480,
-            });
-          } catch (_) {}
-          DateTime? modified;
-          try {
-            modified = await File(f.path).lastModified();
-          } catch (_) {}
-          items.add(
-            await _photoFromBytes(
-              const [],
-              f.name,
-              path: f.path,
-              thumbPath: thumb,
-              nativeLat: nativeLat,
-              nativeLng: nativeLng,
-              nativeDate: nativeDate,
-              manualPick: true,
-              isVideo: true,
-              durationMs: durationMs,
-              fallbackDate: modified,
-            ),
-          );
-        } else {
-          items.add(await _readPhotoFile(f.path, f.name, manualPick: true));
+          } else {
+            items.add(await _readPhotoFile(f.path, f.name, manualPick: true));
+          }
+          _classifyProgress.value = (items.length, files.length);
         }
+      } finally {
+        _closeClassifyDialog();
+      }
+      if (classifyCancelled) {
+        _toast('분류를 취소했어요');
+        return;
       }
       _setPhotos(items, sample: false);
       _toast(
@@ -2350,6 +2444,49 @@ class _HomePageState extends State<HomePage> {
     return out;
   }
 
+  /// 빠지는/실패 항목 행: 파일명 대신 사진 이미지로 보여준다.
+  Widget _photoReasonRow(PhotoItem photo, String reason) {
+    final date = photo.takenAt;
+    final dateLabel = date == null
+        ? ''
+        : '${date.year}.${date.month.toString().padLeft(2, '0')}.${date.day.toString().padLeft(2, '0')}';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              width: 56,
+              height: 56,
+              child: _thumbOf(photo, targetPx: 240, iconSize: 24),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  reason,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (dateLabel.isNotEmpty)
+                  Text(
+                    dateLabel,
+                    style: TextStyle(fontSize: 12, color: kMuted),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _showExcludedDetail() async {
     final items = _excludedItems();
     if (items.isEmpty) return;
@@ -2362,22 +2499,7 @@ class _HomePageState extends State<HomePage> {
           child: ListView.builder(
             shrinkWrap: true,
             itemCount: items.length,
-            itemBuilder: (_, i) => ListTile(
-              dense: true,
-              leading: Icon(
-                items[i].$1.isVideo
-                    ? Icons.videocam_outlined
-                    : Icons.photo_outlined,
-                size: 20,
-              ),
-              title: Text(
-                items[i].$1.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13),
-              ),
-              subtitle: Text(items[i].$2, style: const TextStyle(fontSize: 12)),
-            ),
+            itemBuilder: (_, i) => _photoReasonRow(items[i].$1, items[i].$2),
           ),
         ),
         actions: [
@@ -2600,40 +2722,24 @@ class _HomePageState extends State<HomePage> {
     }
 
     var cancelled = false;
+    // 이동 모드: 복사된 원본을 모아 마지막에 한 번에 삭제한다.
+    // Android 11+는 다른 앱 소유 미디어 삭제에 시스템 동의 창이 필요해서,
+    // 파일마다 지우려 하면 전부 실패한다 (createDeleteRequest 일괄 동의).
+    final copiedForDelete = <PhotoItem>[];
     for (final p in targets) {
       if (_organizeCancelRequested) {
         cancelled = true;
         break;
       }
+      var copied = false;
       try {
         await copyOne(p, toAppFolder: false);
-        done++;
-        if (mounted) setState(() => _organizeDone = done);
-        if (_mode == OrganizeMode.move) {
-          var deleted = false;
-          if (p.uri.isNotEmpty) {
-            deleted =
-                await _saf.invokeMethod<bool>('deleteOriginal', {
-                  'uri': p.uri,
-                }) ??
-                false;
-          } else if (p.path.isNotEmpty) {
-            try {
-              await File(p.path).delete();
-              deleted = true;
-            } catch (_) {}
-          }
-          if (!deleted) {
-            deleteFailed++;
-            deleteFailures.add(p);
-          }
-        }
+        copied = true;
       } catch (e) {
         firstError ??= e.toString();
         try {
           await copyOne(p, toAppFolder: true);
-          done++;
-          if (mounted) setState(() => _organizeDone = done);
+          copied = true;
           usedFallback = true;
         } catch (e2) {
           failed++;
@@ -2641,6 +2747,53 @@ class _HomePageState extends State<HomePage> {
           failures.add((p, '복사 실패: $e2'));
           _log('정리 실패 ${p.name}: $e2');
         }
+      }
+      if (copied) {
+        done++;
+        if (mounted) setState(() => _organizeDone = done);
+        if (_mode == OrganizeMode.move) copiedForDelete.add(p);
+      }
+    }
+    if (copiedForDelete.isNotEmpty) {
+      final uriItems = copiedForDelete.where((p) => p.uri.isNotEmpty).toList();
+      final pathItems = copiedForDelete.where((p) => p.uri.isEmpty).toList();
+      if (uriItems.isNotEmpty) {
+        try {
+          final res = await _saf.invokeMapMethod<String, dynamic>(
+            'deleteOriginals',
+            {'uris': uriItems.map((p) => p.uri).toList()},
+          );
+          final deletedUris =
+              (res?['deleted'] as List?)?.map((e) => e.toString()).toSet() ??
+              <String>{};
+          final nativeLog = res?['log']?.toString() ?? '';
+          if (nativeLog.isNotEmpty) _log('원본 삭제: $nativeLog');
+          for (final p in uriItems) {
+            if (!deletedUris.contains(p.uri)) {
+              deleteFailed++;
+              deleteFailures.add(p);
+            }
+          }
+          _log('원본 삭제 결과: ${deletedUris.length}/${uriItems.length}개 삭제됨');
+        } catch (e) {
+          _log('원본 삭제 호출 실패: $e');
+          deleteFailed += uriItems.length;
+          deleteFailures.addAll(uriItems);
+        }
+      }
+      for (final p in pathItems) {
+        // 직접 고른 파일의 path는 앱 캐시 복사본이라 원본 삭제가 안 된다.
+        // 캐시만 지우고, 원본이 남았다고 솔직히 알린다.
+        var removed = false;
+        if (p.path.isNotEmpty) {
+          try {
+            await File(p.path).delete();
+            removed = true;
+          } catch (_) {}
+        }
+        _log('직접 고른 파일 ${p.name}: 캐시 삭제=$removed, 원본은 갤러리에 남음');
+        deleteFailed++;
+        deleteFailures.add(p);
       }
     }
     // 표지 사진 _표지 파일 (취소 시 생략)
@@ -2718,14 +2871,7 @@ class _HomePageState extends State<HomePage> {
                     '실패한 ${failures.length}개',
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
-                  for (final f in failures)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        '• ${f.$1.name}\n  ${f.$2}',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ),
+                  for (final f in failures) _photoReasonRow(f.$1, f.$2),
                 ],
                 if (deleteFailures.isNotEmpty) ...[
                   const SizedBox(height: 12),
@@ -2734,13 +2880,7 @@ class _HomePageState extends State<HomePage> {
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                   for (final f in deleteFailures)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        '• ${f.name}',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ),
+                    _photoReasonRow(f, '원본 삭제가 안 됐어요'),
                 ],
                 if (excluded.isNotEmpty) ...[
                   const SizedBox(height: 12),
@@ -2749,13 +2889,7 @@ class _HomePageState extends State<HomePage> {
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                   for (final e in excluded.take(50))
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        '• ${e.$1.name} — ${e.$2}',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ),
+                    _photoReasonRow(e.$1, e.$2),
                   if (excluded.length > 50)
                     Text(
                       '… 외 ${excluded.length - 50}개',
@@ -3687,8 +3821,25 @@ class _HomePageState extends State<HomePage> {
                       const SizedBox(height: 8),
                       Align(
                         alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            await Clipboard.setData(
+                              ClipboardData(
+                                text:
+                                    '[PinPiece 로그]\n${_logs.isEmpty ? '(로그 없음)' : _logs.join('\n')}',
+                              ),
+                            );
+                            _toast('로그를 복사했어요');
+                          },
+                          icon: const Icon(Icons.copy_all_outlined, size: 18),
+                          label: const Text('로그 복사 (전달용)'),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
                         child: Text(
-                          'PinPiece 0.5.7\n'
+                          'PinPiece 0.5.9\n'
                           'organized=$_organizedCount lifetime=$_lifetimeOwned\n'
                           '${_logs.isEmpty ? '(로그 없음)' : _logs.reversed.take(30).join('\n')}',
                           style: TextStyle(fontSize: 11, color: kMuted),
@@ -6900,7 +7051,8 @@ class _DevComparePageState extends State<_DevComparePage> {
           } else {
             final near = nearestCity(lat, lng);
             if (near.city.country == kHomeCountry) {
-              reason = '국내 사진 제외 가능 (${near.city.city}, ${dateLabel ?? '날짜 없음'})';
+              reason =
+                  '국내 사진 제외 가능 (${near.city.city}, ${dateLabel ?? '날짜 없음'})';
             } else {
               reason =
                   'GPS 있음 (${near.city.country} ${near.city.city}, ${dateLabel ?? '날짜 없음'}) — 기간 제외 또는 복사 실패 추정';

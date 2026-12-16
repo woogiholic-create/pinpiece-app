@@ -176,7 +176,13 @@ class _TileMapState extends State<TileMap> {
         LatLng(widget.bubbleLat!, widget.bubbleLng!),
       );
       if (mounted) {
-        setState(() => _bubblePos = Offset(pt.x.toDouble(), pt.y.toDouble()));
+        // Android MapLibre는 물리 픽셀 좌표를 반환한다. Flutter 논리 픽셀로
+        // 나누지 않으면 말풍선이 핀에서 멀리 어긋나 표시된다.
+        final dpr = MediaQuery.of(context).devicePixelRatio;
+        setState(
+          () =>
+              _bubblePos = Offset(pt.x.toDouble() / dpr, pt.y.toDouble() / dpr),
+        );
       }
     } catch (_) {}
   }
@@ -273,8 +279,8 @@ class _TileMapState extends State<TileMap> {
             ),
             if (widget.bubble != null && _bubblePos != null)
               Positioned(
-                left: _bubblePos!.dx - 39,
-                top: _bubblePos!.dy - 104,
+                left: _bubblePos!.dx - 41,
+                top: _bubblePos!.dy - 92 - 13,
                 child: IgnorePointer(child: widget.bubble!),
               ),
             // +/- 버튼과 처음 위치로
