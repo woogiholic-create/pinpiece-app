@@ -36,10 +36,12 @@ class MainActivity : FlutterActivity() {
     private val mediaLocationRequest = 4102
     private val pickDestFolderRequest = 4103
     private val photoAccessRequest = 4104
+    private val pickAnyFolderRequest = 4105
     private var pendingPick: MethodChannel.Result? = null
     private var pendingPickDest: MethodChannel.Result? = null
     private var pendingPermission: MethodChannel.Result? = null
     private var pendingPhotoPermission: MethodChannel.Result? = null
+    private var pendingPickAny: MethodChannel.Result? = null
     private val io = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -62,6 +64,13 @@ class MainActivity : FlutterActivity() {
                 launchPickFolder(pickDestFolderRequest)
             }
             "savedDestFolder" -> result.success(savedDestFolderInfo())
+            "pickAnyFolder" -> {
+                pendingPickAny = result
+                launchPickFolder(pickAnyFolderRequest)
+            }
+            "listAllFiles" -> async(result) {
+                listAllFiles(Uri.parse(call.argument<String>("treeUri")))
+            }
             "hasMediaLocation" -> result.success(hasMediaLocation())
             "ensureMediaLocation" -> ensureMediaLocation(result)
             "hasPhotoAccess" -> result.success(hasPhotoAccess())
@@ -158,6 +167,30 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == pickAnyFolderRequest) {
+            val anyResult = pendingPickAny ?: return
+            pendingPickAny = null
+            val anyUri = data?.data
+            if (resultCode != Activity.RESULT_OK || anyUri == null) {
+                anyResult.success(null)
+                return
+            }
+            try {
+                contentResolver.takePersistableUriPermission(
+                    anyUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+            }
+            anyResult.success(
+                mapOf(
+                    "treeUri" to anyUri.toString(),
+                    "name" to (docName(treeDocUri(anyUri)) ?: "지정 폴더")
+                )
+            )
+            return
+        }
         val isDest = when (requestCode) {
             pickFolderRequest -> false
             pickDestFolderRequest -> true
@@ -704,6 +737,56 @@ class MainActivity : FlutterActivity() {
         return out
     }
 
+    /**
+     * 개발자 모드 폴더 비교용: 하위 폴더까지 모든 파일 나열 (최대 10000개).
+     * relPath는 지정 폴더 기준 상대 경로, size는 바이트.
+     */
+    private fun listAllFiles(treeUri: Uri): List<Map<String, Any?>> {
+        val out = mutableListOf<Map<String, Any?>>()
+        fun walk(docId: String, prefix: String) {
+            if (out.size >= 10000) return
+            val cols = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                DocumentsContract.Document.COLUMN_SIZE
+            )
+            try {
+                contentResolver.query(
+                    childrenUri(treeUri, docId), cols, null, null, null
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        if (out.size >= 10000) return
+                        val childId = c.getString(0) ?: continue
+                        val name = c.getString(1) ?: ""
+                        val mime = c.getString(2) ?: ""
+                        val modified = if (c.isNull(3)) 0L else c.getLong(3)
+                        val size = if (c.isNull(4)) -1L else c.getLong(4)
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            walk(childId, if (prefix.isEmpty()) name else "$prefix/$name")
+                        } else {
+                            out.add(
+                                mapOf(
+                                    "uri" to docUri(treeUri, childId).toString(),
+                                    "name" to name,
+                                    "relPath" to
+                                        if (prefix.isEmpty()) name else "$prefix/$name",
+                                    "mime" to mime,
+                                    "modified" to modified,
+                                    "size" to size
+                                )
+                            )
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        walk(DocumentsContract.getTreeDocumentId(treeUri), "")
+        return out
+    }
+
     private fun readHead(uri: Uri, maxBytes: Int): ByteArray {
         contentResolver.openInputStream(uri)?.use { input ->
             val buf = ByteArray(maxBytes)
@@ -914,6 +997,11 @@ class MainActivity : FlutterActivity() {
         "heic" -> "image/heic"
         "heif" -> "image/heif"
         "webp" -> "image/webp"
+        "gif" -> "image/gif"
+        "bmp" -> "image/bmp"
+        "tif", "tiff" -> "image/tiff"
+        "dng" -> "image/x-adobe-dng"
+        "avif" -> "image/avif"
         "mp4", "m4v" -> "video/mp4"
         "mov" -> "video/quicktime"
         "3gp" -> "video/3gpp"

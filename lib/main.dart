@@ -408,6 +408,28 @@ String durationLabel(int? ms) {
   return '$m:$ss';
 }
 
+/// 테스트용 공개 래퍼
+DateTime? dateFromFilename(String name) => _dateFromFilename(name);
+
+/// 정리에서 빠지는 이유 (없으면 null). 순수 함수라 단위 테스트 가능.
+String? excludedReason(
+  PhotoItem p, {
+  required bool inPeriod,
+  required bool includeDomestic,
+}) {
+  if (!inPeriod) return '기간 밖이라 제외';
+  if (!includeDomestic && !p.manualPick && p.isDomestic) {
+    return '국내 사진이라 제외 (설정에서 포함 가능)';
+  }
+  if (p.place == null) {
+    return p.recommended != null
+        ? '위치 없음 (추정: ${p.recommended!.city}, 적용 안 됨)'
+        : '위치 없음 (GPS 없음, 추정도 안 됨)';
+  }
+  if (p.path.isEmpty && p.uri.isEmpty) return '샘플이라 실제 파일 없음';
+  return null;
+}
+
 double _haversineKm(double lat1, double lng1, double lat2, double lng2) {
   const r = 6371.0;
   final dLat = (lat2 - lat1) * math.pi / 180;
@@ -2207,6 +2229,58 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// 정리에서 빠지는 항목과 이유 (위치 없음/국내 제외/기간 밖/샘플)
+  List<(PhotoItem, String)> _excludedItems() {
+    final out = <(PhotoItem, String)>[];
+    final periodSet = _period != null;
+    for (final p in _photos) {
+      final reason = excludedReason(
+        p,
+        inPeriod: !periodSet || _periodPhotos.contains(p),
+        includeDomestic: _includeDomestic,
+      );
+      if (reason != null) out.add((p, reason));
+    }
+    return out;
+  }
+
+  Future<void> _showExcludedDetail() async {
+    final items = _excludedItems();
+    if (items.isEmpty) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('정리에서 빠지는 ${items.length}개'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: items.length,
+            itemBuilder: (_, i) => ListTile(
+              dense: true,
+              leading: Icon(
+                items[i].$1.isVideo
+                    ? Icons.videocam_outlined
+                    : Icons.photo_outlined,
+                size: 20,
+              ),
+              title: Text(
+                items[i].$1.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13),
+              ),
+              subtitle: Text(items[i].$2, style: const TextStyle(fontSize: 12)),
+            ),
+          ),
+        ),
+        actions: [
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(_s.ok)),
+        ],
+      ),
+    );
+  }
+
   Future<void> _organize() async {
     final reason = _organizeBlockReason;
     if (reason != null) {
@@ -2241,6 +2315,41 @@ class _HomePageState extends State<HomePage> {
                 Text(
                   _countLabel(targets),
                   style: TextStyle(color: kMuted, fontSize: 13),
+                ),
+                if (_excludedItems().isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: InkWell(
+                      onTap: () {
+                        Navigator.pop(ctx, false);
+                        _showExcludedDetail();
+                      },
+                      child: Text(
+                        '빠지는 ${_excludedItems().length}개 이유 보기 ›',
+                        style: TextStyle(
+                          color: kCoral,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                Builder(
+                  builder: (_) {
+                    final names = <String, int>{};
+                    for (final t in targets) {
+                      names[t.name] = (names[t.name] ?? 0) + 1;
+                    }
+                    final dup = names.values.where((c) => c > 1).length;
+                    if (dup == 0) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        '중복 파일명 $dup종은 뒤에 (1) 붙여 저장돼요',
+                        style: TextStyle(color: kMuted, fontSize: 12),
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 10),
                 _folderTreePreview(),
@@ -2338,6 +2447,8 @@ class _HomePageState extends State<HomePage> {
     var failed = 0;
     var deleteFailed = 0;
     String? firstError;
+    final failures = <(PhotoItem, String)>[];
+    final deleteFailures = <PhotoItem>[];
     final appBase =
         (await getExternalStorageDirectory())?.path ??
         (await getApplicationDocumentsDirectory()).path;
@@ -2406,7 +2517,10 @@ class _HomePageState extends State<HomePage> {
               deleted = true;
             } catch (_) {}
           }
-          if (!deleted) deleteFailed++;
+          if (!deleted) {
+            deleteFailed++;
+            deleteFailures.add(p);
+          }
         }
       } catch (e) {
         firstError ??= e.toString();
@@ -2418,6 +2532,7 @@ class _HomePageState extends State<HomePage> {
         } catch (e2) {
           failed++;
           firstError = e2.toString();
+          failures.add((p, '복사 실패: $e2'));
           _log('정리 실패 ${p.name}: $e2');
         }
       }
@@ -2464,7 +2579,8 @@ class _HomePageState extends State<HomePage> {
               : '이미 옮긴 $done장은 그대로 있고, 나머지 ${targets.length - done}장은 옮기지 않았어요.'}\n\n'
         : '';
     if (!mounted) return;
-    await showDialog<void>(
+    final excluded = _excludedItems();
+    final action = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(
@@ -2478,17 +2594,88 @@ class _HomePageState extends State<HomePage> {
               ? _s.doneTitle
               : _s.resultTitle,
         ),
-        content: Text(
-          '$cancelNote${_s.doneBody(done, failed)}\n\n$destDesc\n$_examplePath'
-          '${usedFallback ? '\n\n${_s.fallbackNote}' : ''}'
-          '${deleteFailed > 0 ? '\n\n${_s.deleteFailedNote(deleteFailed)}' : ''}'
-          '${failed > 0 && firstError != null ? '\n\n$firstError' : ''}',
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '$cancelNote${_s.doneBody(done, failed)}\n\n$destDesc\n$_examplePath'
+                  '${usedFallback ? '\n\n${_s.fallbackNote}' : ''}'
+                  '${deleteFailed > 0 ? '\n\n${_s.deleteFailedNote(deleteFailed)}' : ''}',
+                ),
+                if (failures.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    '실패한 ${failures.length}개',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  for (final f in failures)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        '• ${f.$1.name}\n  ${f.$2}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                ],
+                if (deleteFailures.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    '복사는 됐지만 원본 삭제 실패 ${deleteFailures.length}개',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  for (final f in deleteFailures)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        '• ${f.name}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                ],
+                if (excluded.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    '정리에서 빠진 ${excluded.length}개',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  for (final e in excluded.take(50))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        '• ${e.$1.name} — ${e.$2}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  if (excluded.length > 50)
+                    Text(
+                      '… 외 ${excluded.length - 50}개',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                ],
+              ],
+            ),
+          ),
         ),
         actions: [
-          FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(_s.ok)),
+          if (failures.isNotEmpty)
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'retry'),
+              child: const Text('실패한 것만 다시 시도'),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'ok'),
+            child: Text(_s.ok),
+          ),
         ],
       ),
     );
+    if (action == 'retry' && failures.isNotEmpty) {
+      await _runOrganize(failures.map((f) => f.$1).toList());
+    }
   }
 
   Future<void> _placeManually(PhotoItem photo) async {
@@ -3377,8 +3564,25 @@ class _HomePageState extends State<HomePage> {
                     children: [
                       Align(
                         alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const _DevComparePage(),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.compare_arrows, size: 18),
+                          label: const Text('폴더 비교·누락 원인 분석'),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
                         child: Text(
-                          'PinPiece 0.5.3\n'
+                          'PinPiece 0.5.6\n'
                           'organized=$_organizedCount lifetime=$_lifetimeOwned\n'
                           '${_logs.isEmpty ? '(로그 없음)' : _logs.reversed.take(30).join('\n')}',
                           style: TextStyle(fontSize: 11, color: kMuted),
@@ -5381,14 +5585,21 @@ class _HomePageState extends State<HomePage> {
               child: Image.asset('assets/logo.png', width: 36, height: 36),
             ),
             SizedBox(width: 8),
-            Text(
-              'PinPiece',
-              style: TextStyle(
-                fontFamily: 'serif',
-                fontSize: 23,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.2,
-                color: kInk,
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'PinPiece',
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontFamily: 'serif',
+                    fontSize: 23,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.2,
+                    color: kInk,
+                  ),
+                ),
               ),
             ),
           ],
@@ -6119,6 +6330,263 @@ class _PhotoViewerPageState extends State<_PhotoViewerPage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 개발자 모드: 원본 폴더 vs 정리된 폴더 비교, 누락 파일 원인 분석.
+/// 설정 > 개발자 메뉴 안에 숨겨져 있다.
+class _DevComparePage extends StatefulWidget {
+  const _DevComparePage();
+
+  @override
+  State<_DevComparePage> createState() => _DevComparePageState();
+}
+
+class _DevComparePageState extends State<_DevComparePage> {
+  Map<String, dynamic>? _source;
+  Map<String, dynamic>? _dest;
+  bool _busy = false;
+  String _status = '';
+  String _report = '';
+  List<(String, String)> _missing = []; // (파일, 원인)
+
+  Future<void> _pick(bool isSource) async {
+    final picked = await _saf.invokeMapMethod<String, dynamic>('pickAnyFolder');
+    if (picked == null) return;
+    setState(() {
+      if (isSource) {
+        _source = picked;
+      } else {
+        _dest = picked;
+      }
+      _report = '';
+      _missing = [];
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> _listAll(String treeUri) async {
+    final raw = await _saf.invokeListMethod<dynamic>('listAllFiles', {
+      'treeUri': treeUri,
+    });
+    return (raw ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  Future<void> _compare() async {
+    if (_source == null || _dest == null) return;
+    setState(() {
+      _busy = true;
+      _status = '폴더 읽는 중…';
+      _report = '';
+      _missing = [];
+    });
+    try {
+      final sourceFiles = await _listAll(_source!['treeUri'] as String);
+      final destFiles = await _listAll(_dest!['treeUri'] as String);
+      // 정리 폴더: 이름+크기 멀티셋, 이름 멀티셋
+      final destByNameSize = <String, int>{};
+      final destByName = <String, int>{};
+      for (final f in destFiles) {
+        final name = (f['name'] as String).toLowerCase();
+        final size = (f['size'] as num?)?.toInt() ?? -1;
+        destByNameSize['$name|$size'] =
+            (destByNameSize['$name|$size'] ?? 0) + 1;
+        destByName[name] = (destByName[name] ?? 0) + 1;
+      }
+      // 원본 중복 파일명 카운트
+      final sourceNameCount = <String, int>{};
+      for (final f in sourceFiles) {
+        final name = (f['name'] as String).toLowerCase();
+        sourceNameCount[name] = (sourceNameCount[name] ?? 0) + 1;
+      }
+      final missingFiles = <Map<String, dynamic>>[];
+      var matched = 0;
+      for (final f in sourceFiles) {
+        final name = (f['name'] as String).toLowerCase();
+        final size = (f['size'] as num?)?.toInt() ?? -1;
+        final key = '$name|$size';
+        if ((destByNameSize[key] ?? 0) > 0) {
+          destByNameSize[key] = destByNameSize[key]! - 1;
+          destByName[name] = (destByName[name] ?? 1) - 1;
+          matched++;
+        } else if ((destByName[name] ?? 0) > 0) {
+          // 이름은 있는데 크기가 다름 (이름 충돌로 (1) 붙었거나 다른 파일)
+          destByName[name] = destByName[name]! - 1;
+          matched++;
+        } else {
+          missingFiles.add(f);
+        }
+      }
+      setState(() => _status = '누락 ${missingFiles.length}개 원인 분석 중…');
+      final results = <(String, String)>[];
+      final reasonCounts = <String, int>{};
+      const imageExts = [
+        '.jpg',
+        '.jpeg',
+        '.png',
+        '.heic',
+        '.heif',
+        '.webp',
+        '.gif',
+        '.bmp',
+        '.tif',
+        '.tiff',
+        '.dng',
+        '.avif',
+      ];
+      final analyzeCap = 300;
+      for (var i = 0; i < missingFiles.length; i++) {
+        final f = missingFiles[i];
+        final name = f['name'] as String;
+        final rel = f['relPath'] as String? ?? name;
+        final lower = name.toLowerCase();
+        final isVideo = isVideoName(name);
+        final isImage = imageExts.any(lower.endsWith);
+        String reason;
+        if (!isVideo && !isImage) {
+          reason = '지원하지 않는 확장자';
+        } else if ((sourceNameCount[lower] ?? 0) > 1) {
+          reason = '중복 파일명 (원본에 ${sourceNameCount[lower]}개, 일부만 정리됨)';
+        } else if (i >= analyzeCap) {
+          reason = '분석 상한 초과 (개별 확인 필요)';
+        } else {
+          double? lat;
+          double? lng;
+          String? date;
+          try {
+            final meta = await _saf.invokeMapMethod<String, dynamic>(
+              'readExif',
+              {'uri': f['uri'] as String, 'isVideo': isVideo},
+            );
+            lat = (meta?['lat'] as num?)?.toDouble();
+            lng = (meta?['lng'] as num?)?.toDouble();
+            date = meta?['date'] as String?;
+          } catch (_) {}
+          final hasDate = date != null || _dateFromFilename(name) != null;
+          if (lat == null || lng == null) {
+            reason =
+                '위치 없음 (GPS 없음, 촬영시간 ${hasDate ? '있음' : '없음'}) — 추정 분류 안 되면 제외됨';
+          } else {
+            final near = nearestCity(lat, lng);
+            if (near.city.country == kHomeCountry) {
+              reason = '국내 사진 제외 가능 (${near.city.city})';
+            } else {
+              reason =
+                  'GPS 있음 (${near.city.country} ${near.city.city}) — 기간 제외 또는 복사 실패 추정';
+            }
+          }
+        }
+        final bucket = reason.split(' (').first.split(' —').first;
+        reasonCounts[bucket] = (reasonCounts[bucket] ?? 0) + 1;
+        results.add((rel, reason));
+      }
+      final buf = StringBuffer()
+        ..writeln('[PinPiece 폴더 비교 분석]')
+        ..writeln('원본 폴더: ${_source!['name']} (${sourceFiles.length}개)')
+        ..writeln('정리 폴더: ${_dest!['name']} (${destFiles.length}개)')
+        ..writeln('일치: $matched개 / 누락: ${missingFiles.length}개')
+        ..writeln('')
+        ..writeln('원인 요약:');
+      reasonCounts.forEach((k, v) => buf.writeln('- $k: $v개'));
+      buf.writeln('');
+      buf.writeln('누락 파일 목록:');
+      for (final r in results) {
+        buf.writeln('- ${r.$1} | ${r.$2}');
+      }
+      if (!mounted) return;
+      setState(() {
+        _missing = results;
+        _report = buf.toString();
+        _status = '완료: 누락 ${results.length}개';
+      });
+    } catch (e) {
+      if (mounted) setState(() => _status = '실패: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget folderRow(String label, Map<String, dynamic>? folder, bool src) {
+      return ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.folder_outlined),
+        title: Text(label),
+        subtitle: Text(folder?['name'] as String? ?? '지정 안 됨'),
+        trailing: OutlinedButton(
+          onPressed: _busy ? null : () => _pick(src),
+          child: const Text('고르기'),
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('개발자 모드 · 폴더 비교')),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            folderRow('원본 폴더', _source, true),
+            folderRow('정리된 폴더', _dest, false),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                FilledButton.icon(
+                  onPressed: (_busy || _source == null || _dest == null)
+                      ? null
+                      : _compare,
+                  icon: const Icon(Icons.compare_arrows),
+                  label: const Text('비교·원인 분석'),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  onPressed: _report.isEmpty
+                      ? null
+                      : () async {
+                          final messenger = ScaffoldMessenger.of(context);
+                          await Clipboard.setData(ClipboardData(text: _report));
+                          if (mounted) {
+                            messenger.showSnackBar(
+                              const SnackBar(
+                                content: Text('분석 결과를 복사했어요. 채팅에 붙여넣어 주세요.'),
+                              ),
+                            );
+                          }
+                        },
+                  icon: const Icon(Icons.copy),
+                  label: const Text('결과 복사'),
+                ),
+              ],
+            ),
+            if (_busy) const LinearProgressIndicator(),
+            if (_status.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(_status, style: TextStyle(color: kMuted)),
+              ),
+            Expanded(
+              child: _missing.isEmpty
+                  ? const Center(child: Text('누락 파일이 여기 표시돼요'))
+                  : ListView.builder(
+                      itemCount: _missing.length,
+                      itemBuilder: (_, i) => ListTile(
+                        dense: true,
+                        title: Text(
+                          _missing[i].$1,
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                        subtitle: Text(
+                          _missing[i].$2,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
