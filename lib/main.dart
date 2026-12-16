@@ -353,6 +353,8 @@ class PhotoItem {
   String? recommendReason;
   bool manualPick; // 직접 고른 사진은 국내여도 정리
   bool inferredPlace = false; // GPS 없이 날짜로 추정 분류됨
+  final String? albumId; // 직접 고른 앨범 id (앨범 단위 추정 분류용)
+  bool recommendedFromAlbum = false; // 같은 앨범 GPS 사진 기준 추정
   final bool isVideo;
   final int? durationMs; // 영상 재생 시간
   final Color sampleColor;
@@ -369,6 +371,7 @@ class PhotoItem {
     this.place,
     this.distanceKm,
     this.manualPick = false,
+    this.albumId,
     this.isVideo = false,
     this.durationMs,
     this.sampleColor = const Color(0xFFBFE3DD),
@@ -494,8 +497,19 @@ DateTime? _parseExifDate(String? s) {
   return DateTime.tryParse(normalized);
 }
 
-/// 파일 이름 속 날짜 (예: IMG_20261127_..., 2026-11-27, PXL_20261127)
+/// 파일 이름 속 날짜 (예: IMG_20261127_..., 2026-11-27, PXL_20261127,
+/// 카톡 수신 사진의 에포크 ms 파일명 1793017967079.jpg)
 DateTime? _dateFromFilename(String name) {
+  // 에포크 파일명을 먼저 본다. 숫자열 안에 20xx가 우연히 들어 있으면
+  // 아래 정규식이 엉뚱한 날짜를 만들 수 있다.
+  final epoch = RegExp(r'^(\d{13}|\d{10})(?=\D|$)').firstMatch(name);
+  if (epoch != null) {
+    final v = int.parse(epoch.group(1)!);
+    final ms = epoch.group(1)!.length == 13 ? v : v * 1000;
+    final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+    if (dt.year >= 2000 && dt.year <= 2100) return dt;
+    return null;
+  }
   final m = RegExp(r'(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})').firstMatch(name);
   if (m == null) return null;
   final y = int.parse(m.group(1)!);
@@ -538,6 +552,7 @@ Future<PhotoItem> _photoFromBytes(
   double? nativeLng,
   String? nativeDate,
   bool manualPick = false,
+  String? albumId,
   bool isVideo = false,
   int? durationMs,
 }) async {
@@ -592,16 +607,66 @@ Future<PhotoItem> _photoFromBytes(
     place: place,
     distanceKm: km,
     manualPick: manualPick,
+    albumId: albumId,
     isVideo: isVideo,
     durationMs: durationMs,
   );
 }
 
 /// GPS 없는 사진 추정 분류:
+/// 0) 직접 고른 앨범 안이면 같은 앨범 GPS 사진과 같은 여행으로 추정
+///    (한 나라가 대부분이고 기간이 한 여행 범위일 때만 — 카메라 앨범처럼
+///    여러 나라·긴 기간이 섞이면 일괄 추정하지 않는다)
 /// 1) 촬영 날짜(파일명 날짜 포함)가 여행 기간에 속하면 그 여행으로 추정
 /// 2) 파일명 도시명
 /// 3) 촬영시간이 가까운 GPS 사진 (72시간 이내)
 void computeRecommendations(List<PhotoItem> photos) {
+  // 0) 앨범 단위 추정: 앨범을 직접 골랐다는 건 같은 여행이라는 뜻이다.
+  //    촬영시간이 수신일로 밀렸거나 없어도 앨범 안 GPS 사진 기준으로 붙인다.
+  final byAlbum = <String, List<PhotoItem>>{};
+  for (final p in photos) {
+    if (p.albumId != null) byAlbum.putIfAbsent(p.albumId!, () => []).add(p);
+  }
+  byAlbum.forEach((_, albumPhotos) {
+    final gpsInAlbum =
+        albumPhotos
+            .where((p) => p.hasGps && p.place != null && p.takenAt != null)
+            .toList()
+          ..sort((a, b) => a.takenAt!.compareTo(b.takenAt!));
+    if (gpsInAlbum.isEmpty) return;
+    final countryCount = <String, int>{};
+    for (final g in gpsInAlbum) {
+      countryCount[g.place!.country] =
+          (countryCount[g.place!.country] ?? 0) + 1;
+    }
+    final dominant = countryCount.entries.reduce(
+      (a, b) => a.value >= b.value ? a : b,
+    );
+    final spanDays = gpsInAlbum.last.takenAt!
+        .difference(gpsInAlbum.first.takenAt!)
+        .inDays;
+    if (dominant.value / gpsInAlbum.length < 0.8 || spanDays > 90) return;
+    final dominantGps = gpsInAlbum
+        .where((g) => g.place!.country == dominant.key)
+        .toList();
+    for (final p in albumPhotos) {
+      if (p.place != null) continue;
+      var nearest = dominantGps.first;
+      if (p.takenAt != null) {
+        var nearestDiff = nearest.takenAt!.difference(p.takenAt!).abs();
+        for (final g in dominantGps) {
+          final d = g.takenAt!.difference(p.takenAt!).abs();
+          if (d < nearestDiff) {
+            nearestDiff = d;
+            nearest = g;
+          }
+        }
+      }
+      p.recommended = nearest.place;
+      p.recommendedFromAlbum = true;
+      p.recommendReason = '같은 앨범의 GPS 사진과 같은 여행으로 추정';
+    }
+  });
   final withGps =
       photos
           .where((p) => p.hasGps && p.place != null && p.takenAt != null)
@@ -621,7 +686,7 @@ void computeRecommendations(List<PhotoItem> photos) {
   }
   DateTime dayOf(DateTime d) => DateTime(d.year, d.month, d.day);
   for (final p in photos) {
-    if (p.place != null) continue;
+    if (p.place != null || p.recommendedFromAlbum) continue;
     // 1) 여행 기간 추정: 구간 시작~종료일 안에 들거나, 앞뒤 2일 이내
     //    (카톡 등으로 주고받으며 날짜가 조금 밀린 경우)인 가장 가까운 구간
     if (p.takenAt != null && segments.isNotEmpty) {
@@ -687,6 +752,82 @@ void computeRecommendations(List<PhotoItem> photos) {
         p.recommendReason = '촬영시간이 가까운 사진 (${bestDiff.inHours}시간 차이)';
       }
     }
+  }
+}
+
+/// 여행 묶음: 날짜 간격 21일 초과면 다른 여행. 이어진 여행은 한 폴더로 합침.
+void assignTrips(List<PhotoItem> items) {
+  String ym(DateTime d) => '${d.year % 100}.${d.month}';
+  final placed = items.where((p) => p.place != null).toList();
+  // 추정 분류된 항목은 촬영시간이 수신일로 밀렸을 수 있어 여행 구간을
+  // 스스로 만들지 않고, 아래에서 같은 앨범/도시 GPS 사진의 구간을 따른다.
+  final dated =
+      placed.where((p) => p.takenAt != null && !p.inferredPlace).toList()
+        ..sort((a, b) => a.takenAt!.compareTo(b.takenAt!));
+  final tripOf = <PhotoItem, int>{};
+  var tripId = -1;
+  DateTime? prev;
+  for (final p in dated) {
+    if (prev == null || p.takenAt!.difference(prev).inDays > 21) tripId++;
+    tripOf[p] = tripId;
+    prev = p.takenAt;
+  }
+  final segStart = <String, DateTime>{};
+  for (final p in dated) {
+    final key = '${tripOf[p]}/${p.place!.country}';
+    final cur = segStart[key];
+    if (cur == null || p.takenAt!.isBefore(cur)) segStart[key] = p.takenAt!;
+  }
+  final labelCount = <String, int>{};
+  segStart.forEach((key, d) {
+    final country = key.split('/').sublist(1).join('/');
+    final label = '${ym(d)}_$country';
+    labelCount[label] = (labelCount[label] ?? 0) + 1;
+  });
+  for (final p in dated) {
+    final d = segStart['${tripOf[p]}/${p.place!.country}']!;
+    p.tripLabel = ym(d);
+    final label = '${ym(d)}_${p.place!.country}';
+    p.segmentDate = (labelCount[label] ?? 0) > 1
+        ? '${ym(d)}.${d.day}'
+        : ym(d);
+  }
+  for (final p in placed.where(
+    (p) => p.takenAt == null || p.inferredPlace,
+  )) {
+    final sameAlbum = dated.where(
+      (q) =>
+          p.albumId != null &&
+          q.albumId == p.albumId &&
+          q.place!.country == p.place!.country,
+    );
+    final sameCity = dated.where(
+      (q) =>
+          q.place!.city == p.place!.city &&
+          q.place!.country == p.place!.country,
+    );
+    final sameCountry = dated.where(
+      (q) => q.place!.country == p.place!.country,
+    );
+    // 촬영시간이 있으면 시간상 가장 가까운 구간을 따른다 (같은 나라 재방문 구분)
+    PhotoItem? nearestOf(Iterable<PhotoItem> pool) {
+      PhotoItem? best;
+      Duration? bestDiff;
+      for (final q in pool) {
+        if (p.takenAt == null) return q;
+        final d = q.takenAt!.difference(p.takenAt!).abs();
+        if (bestDiff == null || d < bestDiff) {
+          bestDiff = d;
+          best = q;
+        }
+      }
+      return best;
+    }
+
+    final ref =
+        nearestOf(sameAlbum) ?? nearestOf(sameCity) ?? nearestOf(sameCountry);
+    p.tripLabel = ref?.tripLabel;
+    p.segmentDate = ref?.segmentDate;
   }
 }
 
@@ -1425,11 +1566,19 @@ class _HomePageState extends State<HomePage> {
 
   void _setPhotos(List<PhotoItem> items, {required bool sample}) {
     computeRecommendations(items);
-    final inferred = items
+    var inferred = items
         .where((p) => p.place == null && p.recommended != null)
         .toList();
+    // 직접 고른 앨범 기준 추정은 앨범 선택 자체가 의사 표시라 묻지 않고 적용.
+    // (묻는 창을 건너뛰면 앨범 전체가 통째로 빠지는 문제가 있었다)
+    final fromAlbum = inferred.where((p) => p.recommendedFromAlbum).toList();
+    if (fromAlbum.isNotEmpty && !sample) {
+      _applyInferred(fromAlbum);
+      inferred = inferred.where((p) => !p.recommendedFromAlbum).toList();
+    }
     if (sample || _inferredMode == InferredMode.auto) {
       _applyInferred(inferred, silent: sample);
+      inferred = [];
     }
     _assignTrips(items);
     setState(() {
@@ -1508,56 +1657,7 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  /// 여행 묶음: 날짜 간격 21일 초과면 다른 여행. 이어진 여행은 한 폴더로 합침.
-  void _assignTrips(List<PhotoItem> items) {
-    String ym(DateTime d) => '${d.year % 100}.${d.month}';
-    final placed = items.where((p) => p.place != null).toList();
-    final dated = placed.where((p) => p.takenAt != null).toList()
-      ..sort((a, b) => a.takenAt!.compareTo(b.takenAt!));
-    final tripOf = <PhotoItem, int>{};
-    var tripId = -1;
-    DateTime? prev;
-    for (final p in dated) {
-      if (prev == null || p.takenAt!.difference(prev).inDays > 21) tripId++;
-      tripOf[p] = tripId;
-      prev = p.takenAt;
-    }
-    final segStart = <String, DateTime>{};
-    for (final p in dated) {
-      final key = '${tripOf[p]}/${p.place!.country}';
-      final cur = segStart[key];
-      if (cur == null || p.takenAt!.isBefore(cur)) segStart[key] = p.takenAt!;
-    }
-    final labelCount = <String, int>{};
-    segStart.forEach((key, d) {
-      final country = key.split('/').sublist(1).join('/');
-      final label = '${ym(d)}_$country';
-      labelCount[label] = (labelCount[label] ?? 0) + 1;
-    });
-    for (final p in dated) {
-      final d = segStart['${tripOf[p]}/${p.place!.country}']!;
-      p.tripLabel = ym(d);
-      final label = '${ym(d)}_${p.place!.country}';
-      p.segmentDate = (labelCount[label] ?? 0) > 1
-          ? '${ym(d)}.${d.day}'
-          : ym(d);
-    }
-    for (final p in placed.where((p) => p.takenAt == null)) {
-      final sameCity = dated.where(
-        (q) =>
-            q.place!.city == p.place!.city &&
-            q.place!.country == p.place!.country,
-      );
-      final sameCountry = dated.where(
-        (q) => q.place!.country == p.place!.country,
-      );
-      final ref = sameCity.isNotEmpty
-          ? sameCity.first
-          : (sameCountry.isNotEmpty ? sameCountry.first : null);
-      p.tripLabel = ref?.tripLabel;
-      p.segmentDate = ref?.segmentDate;
-    }
-  }
+  void _assignTrips(List<PhotoItem> items) => assignTrips(items);
 
   String _coverKeyOf(PhotoItem p) =>
       p.uri.isNotEmpty ? p.uri : (p.path.isNotEmpty ? p.path : p.name);
@@ -1848,6 +1948,9 @@ class _HomePageState extends State<HomePage> {
       );
       if (picked == null || picked.isEmpty) return;
       _selectedAlbumIds = picked;
+      // 앨범을 직접 골랐으면 이전 기간 필터(지난 7일 등 저장된 값)가
+      // 앨범 사진을 통째로 제외하지 않게 전체 기간으로 되돌린다.
+      _periodMode = PeriodMode.all;
       _saveSettings();
       await _loadAlbumPhotos(picked);
     } catch (e) {
@@ -1921,6 +2024,7 @@ class _HomePageState extends State<HomePage> {
           nativeLat: nativeLat,
           nativeLng: nativeLng,
           nativeDate: nativeDate,
+          albumId: m['albumId']?.toString(),
           isVideo: isVideo,
           durationMs: durationMs,
           fallbackDate: taken > 0
@@ -1942,6 +2046,8 @@ class _HomePageState extends State<HomePage> {
       // 사진과 영상을 함께 고를 수 있게
       final files = await _picker.pickMultipleMedia();
       if (files.isEmpty) return;
+      _periodMode = PeriodMode.all; // 직접 고른 파일이 기간 필터에 빠지지 않게
+      _saveSettings();
       final items = <PhotoItem>[];
       for (final f in files) {
         if (isVideoName(f.name)) {
@@ -6786,17 +6892,18 @@ class _DevComparePageState extends State<_DevComparePage> {
             lng = (meta?['lng'] as num?)?.toDouble();
             date = meta?['date'] as String?;
           } catch (_) {}
-          final hasDate = date != null || _dateFromFilename(name) != null;
+          final fileDate = _dateFromFilename(name);
+          final dateLabel = date ?? fileDate?.toIso8601String();
           if (lat == null || lng == null) {
             reason =
-                '위치 없음 (GPS 없음, 촬영시간 ${hasDate ? '있음' : '없음'}) — 추정 분류 안 되면 제외됨';
+                '위치 없음 (GPS 없음, 촬영시간 ${dateLabel ?? '없음'}) — 추정 분류 안 되면 제외됨';
           } else {
             final near = nearestCity(lat, lng);
             if (near.city.country == kHomeCountry) {
-              reason = '국내 사진 제외 가능 (${near.city.city})';
+              reason = '국내 사진 제외 가능 (${near.city.city}, ${dateLabel ?? '날짜 없음'})';
             } else {
               reason =
-                  'GPS 있음 (${near.city.country} ${near.city.city}) — 기간 제외 또는 복사 실패 추정';
+                  'GPS 있음 (${near.city.country} ${near.city.city}, ${dateLabel ?? '날짜 없음'}) — 기간 제외 또는 복사 실패 추정';
             }
           }
         }

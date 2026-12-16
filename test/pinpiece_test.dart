@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:travel_photo/main.dart';
 
 PhotoItem gps(String name, double lat, double lng, DateTime taken,
-    {bool isVideo = false}) {
+    {bool isVideo = false, String? albumId}) {
   final near = nearestCity(lat, lng);
   return PhotoItem(
     path: '/tmp/$name',
@@ -14,6 +14,7 @@ PhotoItem gps(String name, double lat, double lng, DateTime taken,
     place: near.city,
     distanceKm: near.km,
     isVideo: isVideo,
+    albumId: albumId,
   );
 }
 
@@ -43,6 +44,90 @@ void main() {
       expect(dateFromFilename('2026-11-27 photo.jpg'), DateTime(2026, 11, 27));
       expect(dateFromFilename('photo.jpg'), isNull);
       expect(dateFromFilename('IMG_20261340.jpg'), isNull);
+    });
+    test('에포크 ms 파일명 (카톡 수신 사진)', () {
+      // 1793017967079 = 2026-10-26 (UTC 12:32)
+      final d = dateFromFilename('1793017967079.jpg');
+      expect(d, isNotNull);
+      expect(d!.toUtc(), DateTime.utc(2026, 10, 26, 12, 32, 47, 79));
+      expect(dateFromFilename('1793347227752.jpg')!.toUtc().day, 30);
+      // 짧은 숫자 파일명은 날짜로 오인하지 않음
+      expect(dateFromFilename('12345678.jpg'), isNull);
+    });
+  });
+
+  group('베를린 앨범 누락 재현 (2026-10-26~29)', () {
+    // Park님 폴더 비교: 원본 135개 중 GPS 베를린 34개 + 위치 없음 78개 누락.
+    // 위치 없는 파일은 에포크 파일명, 촬영시간이 여행과 어긋나거나(수신일)
+    // 없어도, 직접 고른 앨범 안이면 같은 여행으로 추정돼야 한다.
+    List<PhotoItem> berlinAlbum() {
+      final items = <PhotoItem>[];
+      for (var i = 0; i < 34; i++) {
+        items.add(gps(
+          '202610${26 + i % 4}_0702${(10 + i).toString().padLeft(2, '0')}.jpg',
+          52.52,
+          13.405,
+          DateTime(2026, 10, 26 + i % 4, 7 + i % 12),
+          albumId: 'berlin',
+        ));
+      }
+      for (var i = 0; i < 78; i++) {
+        items.add(PhotoItem(
+          path: '/tmp/${1793017967079 + i * 100000}.jpg',
+          name: '${1793017967079 + i * 100000}.jpg',
+          // 절반은 촬영시간이 수신일(12월)로 밀림, 절반은 없음
+          takenAt: i.isEven ? DateTime(2026, 12, 10) : null,
+          albumId: 'berlin',
+        ));
+      }
+      return items;
+    }
+
+    test('앨범 안 GPS 없는 78개 전부 같은 여행으로 추정', () {
+      final items = berlinAlbum();
+      computeRecommendations(items);
+      final noGps = items.where((p) => !p.hasGps).toList();
+      expect(noGps.length, 78);
+      expect(noGps.where((p) => p.recommended != null).length, 78);
+      expect(noGps.every((p) => p.recommendedFromAlbum), isTrue);
+      expect(noGps.first.recommended!.city, '베를린');
+    });
+
+    test('GPS 베를린 34개는 한 폴더 날짜로 묶임', () {
+      final items = berlinAlbum();
+      computeRecommendations(items);
+      for (final p in items.where((p) => p.recommended != null)) {
+        p.place = p.recommended;
+        p.inferredPlace = true;
+      }
+      assignTrips(items);
+      expect(items.map((p) => p.segmentDate).toSet(), {'26.10'});
+      expect(items.every((p) => p.place != null), isTrue);
+      for (final p in items) {
+        expect(
+          excludedReason(p, inPeriod: true, includeDomestic: false),
+          isNull,
+        );
+      }
+    });
+
+    test('여러 나라·긴 기간 섞인 앨범은 일괄 추정 안 함', () {
+      final items = [
+        gps('a.jpg', 52.52, 13.405, DateTime(2026, 10, 26),
+            albumId: 'camera'),
+        gps('b.jpg', 37.53, 126.93, DateTime(2026, 5, 10),
+            albumId: 'camera'),
+        gps('c.jpg', -45.03, 168.66, DateTime(2026, 11, 30),
+            albumId: 'camera'),
+        PhotoItem(
+          path: '/tmp/1793017967079.jpg',
+          name: '1793017967079.jpg',
+          takenAt: DateTime(2020, 1, 1),
+          albumId: 'camera',
+        ),
+      ];
+      computeRecommendations(items);
+      expect(items.last.recommendedFromAlbum, isFalse);
     });
   });
 
