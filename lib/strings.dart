@@ -60,33 +60,34 @@ class AppStrings {
       _t({'ko': '추천 위치 적용', 'en': 'Apply suggestion', 'ja': 'おすすめを適用'});
   String get inferred => _t({'ko': '추정', 'en': 'Inferred', 'ja': '推定'});
   String get inferredModeTitle => _t({
-        'ko': 'GPS 없는 사진 추정 분류',
-        'en': 'Infer place for photos without GPS',
-        'ja': 'GPSなし写真の推定分類',
-      });
+    'ko': 'GPS 없는 사진 추정 분류',
+    'en': 'Infer place for photos without GPS',
+    'ja': 'GPSなし写真の推定分類',
+  });
   String get inferredAskEach =>
       _t({'ko': '매번 확인', 'en': 'Ask each time', 'ja': '毎回確認'});
   String get inferredAuto =>
       _t({'ko': '자동 적용', 'en': 'Apply automatically', 'ja': '自動で適用'});
   String inferredAskTitle(int n) => _t({
-        'ko': 'GPS 없는 사진 $n장을 추정 분류할까요?',
-        'en': 'Infer places for $n photos without GPS?',
-        'ja': 'GPSのない写真$n枚を推定分類しますか？',
-      });
+    'ko': 'GPS 없는 사진 $n장을 추정 분류할까요?',
+    'en': 'Infer places for $n photos without GPS?',
+    'ja': 'GPSのない写真$n枚を推定分類しますか？',
+  });
   String get inferredAskBody => _t({
-        'ko': '촬영 날짜가 여행 기간에 속하는 사진을 그 여행 폴더로 추정해 넣어요. 미리보기에서 "추정"으로 표시되고, 사진마다 바꿀 수 있어요.',
-        'en': 'Photos taken during a trip are placed in that trip folder. They are marked "Inferred" in the preview and can be changed per photo.',
-        'ja': '旅行期間中に撮影された写真をその旅行フォルダへ推定で入れます。プレビューで「推定」と表示され、写真ごとに変更できます。',
-      });
+    'ko':
+        '촬영 날짜가 여행 기간에 속하는 사진을 그 여행 폴더로 추정해 넣어요. 미리보기에서 "추정"으로 표시되고, 사진마다 바꿀 수 있어요.',
+    'en':
+        'Photos taken during a trip are placed in that trip folder. They are marked "Inferred" in the preview and can be changed per photo.',
+    'ja': '旅行期間中に撮影された写真をその旅行フォルダへ推定で入れます。プレビューで「推定」と表示され、写真ごとに変更できます。',
+  });
   String get inferredApplyOnce =>
       _t({'ko': '이번만 적용', 'en': 'Apply this time', 'ja': '今回だけ適用'});
-  String get inferredSkip =>
-      _t({'ko': '적용 안 함', 'en': 'Skip', 'ja': '適用しない'});
+  String get inferredSkip => _t({'ko': '적용 안 함', 'en': 'Skip', 'ja': '適用しない'});
   String inferredApplied(int n) => _t({
-        'ko': '추정 분류 $n장 적용했어요',
-        'en': 'Applied inferred places to $n photos',
-        'ja': '推定分類を$n枚に適用しました',
-      });
+    'ko': '추정 분류 $n장 적용했어요',
+    'en': 'Applied inferred places to $n photos',
+    'ja': '推定分類を$n枚に適用しました',
+  });
   String get choosePlace =>
       _t({'ko': '위치 직접 선택', 'en': 'Choose place', 'ja': '場所を選ぶ'});
   String get mediaLocationTitle => _t({
@@ -239,8 +240,15 @@ class AppStrings {
       _t({'ko': '고른 앨범에 사진이 없어요.', 'en': 'No photos in those albums.'});
   String get loadFailed =>
       _t({'ko': '불러오지 못했어요. 다시 시도해주세요.', 'en': 'Could not load. Try again.'});
-  String loadedCount(int n) =>
-      _t({'ko': '$n장 불러왔어요', 'en': 'Loaded $n photos'});
+  String videoCount(int n) =>
+      _t({'ko': '영상 $n개', 'en': '$n videos', 'ja': '動画$n本'});
+  String loadedCount(int n, [int videos = 0]) => videos > 0
+      ? _t({
+          'ko': '$n개 불러왔어요 (영상 $videos개 포함)',
+          'en': 'Loaded $n items (incl. $videos videos)',
+          'ja': '$n件読み込みました（動画$videos本含む）',
+        })
+      : _t({'ko': '$n장 불러왔어요', 'en': 'Loaded $n photos'});
   String albumsSelected(int n) =>
       _t({'ko': '앨범 $n개로 정리하기', 'en': 'Use $n albums'});
   String domesticExcluded(int n) =>
@@ -323,13 +331,23 @@ class AppStrings {
     'ja': '地図を読み込めませんでした。接続を確認してください。',
   });
   String get gpsOk => _t({'ko': 'GPS 확인', 'en': 'GPS ok', 'ja': 'GPS確認'});
-  String collectedCount(int n) =>
-      _t({'ko': '$n장 수집', 'en': '$n collected', 'ja': '$n枚収集'});
+  String collectedCount(int n, [int videos = 0]) => videos > 0
+      ? _t({
+          'ko': '$n개 수집 · 영상 $videos개',
+          'en': '$n collected · $videos videos',
+          'ja': '$n件収集 · 動画$videos本',
+        })
+      : _t({'ko': '$n장 수집', 'en': '$n collected', 'ja': '$n枚収集'});
   String tripTitle(String countries) => _t({
     'ko': '$countries 여행',
     'en': '$countries trip',
     'ja': '$countries旅行',
   });
-  String photoCountChip(int n) =>
-      _t({'ko': '사진 $n장', 'en': '$n photos', 'ja': '写真$n枚'});
+  String photoCountChip(int n, [int videos = 0]) => videos > 0
+      ? _t({
+          'ko': '$n개 · 영상 $videos개',
+          'en': '$n items · $videos videos',
+          'ja': '$n件 · 動画$videos本',
+        })
+      : _t({'ko': '사진 $n장', 'en': '$n photos', 'ja': '写真$n枚'});
 }

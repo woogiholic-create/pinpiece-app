@@ -353,6 +353,8 @@ class PhotoItem {
   String? recommendReason;
   bool manualPick; // 직접 고른 사진은 국내여도 정리
   bool inferredPlace = false; // GPS 없이 날짜로 추정 분류됨
+  final bool isVideo;
+  final int? durationMs; // 영상 재생 시간
   final Color sampleColor;
   final IconData sampleIcon;
 
@@ -367,6 +369,8 @@ class PhotoItem {
     this.place,
     this.distanceKm,
     this.manualPick = false,
+    this.isVideo = false,
+    this.durationMs,
     this.sampleColor = const Color(0xFFBFE3DD),
     this.sampleIcon = Icons.photo,
   });
@@ -377,6 +381,31 @@ class PhotoItem {
       place == null ? fs.noLocation : countryNameIn(place!.country, lang);
   String cityOf(String lang, AppStrings fs) =>
       place == null ? fs.noGpsPhotos : cityNameIn(place!.city, lang);
+}
+
+bool isVideoName(String name) {
+  final lower = name.toLowerCase();
+  return const [
+    '.mp4',
+    '.mov',
+    '.m4v',
+    '.3gp',
+    '.mkv',
+    '.webm',
+    '.avi',
+  ].any(lower.endsWith);
+}
+
+/// 영상 길이 표기 (예: 0:42, 12:05, 1:02:33)
+String durationLabel(int? ms) {
+  if (ms == null || ms <= 0) return '';
+  final totalSec = (ms / 1000).round();
+  final h = totalSec ~/ 3600;
+  final m = (totalSec % 3600) ~/ 60;
+  final sec = totalSec % 60;
+  final ss = sec.toString().padLeft(2, '0');
+  if (h > 0) return '$h:${m.toString().padLeft(2, '0')}:$ss';
+  return '$m:$ss';
 }
 
 double _haversineKm(double lat1, double lng1, double lat2, double lng2) {
@@ -487,11 +516,13 @@ Future<PhotoItem> _photoFromBytes(
   double? nativeLng,
   String? nativeDate,
   bool manualPick = false,
+  bool isVideo = false,
+  int? durationMs,
 }) async {
   double? lat = nativeLat;
   double? lng = nativeLng;
   DateTime? takenAt = _parseExifDate(nativeDate);
-  if (lat == null || takenAt == null) {
+  if (!isVideo && (lat == null || takenAt == null)) {
     try {
       final tags = await readExifFromBytes(bytes);
       lat ??= _dmsToDecimal(
@@ -539,6 +570,8 @@ Future<PhotoItem> _photoFromBytes(
     place: place,
     distanceKm: km,
     manualPick: manualPick,
+    isVideo: isVideo,
+    durationMs: durationMs,
   );
 }
 
@@ -1822,19 +1855,23 @@ class _HomePageState extends State<HomePage> {
     for (final m in list) {
       final uri = m['uri'] as String;
       final name = m['name'] as String;
+      final isVideo = m['isVideo'] == true || isVideoName(name);
+      var durationMs = (m['duration'] as num?)?.toInt();
       double? nativeLat;
       double? nativeLng;
       String? nativeDate;
       try {
         final exif = await _saf.invokeMapMethod<String, dynamic>('readExif', {
           'uri': uri,
+          'isVideo': isVideo,
         });
         nativeLat = (exif?['lat'] as num?)?.toDouble();
         nativeLng = (exif?['lng'] as num?)?.toDouble();
         nativeDate = exif?['date'] as String?;
+        durationMs ??= (exif?['duration'] as num?)?.toInt();
       } catch (_) {}
       List<int> head = const [];
-      if (nativeLat == null || nativeDate == null) {
+      if (!isVideo && (nativeLat == null || nativeDate == null)) {
         try {
           head =
               await _saf.invokeMethod<Uint8List>('readHead', {
@@ -1862,6 +1899,8 @@ class _HomePageState extends State<HomePage> {
           nativeLat: nativeLat,
           nativeLng: nativeLng,
           nativeDate: nativeDate,
+          isVideo: isVideo,
+          durationMs: durationMs,
           fallbackDate: taken > 0
               ? DateTime.fromMillisecondsSinceEpoch(taken)
               : (modified > 0
@@ -1871,20 +1910,67 @@ class _HomePageState extends State<HomePage> {
       );
     }
     _setPhotos(items, sample: false);
-    _toast(_s.loadedCount(items.length));
+    _toast(_s.loadedCount(items.length, items.where((e) => e.isVideo).length));
   }
 
   Future<void> _pickPhotos() async {
     await _ensureAccess();
     setState(() => _busy = true);
     try {
-      final files = await _picker.pickMultiImage();
+      // 사진과 영상을 함께 고를 수 있게
+      final files = await _picker.pickMultipleMedia();
       if (files.isEmpty) return;
       final items = <PhotoItem>[];
       for (final f in files) {
-        items.add(await _readPhotoFile(f.path, f.name, manualPick: true));
+        if (isVideoName(f.name)) {
+          double? nativeLat;
+          double? nativeLng;
+          String? nativeDate;
+          int? durationMs;
+          try {
+            final meta = await _saf.invokeMapMethod<String, dynamic>(
+              'readExif',
+              {'path': f.path, 'isVideo': true},
+            );
+            nativeLat = (meta?['lat'] as num?)?.toDouble();
+            nativeLng = (meta?['lng'] as num?)?.toDouble();
+            nativeDate = meta?['date'] as String?;
+            durationMs = (meta?['duration'] as num?)?.toInt();
+          } catch (_) {}
+          String? thumb;
+          try {
+            thumb = await _saf.invokeMethod<String>('thumbnail', {
+              'path': f.path,
+              'size': 480,
+            });
+          } catch (_) {}
+          DateTime? modified;
+          try {
+            modified = await File(f.path).lastModified();
+          } catch (_) {}
+          items.add(
+            await _photoFromBytes(
+              const [],
+              f.name,
+              path: f.path,
+              thumbPath: thumb,
+              nativeLat: nativeLat,
+              nativeLng: nativeLng,
+              nativeDate: nativeDate,
+              manualPick: true,
+              isVideo: true,
+              durationMs: durationMs,
+              fallbackDate: modified,
+            ),
+          );
+        } else {
+          items.add(await _readPhotoFile(f.path, f.name, manualPick: true));
+        }
       }
       _setPhotos(items, sample: false);
+      _toast(
+        _s.loadedCount(items.length, items.where((e) => e.isVideo).length),
+      );
     } catch (e) {
       _log('사진 선택 실패: $e');
       _toast(_s.loadFailed);
@@ -2151,6 +2237,11 @@ class _HomePageState extends State<HomePage> {
                     fontWeight: FontWeight.w800,
                   ),
                 ),
+                const SizedBox(height: 4),
+                Text(
+                  _countLabel(targets),
+                  style: TextStyle(color: kMuted, fontSize: 13),
+                ),
                 const SizedBox(height: 10),
                 _folderTreePreview(),
                 const SizedBox(height: 14),
@@ -2280,12 +2371,12 @@ class _HomePageState extends State<HomePage> {
         dest = '${destDir.path}/$stem (${n++})$ext';
       }
       if (p.uri.isNotEmpty) {
-        final bytes = await _saf.invokeMethod<Uint8List>('readHead', {
-          'uri': p.uri,
-          'maxBytes': 200 * 1024 * 1024,
+        // 큰 영상도 메모리에 올리지 않고 스트리밍 복사
+        final ok = await _saf.invokeMethod<bool>('copyToFile', {
+          'src': p.uri,
+          'destPath': dest,
         });
-        if (bytes == null) throw Exception('원본을 읽을 수 없어요');
-        await File(dest).writeAsBytes(bytes);
+        if (ok != true) throw Exception('원본을 읽을 수 없어요');
       } else {
         await File(p.path).copy(dest);
       }
@@ -2551,7 +2642,7 @@ class _HomePageState extends State<HomePage> {
                           ),
                         ),
                         Text(
-                          _s.countOnly(e.value.length),
+                          _countLabel(e.value),
                           style: TextStyle(fontSize: 12, color: kMuted),
                         ),
                       ],
@@ -2574,13 +2665,58 @@ class _HomePageState extends State<HomePage> {
     int targetPx = 480,
     BoxFit fit = BoxFit.cover,
   }) {
+    final Widget base;
     if (p.thumbPath == null && p.path.isEmpty && p.uri.isEmpty) {
-      return Container(
+      base = Container(
         color: p.sampleColor,
         child: Icon(p.sampleIcon, size: iconSize, color: Colors.white),
       );
+    } else {
+      base = _PhotoImage(photo: p, targetPx: targetPx, fit: fit);
     }
-    return _PhotoImage(photo: p, targetPx: targetPx, fit: fit);
+    if (!p.isVideo) return base;
+    // 영상: 대표 프레임 위에 재생 표시 + 길이
+    final dur = durationLabel(p.durationMs);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        base,
+        Center(
+          child: Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.45),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.play_arrow, color: Colors.white, size: 22),
+          ),
+        ),
+        if (dur.isNotEmpty)
+          Positioned(
+            right: 6,
+            bottom: 6,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                dur,
+                style: const TextStyle(color: Colors.white, fontSize: 11),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// 개수 표기: 영상이 섞여 있으면 "N장 · 영상 M개"로 명확히
+  String _countLabel(Iterable<PhotoItem> items) {
+    final list = items.toList();
+    final videos = list.where((e) => e.isVideo).length;
+    if (videos == 0) return _s.countOnly(list.length);
+    return '${_s.countOnly(list.length)} · ${_s.videoCount(videos)}';
   }
 
   /// 폴더 이름 조각 칩: 선택 시 파란 배경 + 원형 순서 배지
@@ -3666,7 +3802,12 @@ class _HomePageState extends State<HomePage> {
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text(
-                      _isSample ? _s.sample : _s.photoCountChip(photos.length),
+                      _isSample
+                          ? _s.sample
+                          : _s.photoCountChip(
+                              photos.length,
+                              photos.where((e) => e.isVideo).length,
+                            ),
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 13,
@@ -3726,7 +3867,12 @@ class _HomePageState extends State<HomePage> {
                           visualDensity: VisualDensity.compact,
                         ),
                       Chip(
-                        label: Text(_s.photoCountChip(photos.length)),
+                        label: Text(
+                          _s.photoCountChip(
+                            photos.length,
+                            photos.where((e) => e.isVideo).length,
+                          ),
+                        ),
                         visualDensity: VisualDensity.compact,
                       ),
                       ActionChip(
@@ -4100,7 +4246,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                   const Spacer(),
                   Text(
-                    _s.countOnly(e.value.length),
+                    _countLabel(e.value),
                     style: TextStyle(
                       color: kTeal,
                       fontWeight: FontWeight.w800,
@@ -4335,7 +4481,7 @@ class _HomePageState extends State<HomePage> {
                     ? '도시 ${cityMap.length}'
                     : '${cityMap.length} cities',
               ),
-              summaryChip(Icons.photo_outlined, _s.countOnly(filtered.length)),
+              summaryChip(Icons.photo_outlined, _countLabel(filtered)),
             ],
           ),
           const SizedBox(height: 14),
@@ -4429,7 +4575,7 @@ class _HomePageState extends State<HomePage> {
                         ),
                         if (dates.isNotEmpty)
                           Text(
-                            '${fmt(dates.first)} ~ ${fmt(dates.last)} · ${_s.countOnly(trip.value.length)}',
+                            '${fmt(dates.first)} ~ ${fmt(dates.last)} · ${_countLabel(trip.value)}',
                             style: TextStyle(color: kMuted),
                           ),
                       ],
@@ -4763,7 +4909,10 @@ class _HomePageState extends State<HomePage> {
                                 borderRadius: BorderRadius.circular(999),
                               ),
                               child: Text(
-                                _s.collectedCount(photos.length),
+                                _s.collectedCount(
+                                  photos.length,
+                                  photos.where((e) => e.isVideo).length,
+                                ),
                                 style: const TextStyle(
                                   color: Color(0xFF4E7A5A),
                                   fontSize: 14,
@@ -5482,7 +5631,9 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
                         style: TextStyle(fontWeight: FontWeight.w600),
                       ),
                       Text(
-                        '${a['count']}',
+                        (a['videoCount'] as num? ?? 0) > 0
+                            ? '${a['count']} · ${s.videoCount((a['videoCount'] as num).toInt())}'
+                            : '${a['count']}',
                         style: TextStyle(color: kMuted, fontSize: 12),
                       ),
                     ],
@@ -5530,12 +5681,15 @@ class _PhotoImageState extends State<_PhotoImage> {
 
   void _ensure() {
     final p = widget.photo;
-    if (p.path.isNotEmpty) return; // 원본 파일은 디코딩 단계에서 축소
-    if (widget.targetPx <= 480) return; // 기본 썸네일로 충분
-    if (p.sizedThumbs.containsKey(widget.targetPx) || p.uri.isEmpty) return;
+    // 사진 원본 파일은 디코딩 단계에서 축소. 영상은 프레임 썸네일이 필요.
+    if (p.path.isNotEmpty && !p.isVideo) return;
+    if (widget.targetPx <= 480 && p.thumbPath != null) return;
+    if (p.sizedThumbs.containsKey(widget.targetPx)) return;
+    if (p.uri.isEmpty && p.path.isEmpty) return;
     _saf
         .invokeMethod<String>('thumbnail', {
-          'uri': p.uri,
+          if (p.uri.isNotEmpty) 'uri': p.uri,
+          if (p.uri.isEmpty && p.path.isNotEmpty) 'path': p.path,
           'size': widget.targetPx,
         })
         .then((path) {
@@ -5556,7 +5710,8 @@ class _PhotoImageState extends State<_PhotoImage> {
       final bigger = p.sizedThumbs.keys.where((k) => k > widget.targetPx);
       if (bigger.isNotEmpty) file = p.sizedThumbs[bigger.first];
     }
-    file ??= p.path.isNotEmpty ? p.path : p.thumbPath;
+    // 영상 원본 파일은 이미지로 못 그리므로 프레임 썸네일만 쓴다
+    file ??= (p.path.isNotEmpty && !p.isVideo) ? p.path : p.thumbPath;
     if (file == null) {
       return Container(
         color: p.sampleColor,
@@ -5855,18 +6010,63 @@ class _PhotoViewerPageState extends State<_PhotoViewerPage> {
             onPageChanged: (i) => setState(() => _index = i),
             itemBuilder: (_, i) {
               final p = widget.photos[i];
-              return InteractiveViewer(
-                minScale: 1,
-                maxScale: 5,
-                child: Center(
-                  child: SizedBox.expand(
-                    child: _PhotoImage(
-                      photo: p,
-                      targetPx: 2048,
-                      fit: BoxFit.contain,
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  InteractiveViewer(
+                    minScale: 1,
+                    maxScale: 5,
+                    child: Center(
+                      child: SizedBox.expand(
+                        child: _PhotoImage(
+                          photo: p,
+                          targetPx: 2048,
+                          fit: BoxFit.contain,
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  if (p.isVideo)
+                    Center(
+                      child: GestureDetector(
+                        onTap: () async {
+                          final messenger = ScaffoldMessenger.of(context);
+                          final ok = await _saf
+                              .invokeMethod<bool>('openMedia', {
+                                if (p.uri.isNotEmpty) 'uri': p.uri,
+                                if (p.uri.isEmpty && p.path.isNotEmpty)
+                                  'path': p.path,
+                                'name': p.name,
+                              });
+                          if (ok != true && mounted) {
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  widget.strings.lang == 'en'
+                                      ? 'Could not open the video.'
+                                      : widget.strings.lang == 'ja'
+                                      ? '動画を開けませんでした。'
+                                      : '영상을 열 수 없어요.',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(18),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.5),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.play_arrow,
+                            color: Colors.white,
+                            size: 44,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               );
             },
           ),

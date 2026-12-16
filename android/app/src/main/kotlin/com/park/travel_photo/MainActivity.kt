@@ -6,6 +6,7 @@ import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.ExifInterface
+import android.media.MediaMetadataRetriever
 import android.provider.MediaStore
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -72,14 +73,38 @@ class MainActivity : FlutterActivity() {
             "deleteOriginal" -> async(result) {
                 deleteOriginal(call.argument<String>("uri"))
             }
-            "readExif" -> async(result) { readExif(Uri.parse(call.argument<String>("uri"))) }
+            "readExif" -> async(result) {
+                val uriStr = call.argument<String>("uri")
+                val pathStr = call.argument<String>("path")
+                if (call.argument<Boolean>("isVideo") == true) {
+                    readVideoMeta(
+                        uriStr?.let { Uri.parse(it) }, pathStr
+                    )
+                } else {
+                    readExif(Uri.parse(uriStr))
+                }
+            }
+            "copyToFile" -> async(result) {
+                copyToFile(
+                    call.argument<String>("src")!!,
+                    call.argument<String>("destPath")!!
+                )
+            }
+            "openMedia" -> async(result) {
+                openMedia(
+                    call.argument<String>("uri"),
+                    call.argument<String>("path"),
+                    call.argument<String>("name") ?: ""
+                )
+            }
             "listPhotos" -> async(result) { listPhotos(Uri.parse(call.argument<String>("treeUri"))) }
             "readHead" -> async(result) {
                 readHead(Uri.parse(call.argument<String>("uri")), call.argument<Int>("maxBytes") ?: 524288)
             }
             "thumbnail" -> async(result) {
                 thumbnail(
-                    Uri.parse(call.argument<String>("uri")),
+                    call.argument<String>("uri")?.let { Uri.parse(it) },
+                    call.argument<String>("path"),
                     call.argument<Int>("size") ?: 480
                 )
             }
@@ -191,8 +216,7 @@ class MainActivity : FlutterActivity() {
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        val granted = grantResults.isNotEmpty() &&
-            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
         when (requestCode) {
             mediaLocationRequest -> {
                 pendingPermission?.success(granted)
@@ -205,93 +229,109 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /** 앨범(MediaStore) 사진 접근 권한. API 33+ READ_MEDIA_IMAGES, 이하 READ_EXTERNAL_STORAGE. */
-    private fun hasPhotoAccess(): Boolean {
+    /**
+     * 앨범(MediaStore) 사진·영상 접근 권한.
+     * API 33+ READ_MEDIA_IMAGES + READ_MEDIA_VIDEO, 이하 READ_EXTERNAL_STORAGE.
+     * 둘 중 하나만 허용해도 허용된 쪽만 불러온다.
+     */
+    private fun hasMediaAccess(video: Boolean): Boolean {
         if (Build.VERSION.SDK_INT < 23) return true
         val permission = if (Build.VERSION.SDK_INT >= 33) {
-            Manifest.permission.READ_MEDIA_IMAGES
+            if (video) Manifest.permission.READ_MEDIA_VIDEO
+            else Manifest.permission.READ_MEDIA_IMAGES
         } else {
             Manifest.permission.READ_EXTERNAL_STORAGE
         }
         return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     }
 
+    private fun hasPhotoAccess(): Boolean =
+        hasMediaAccess(false) || hasMediaAccess(true)
+
     private fun ensurePhotoAccess(result: MethodChannel.Result) {
-        if (hasPhotoAccess()) {
+        if (hasMediaAccess(false) && hasMediaAccess(true)) {
             result.success(true)
             return
         }
         // ensureMediaLocation과 동시에 호출되지 않으며, 별도 request code/pending으로 분리됨
         pendingPhotoPermission = result
-        val permission = if (Build.VERSION.SDK_INT >= 33) {
-            Manifest.permission.READ_MEDIA_IMAGES
+        val permissions = if (Build.VERSION.SDK_INT >= 33) {
+            arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO
+            )
         } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
-        requestPermissions(arrayOf(permission), photoAccessRequest)
+        requestPermissions(permissions, photoAccessRequest)
     }
 
     /**
-     * MediaStore 이미지 전체를 BUCKET(앨범)별로 그룹핑.
-     * coverUri/latest는 앨범 내 가장 최근(DATE_TAKEN, 없으면 DATE_MODIFIED) 사진 기준.
-     * 권한이 없으면 빈 리스트.
+     * MediaStore 사진+영상 전체를 BUCKET(앨범)별로 그룹핑.
+     * coverUri/latest는 앨범 내 가장 최근(DATE_TAKEN, 없으면 DATE_MODIFIED) 항목 기준.
+     * 권한이 없는 쪽(사진/영상)은 건너뛴다.
      */
     private fun listAlbums(): List<Map<String, Any?>> {
-        if (!hasPhotoAccess()) return emptyList()
         class Album(
             val id: String,
             var name: String,
-            var count: Int,
-            var coverId: Long,
-            var latest: Long
+            var count: Int = 0,
+            var videoCount: Int = 0,
+            var coverUri: String = "",
+            var latest: Long = 0L
         )
         val albums = LinkedHashMap<String, Album>()
-        val cols = arrayOf(
-            MediaStore.Images.Media._ID,
-            MediaStore.Images.Media.BUCKET_ID,
-            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
-            MediaStore.Images.Media.DATE_TAKEN,
-            MediaStore.Images.Media.DATE_MODIFIED
-        )
-        try {
-            contentResolver.query(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cols, null, null, null
-            )?.use { c ->
-                val idIdx = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                val bucketIdx = c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID)
-                val nameIdx =
-                    c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
-                val takenIdx = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
-                val modifiedIdx =
-                    c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
-                while (c.moveToNext()) {
-                    val bucketId = if (c.isNull(bucketIdx)) "" else c.getLong(bucketIdx).toString()
-                    val photoId = c.getLong(idIdx)
-                    val taken = if (c.isNull(takenIdx)) 0L else c.getLong(takenIdx)
-                    // DATE_MODIFIED는 초 단위 → ms로 변환
-                    val modifiedMs =
-                        if (c.isNull(modifiedIdx)) 0L else c.getLong(modifiedIdx) * 1000L
-                    val ts = if (taken > 0L) taken else modifiedMs
-                    val album = albums.getOrPut(bucketId) {
-                        Album(
-                            id = bucketId,
-                            name = c.getString(nameIdx) ?: "",
-                            count = 0,
-                            coverId = photoId,
-                            latest = ts
-                        )
-                    }
-                    album.count++
-                    if (album.name.isEmpty()) album.name = c.getString(nameIdx) ?: ""
-                    if (ts >= album.latest) {
-                        album.latest = ts
-                        album.coverId = photoId
+
+        fun scan(video: Boolean) {
+            if (!hasMediaAccess(video)) return
+            val base = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val cols = arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.BUCKET_ID,
+                MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+                MediaStore.MediaColumns.DATE_TAKEN,
+                MediaStore.MediaColumns.DATE_MODIFIED
+            )
+            try {
+                contentResolver.query(base, cols, null, null, null)?.use { c ->
+                    val idIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                    val bucketIdx =
+                        c.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_ID)
+                    val nameIdx = c.getColumnIndexOrThrow(
+                        MediaStore.MediaColumns.BUCKET_DISPLAY_NAME
+                    )
+                    val takenIdx =
+                        c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
+                    val modifiedIdx =
+                        c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+                    while (c.moveToNext()) {
+                        val bucketId =
+                            if (c.isNull(bucketIdx)) "" else c.getLong(bucketIdx).toString()
+                        val itemId = c.getLong(idIdx)
+                        val taken = if (c.isNull(takenIdx)) 0L else c.getLong(takenIdx)
+                        // DATE_MODIFIED는 초 단위 → ms로 변환
+                        val modifiedMs =
+                            if (c.isNull(modifiedIdx)) 0L else c.getLong(modifiedIdx) * 1000L
+                        val ts = if (taken > 0L) taken else modifiedMs
+                        val album = albums.getOrPut(bucketId) {
+                            Album(id = bucketId, name = c.getString(nameIdx) ?: "")
+                        }
+                        album.count++
+                        if (video) album.videoCount++
+                        if (album.name.isEmpty()) album.name = c.getString(nameIdx) ?: ""
+                        if (ts >= album.latest) {
+                            album.latest = ts
+                            album.coverUri =
+                                ContentUris.withAppendedId(base, itemId).toString()
+                        }
                     }
                 }
+            } catch (_: SecurityException) {
             }
-        } catch (_: SecurityException) {
-            return emptyList()
         }
+        scan(false)
+        scan(true)
         return albums.values
             .sortedByDescending { it.count }
             .map { album ->
@@ -299,66 +339,88 @@ class MainActivity : FlutterActivity() {
                     "id" to album.id,
                     "name" to album.name,
                     "count" to album.count,
-                    "coverUri" to ContentUris.withAppendedId(
-                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, album.coverId
-                    ).toString(),
+                    "videoCount" to album.videoCount,
+                    "coverUri" to album.coverUri,
                     "latest" to album.latest
                 )
             }
     }
 
     /**
-     * 선택한 앨범들의 사진 목록. DATE_TAKEN 내림차순, 최대 3000장.
+     * 선택한 앨범들의 사진+영상 목록. 촬영일 내림차순, 최대 3000개.
      * taken은 DATE_TAKEN(ms), 없으면 0. modified는 DATE_MODIFIED를 ms로 변환.
+     * 영상은 isVideo=true, duration(재생 시간 ms) 포함.
      */
     private fun listAlbumPhotos(albumIds: List<String>): List<Map<String, Any?>> {
-        if (!hasPhotoAccess() || albumIds.isEmpty()) return emptyList()
-        val cols = arrayOf(
-            MediaStore.Images.Media._ID,
-            MediaStore.Images.Media.DISPLAY_NAME,
-            MediaStore.Images.Media.DATE_MODIFIED,
-            MediaStore.Images.Media.DATE_TAKEN,
-            MediaStore.Images.Media.BUCKET_ID
-        )
-        val placeholders = albumIds.joinToString(",") { "?" }
-        val selection = "${MediaStore.Images.Media.BUCKET_ID} IN ($placeholders)"
-        val sortOrder = "${MediaStore.Images.Media.DATE_TAKEN} DESC"
+        if (albumIds.isEmpty()) return emptyList()
         val out = mutableListOf<Map<String, Any?>>()
-        try {
-            contentResolver.query(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                cols,
-                selection,
-                albumIds.toTypedArray(),
-                sortOrder
-            )?.use { c ->
-                val idIdx = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                val nameIdx = c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
-                val modifiedIdx =
-                    c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
-                val takenIdx = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
-                val bucketIdx = c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID)
-                while (c.moveToNext() && out.size < 3000) {
-                    val photoId = c.getLong(idIdx)
-                    out.add(
-                        mapOf<String, Any?>(
-                            "uri" to ContentUris.withAppendedId(
-                                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, photoId
-                            ).toString(),
-                            "name" to (c.getString(nameIdx) ?: ""),
-                            "modified" to
-                                if (c.isNull(modifiedIdx)) 0L else c.getLong(modifiedIdx) * 1000L,
-                            "taken" to if (c.isNull(takenIdx)) 0L else c.getLong(takenIdx),
-                            "albumId" to
-                                if (c.isNull(bucketIdx)) "" else c.getLong(bucketIdx).toString()
+
+        fun scan(video: Boolean) {
+            if (!hasMediaAccess(video)) return
+            val base = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val cols = mutableListOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.DATE_MODIFIED,
+                MediaStore.MediaColumns.DATE_TAKEN,
+                MediaStore.MediaColumns.BUCKET_ID
+            )
+            if (video) cols.add(MediaStore.Video.Media.DURATION)
+            val placeholders = albumIds.joinToString(",") { "?" }
+            val selection = "${MediaStore.MediaColumns.BUCKET_ID} IN ($placeholders)"
+            try {
+                contentResolver.query(
+                    base, cols.toTypedArray(), selection,
+                    albumIds.toTypedArray(), null
+                )?.use { c ->
+                    val idIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                    val nameIdx =
+                        c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                    val modifiedIdx =
+                        c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+                    val takenIdx =
+                        c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
+                    val bucketIdx =
+                        c.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_ID)
+                    val durationIdx = if (video) {
+                        c.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+                    } else -1
+                    while (c.moveToNext()) {
+                        val itemId = c.getLong(idIdx)
+                        out.add(
+                            mapOf<String, Any?>(
+                                "uri" to ContentUris.withAppendedId(base, itemId)
+                                    .toString(),
+                                "name" to (c.getString(nameIdx) ?: ""),
+                                "modified" to
+                                    if (c.isNull(modifiedIdx)) 0L
+                                    else c.getLong(modifiedIdx) * 1000L,
+                                "taken" to
+                                    if (c.isNull(takenIdx)) 0L else c.getLong(takenIdx),
+                                "albumId" to
+                                    if (c.isNull(bucketIdx)) ""
+                                    else c.getLong(bucketIdx).toString(),
+                                "isVideo" to video,
+                                "duration" to
+                                    if (durationIdx >= 0 && !c.isNull(durationIdx)) {
+                                        c.getLong(durationIdx)
+                                    } else 0L
+                            )
                         )
-                    )
+                    }
                 }
+            } catch (_: SecurityException) {
             }
-        } catch (_: SecurityException) {
-            return emptyList()
         }
-        return out
+        scan(false)
+        scan(true)
+        fun sortKey(m: Map<String, Any?>): Long {
+            val taken = (m["taken"] as? Number)?.toLong() ?: 0L
+            val modified = (m["modified"] as? Number)?.toLong() ?: 0L
+            return if (taken > 0L) taken else modified
+        }
+        return out.sortedByDescending { sortKey(it) }.take(3000)
     }
 
     /**
@@ -425,6 +487,125 @@ class MainActivity : FlutterActivity() {
         return mapOf("lat" to lat, "lng" to lng, "date" to date)
     }
 
+    /**
+     * 영상 메타데이터: MediaMetadataRetriever로 촬영 위치(ISO6709)·촬영일·재생 시간.
+     * 위치는 ACCESS_MEDIA_LOCATION이 있어야 원본(setRequireOriginal)에서 읽힌다.
+     * date는 Dart의 EXIF 날짜 파서가 읽는 "yyyy:MM:dd HH:mm:ss" 형식으로 반환.
+     */
+    private fun readVideoMeta(uri: Uri?, path: String?): Map<String, Any?> {
+        var lat: Double? = null
+        var lng: Double? = null
+        var date: String? = null
+        var durationMs: Long? = null
+
+        fun parseLocation(loc: String?) {
+            if (loc.isNullOrBlank() || lat != null) return
+            // 예: +37.5665+126.9780/ 또는 +37.5665+126.9780+12.3/
+            val m = Regex("""^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)""")
+                .find(loc.trim()) ?: return
+            val la = m.groupValues[1].toDoubleOrNull() ?: return
+            val ln = m.groupValues[2].toDoubleOrNull() ?: return
+            if (la == 0.0 && ln == 0.0) return
+            lat = la
+            lng = ln
+        }
+
+        fun parseDate(raw: String?) {
+            if (raw.isNullOrBlank() || date != null) return
+            // 예: 20261127T101530.000Z (UTC) 또는 20261127T101530
+            val m = Regex("""^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})""")
+                .find(raw.trim()) ?: return
+            val g = m.groupValues
+            date = "${g[1]}:${g[2]}:${g[3]} ${g[4]}:${g[5]}:${g[6]}"
+        }
+
+        fun tryRetriever(setSource: (MediaMetadataRetriever) -> Unit) {
+            val r = MediaMetadataRetriever()
+            try {
+                setSource(r)
+                parseLocation(
+                    r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)
+                )
+                parseDate(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE))
+                if (durationMs == null) {
+                    durationMs = r.extractMetadata(
+                        MediaMetadataRetriever.METADATA_KEY_DURATION
+                    )?.toLongOrNull()
+                }
+            } catch (_: Exception) {
+            } finally {
+                try {
+                    r.release()
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        if (!path.isNullOrEmpty()) {
+            tryRetriever { it.setDataSource(path) }
+        } else if (uri != null) {
+            if (Build.VERSION.SDK_INT >= 29 && hasMediaLocation()) {
+                val mediaUri = try {
+                    MediaStore.getMediaUri(this, uri) ?: uri
+                } catch (_: Exception) {
+                    uri
+                }
+                try {
+                    tryRetriever {
+                        it.setDataSource(this, MediaStore.setRequireOriginal(mediaUri))
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            if (lat == null || date == null) {
+                tryRetriever { it.setDataSource(this, uri) }
+            }
+        }
+        return mapOf(
+            "lat" to lat, "lng" to lng, "date" to date, "duration" to durationMs
+        )
+    }
+
+    /** 영상/사진을 외부 플레이어·뷰어로 열기 (전체화면 재생 버튼용). */
+    private fun openMedia(uriStr: String?, path: String?, name: String): Boolean {
+        return try {
+            val uri = when {
+                !uriStr.isNullOrEmpty() -> Uri.parse(uriStr)
+                !path.isNullOrEmpty() ->
+                    androidx.core.content.FileProvider.getUriForFile(
+                        this, "$packageName.fileprovider", File(path)
+                    )
+                else -> return false
+            }
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeOf(name))
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+                )
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** content URI 원본을 파일로 스트리밍 복사 (큰 영상도 메모리에 올리지 않음). */
+    private fun copyToFile(src: String, destPath: String): Boolean {
+        val dest = File(destPath)
+        dest.parentFile?.mkdirs()
+        val input = if (src.startsWith("content://")) {
+            contentResolver.openInputStream(Uri.parse(src))
+        } else {
+            File(src).inputStream()
+        } ?: throw IllegalStateException("원본을 열 수 없어요")
+        input.use { ins ->
+            FileOutputStream(dest).use { out -> ins.copyTo(out, 1024 * 1024) }
+        }
+        return true
+    }
+
     private fun savedFolderInfo(): Map<String, Any?>? =
         savedFolderInfo("treeUri", "treeName")
 
@@ -488,7 +669,11 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun listPhotos(treeUri: Uri): List<Map<String, Any?>> {
-        val exts = listOf(".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp")
+        val exts = listOf(
+            ".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp",
+            ".mp4", ".mov", ".m4v", ".3gp", ".mkv", ".webm"
+        )
+        val videoExts = listOf(".mp4", ".mov", ".m4v", ".3gp", ".mkv", ".webm")
         val skipDirs = setOf("여행사진", "TravelPhotos", "旅行写真")
         val out = mutableListOf<Map<String, Any?>>()
         fun walk(docId: String) {
@@ -498,13 +683,18 @@ class MainActivity : FlutterActivity() {
                 if (child.mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                     if (child.name !in skipDirs) walk(child.docId)
                 } else if (child.mime.startsWith("image/") ||
+                    child.mime.startsWith("video/") ||
                     exts.any { child.name.lowercase().endsWith(it) }
                 ) {
                     out.add(
                         mapOf(
                             "uri" to docUri(treeUri, child.docId).toString(),
                             "name" to child.name,
-                            "modified" to child.modified
+                            "modified" to child.modified,
+                            "isVideo" to (child.mime.startsWith("video/") ||
+                                videoExts.any {
+                                    child.name.lowercase().endsWith(it)
+                                })
                         )
                     )
                 }
@@ -532,25 +722,34 @@ class MainActivity : FlutterActivity() {
      * 표시 크기에 맞는 해상도 단계 썸네일.
      * size는 긴 변 목표 px (작은 타일 480, 그리드 900, 큰 카드 1600,
      * 전체화면 2048). 단계별로 캐시 파일을 따로 둔다.
+     * 영상은 대표 프레임(1초 지점)을 뽑아 같은 방식으로 캐시한다.
      */
-    private fun thumbnail(uri: Uri, size: Int): String? {
+    private fun thumbnail(uri: Uri?, path: String?, size: Int): String? {
         val target = size.coerceIn(160, 2560)
         val dir = File(cacheDir, "thumbs_v2").apply { mkdirs() }
-        val file = File(dir, uri.toString().hashCode().toString() + "_" + target + ".jpg")
+        val key = (uri?.toString() ?: path ?: return null)
+        val file = File(dir, key.hashCode().toString() + "_" + target + ".jpg")
         if (file.exists() && file.length() > 0) return file.absolutePath
         var bmp: Bitmap? = null
-        if (Build.VERSION.SDK_INT >= 29) {
+        val isVideo = isVideoSource(uri, path)
+        if (uri != null && Build.VERSION.SDK_INT >= 29) {
             try {
                 val thumb = contentResolver.loadThumbnail(uri, Size(target, target), null)
                 // SAF 문서 URI는 요청 크기와 무관하게 작은 내장 썸네일(160~320px)이
                 // 돌아오는 경우가 많다. 목표보다 한참 작으면 버리고 원본을 디코딩한다.
-                if (maxOf(thumb.width, thumb.height) >= target * 3 / 4) {
+                // 영상 프레임은 loadThumbnail이 적당한 크기를 주면 그대로 쓴다.
+                if (maxOf(thumb.width, thumb.height) >= target * 3 / 4 ||
+                    (isVideo && maxOf(thumb.width, thumb.height) >= 320)
+                ) {
                     bmp = thumb
                 }
             } catch (_: Exception) {
             }
         }
-        if (bmp == null) {
+        if (bmp == null && isVideo) {
+            bmp = videoFrame(uri, path, target)
+        }
+        if (bmp == null && uri != null && !isVideo) {
             try {
                 // 원본 크기를 먼저 읽고 목표 해상도에 맞는 샘플링으로 디코딩
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -592,10 +791,88 @@ class MainActivity : FlutterActivity() {
             } catch (_: Exception) {
             }
         }
+        if (bmp == null && path != null && !isVideo) {
+            try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(path, bounds)
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= target) {
+                    sample *= 2
+                }
+                bmp = BitmapFactory.decodeFile(
+                    path, BitmapFactory.Options().apply { inSampleSize = sample }
+                )
+            } catch (_: Exception) {
+            }
+        }
         val b = bmp ?: return null
         val quality = if (target > 640) 92 else 88
         FileOutputStream(file).use { b.compress(Bitmap.CompressFormat.JPEG, quality, it) }
         return file.absolutePath
+    }
+
+    private fun isVideoSource(uri: Uri?, path: String?): Boolean {
+        val videoExts = listOf(".mp4", ".mov", ".m4v", ".3gp", ".mkv", ".webm", ".avi")
+        if (path != null && videoExts.any { path.lowercase().endsWith(it) }) return true
+        if (uri != null) {
+            val type = try {
+                contentResolver.getType(uri)
+            } catch (_: Exception) {
+                null
+            }
+            if (type?.startsWith("video/") == true) return true
+            if (uri.toString().contains("/video/")) return true
+        }
+        return false
+    }
+
+    /** 영상 대표 프레임 추출 + 회전 보정 + 목표 해상도로 축소. */
+    private fun videoFrame(uri: Uri?, path: String?, target: Int): Bitmap? {
+        val r = MediaMetadataRetriever()
+        return try {
+            if (!path.isNullOrEmpty()) {
+                r.setDataSource(path)
+            } else if (uri != null) {
+                r.setDataSource(this, uri)
+            } else {
+                return null
+            }
+            val durationMs = r.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_DURATION
+            )?.toLongOrNull() ?: 0L
+            val atUs = if (durationMs > 2000) 1_000_000L else 0L
+            var frame = r.getFrameAtTime(
+                atUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+            ) ?: r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: return null
+            val rotation = r.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION
+            )?.toIntOrNull() ?: 0
+            if (rotation != 0) {
+                val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+                frame = Bitmap.createBitmap(
+                    frame, 0, 0, frame.width, frame.height, matrix, true
+                )
+            }
+            val longest = maxOf(frame.width, frame.height)
+            if (longest > target) {
+                val scale = target.toFloat() / longest
+                frame = Bitmap.createScaledBitmap(
+                    frame,
+                    (frame.width * scale).toInt().coerceAtLeast(1),
+                    (frame.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            }
+            frame
+        } catch (_: Exception) {
+            null
+        } finally {
+            try {
+                r.release()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     /** segments 경로의 폴더들을 만들거나 찾아서 최종 폴더 docUri 반환 */
@@ -637,6 +914,12 @@ class MainActivity : FlutterActivity() {
         "heic" -> "image/heic"
         "heif" -> "image/heif"
         "webp" -> "image/webp"
+        "mp4", "m4v" -> "video/mp4"
+        "mov" -> "video/quicktime"
+        "3gp" -> "video/3gpp"
+        "mkv" -> "video/x-matroska"
+        "webm" -> "video/webm"
+        "avi" -> "video/x-msvideo"
         else -> "image/jpeg"
     }
 
