@@ -1327,7 +1327,8 @@ class _HomePageState extends State<HomePage> {
   final Map<String, String> _memos = {};
   int _organizedCount = 0;
   bool _lifetimeOwned = false;
-  // 여행 모드
+  // 여행 모드 (기본 숨김, 설정 > 개발자 메뉴에서 켜면 메인에 표시)
+  bool _travelModeEnabled = false;
   DateTimeRange? _travelPeriod;
   String _travelFolderName = '';
   String _travelNameTemplate =
@@ -1499,6 +1500,10 @@ class _HomePageState extends State<HomePage> {
           orElse: () => AppMode.view,
         );
         _travelNameTemplate = m['travelNameTemplate'] as String? ?? 'custom';
+        _travelModeEnabled = m['travelModeEnabled'] == true;
+        if (!_travelModeEnabled && _appMode == AppMode.travel) {
+          _appMode = AppMode.view;
+        }
         if (m['skinV2'] == true) {
           var skinId = m['skin'] as String?;
           if (skinId == 'butter') skinId = 'peach'; // 옛 버터 → 피치
@@ -1584,6 +1589,7 @@ class _HomePageState extends State<HomePage> {
           'uiLang': _s.lang,
           'appMode': _appMode.name,
           'travelNameTemplate': _travelNameTemplate,
+          'travelModeEnabled': _travelModeEnabled,
           'skin': kSkin.id,
           'skinV2': true,
           'style': kCleanStyle ? 'clean' : 'stamp',
@@ -3802,6 +3808,22 @@ class _HomePageState extends State<HomePage> {
                     tilePadding: EdgeInsets.zero,
                     title: Text(_s.developerMenu),
                     children: [
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('여행모드 표시'),
+                        subtitle: const Text('켜면 메인 상단에 여행모드가 보여요'),
+                        value: _travelModeEnabled,
+                        onChanged: (v) {
+                          setState(() {
+                            _travelModeEnabled = v;
+                            if (!v && _appMode == AppMode.travel) {
+                              _appMode = AppMode.view;
+                            }
+                          });
+                          setSheet(() {});
+                          _saveSettings();
+                        },
+                      ),
                       Align(
                         alignment: Alignment.centerLeft,
                         child: OutlinedButton.icon(
@@ -3839,7 +3861,7 @@ class _HomePageState extends State<HomePage> {
                       Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          'PinPiece 0.5.9\n'
+                          'PinPiece 0.5.10\n'
                           'organized=$_organizedCount lifetime=$_lifetimeOwned\n'
                           '${_logs.isEmpty ? '(로그 없음)' : _logs.reversed.take(30).join('\n')}',
                           style: TextStyle(fontSize: 11, color: kMuted),
@@ -3919,7 +3941,8 @@ class _HomePageState extends State<HomePage> {
     final items = [
       (AppMode.view, Icons.map_outlined, _s.modeView),
       (AppMode.organize, Icons.create_new_folder_outlined, _s.modeOrganize),
-      (AppMode.travel, Icons.luggage_outlined, _s.modeTravel),
+      if (_travelModeEnabled)
+        (AppMode.travel, Icons.luggage_outlined, _s.modeTravel),
     ];
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),

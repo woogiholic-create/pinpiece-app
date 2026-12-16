@@ -128,8 +128,10 @@ class AppStrings {
   String get periodAll => _t({'ko': '전체 기간', 'en': 'All time'});
   String get period7 => _t({'ko': '지난 7일', 'en': 'Last 7 days'});
   String get period30 => _t({'ko': '지난 1달', 'en': 'Last month'});
-  String get periodCustom => _t({'ko': '기간 지정', 'en': 'Custom period'});
-  String get pickPeriod => _t({'ko': '정리할 기간 선택', 'en': 'Pick a period'});
+  String get periodCustom =>
+      _t({'ko': '여행 기간 지정', 'en': 'Trip dates', 'ja': '旅行期間を指定'});
+  String get pickPeriod =>
+      _t({'ko': '여행 기간 선택', 'en': 'Pick trip dates', 'ja': '旅行期間を選択'});
   String get countriesUnit => _t({'ko': '개 나라', 'en': 'countries'});
   String get showRoute => _t({'ko': '이동 경로', 'en': 'Route'});
   String get tapHint =>
