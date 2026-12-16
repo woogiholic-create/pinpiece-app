@@ -242,48 +242,92 @@ class _StampPainter extends CustomPainter {
   bool shouldRepaint(_StampPainter old) => old.fill != fill || old.edge != edge;
 }
 
-/// 소인(우체국 도장) 장식
+/// 소인(우체국 도장) 장식: 원형 이중 링 + 곡선 "TRAVEL MEMORIES" + 사진 아이콘 + 연.월
 class Postmark extends StatelessWidget {
-  final String text;
+  final String text; // 예: 2024.03
   const Postmark({super.key, required this.text});
   @override
-  Widget build(BuildContext context) => kCleanStyle
-      ? const SizedBox.shrink()
-      : Transform.rotate(
-          angle: -0.18,
-          child: Container(
-            width: 74,
-            height: 74,
+  Widget build(BuildContext context) {
+    if (kCleanStyle) return const SizedBox.shrink();
+    final ink = const Color(0xFF6B5D4F).withValues(alpha: 0.85);
+    return Container(
+      width: 96,
+      height: 96,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: const Color(0xFFF7EFE2).withValues(alpha: 0.88),
+        border: Border.all(color: ink, width: 1.8),
+      ),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Container(
+            width: 64,
+            height: 64,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              border: Border.all(
-                color: kMuted.withValues(alpha: 0.65),
-                width: 1.6,
-              ),
+              border: Border.all(color: ink, width: 1.2),
             ),
-            child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.flight,
-                    size: 18,
-                    color: kMuted.withValues(alpha: 0.8),
-                  ),
-                  Text(
-                    text,
-                    style: TextStyle(
-                      fontSize: 8.5,
-                      fontWeight: FontWeight.w700,
-                      color: kMuted.withValues(alpha: 0.9),
-                      letterSpacing: 0.4,
-                    ),
-                  ),
-                ],
+          ),
+          CustomPaint(
+            size: const Size(96, 96),
+            painter: _PostmarkTextPainter(ink),
+          ),
+          Icon(Icons.image_outlined, size: 24, color: ink),
+          Positioned(
+            bottom: 9,
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: ink,
+                letterSpacing: 0.6,
               ),
             ),
           ),
-        );
+        ],
+      ),
+    );
+  }
+}
+
+/// 소인 위쪽 곡선을 따라 "TRAVEL MEMORIES" 글자 배치
+class _PostmarkTextPainter extends CustomPainter {
+  final Color ink;
+  _PostmarkTextPainter(this.ink);
+  @override
+  void paint(Canvas canvas, Size size) {
+    const label = 'TRAVEL MEMORIES';
+    final center = Offset(size.width / 2, size.height / 2);
+    const radius = 39.0;
+    const totalAngle = 2.35; // 라디안, 위쪽 호
+    final style = TextStyle(
+      fontSize: 9.5,
+      fontWeight: FontWeight.w800,
+      color: ink,
+      letterSpacing: 1.2,
+    );
+    for (var i = 0; i < label.length; i++) {
+      final t = label.length == 1 ? 0.5 : i / (label.length - 1);
+      final angle = -math.pi / 2 - totalAngle / 2 + totalAngle * t;
+      final tp = TextPainter(
+        text: TextSpan(text: label[i], style: style),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      canvas.save();
+      canvas.translate(
+        center.dx + radius * math.cos(angle),
+        center.dy + radius * math.sin(angle),
+      );
+      canvas.rotate(angle + math.pi / 2);
+      tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PostmarkTextPainter old) => old.ink != ink;
 }
 
 const kHomeCountry = '한국';
@@ -4614,71 +4658,53 @@ class _HomePageState extends State<HomePage> {
           child: Padding(
             padding: const EdgeInsets.only(bottom: 16),
             child: StampCard(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Stack(
                     children: [
-                      SizedBox(
-                        height: 215,
-                        width: double.infinity,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: gradients[i % gradients.length],
-                            ),
-                          ),
-                          alignment: Alignment.center,
-                          child: stampPhoto != null
-                              ? SizedBox.expand(
-                                  child: _thumbOf(stampPhoto, targetPx: 1600),
-                                )
-                              : Text(
-                                  countryEmoji[c] ??
-                                      (flag.isEmpty ? '📍' : flag),
-                                  style: const TextStyle(fontSize: 72),
-                                ),
-                        ),
-                      ),
-                      Positioned(
-                        right: 12,
-                        top: 12,
-                        child: Material(
-                          color: Colors.white.withValues(alpha: 0.92),
-                          shape: const CircleBorder(),
-                          child: InkWell(
-                            customBorder: CircleBorder(),
-                            onTap: () => _chooseStampCover(c, photos),
-                            child: Padding(
-                              padding: EdgeInsets.all(8),
-                              child: Icon(
-                                Icons.photo_library_outlined,
-                                size: 19,
-                                color: kInk,
+                      AspectRatio(
+                        aspectRatio: 1.06,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(18),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: gradients[i % gradients.length],
                               ),
                             ),
+                            alignment: Alignment.center,
+                            child: stampPhoto != null
+                                ? SizedBox.expand(
+                                    child: _thumbOf(stampPhoto, targetPx: 1600),
+                                  )
+                                : Text(
+                                    countryEmoji[c] ??
+                                        (flag.isEmpty ? '📍' : flag),
+                                    style: const TextStyle(fontSize: 72),
+                                  ),
                           ),
                         ),
                       ),
                       Positioned(
-                        right: 8,
-                        bottom: 8,
+                        right: 10,
+                        top: 10,
                         child: Postmark(
-                          text: period.isEmpty
-                              ? 'TRAVEL'
-                              : period.split(' ').first,
+                          text: dates.isEmpty
+                              ? ''
+                              : '${dates.first.year}.${dates.first.month.toString().padLeft(2, '0')}',
                         ),
                       ),
                       Positioned(
-                        left: 14,
-                        bottom: 14,
+                        left: 16,
+                        bottom: 16,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
+                            horizontal: 16,
+                            vertical: 9,
                           ),
                           decoration: BoxDecoration(
                             color: Colors.white,
@@ -4689,7 +4715,7 @@ class _HomePageState extends State<HomePage> {
                             style: TextStyle(
                               color: kInk,
                               fontWeight: FontWeight.w800,
-                              fontSize: 13.5,
+                              fontSize: 15.5,
                             ),
                           ),
                         ),
@@ -4697,7 +4723,7 @@ class _HomePageState extends State<HomePage> {
                     ],
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+                    padding: const EdgeInsets.fromLTRB(4, 16, 0, 12),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -4712,7 +4738,7 @@ class _HomePageState extends State<HomePage> {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
-                                      fontSize: 19,
+                                      fontSize: 22,
                                       fontWeight: FontWeight.w800,
                                     ),
                                   ),
@@ -4729,8 +4755,8 @@ class _HomePageState extends State<HomePage> {
                             ),
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 5,
+                                horizontal: 14,
+                                vertical: 8,
                               ),
                               decoration: BoxDecoration(
                                 color: const Color(0xFFD9EBDD),
@@ -4740,48 +4766,22 @@ class _HomePageState extends State<HomePage> {
                                 _s.collectedCount(photos.length),
                                 style: const TextStyle(
                                   color: Color(0xFF4E7A5A),
-                                  fontSize: 12.5,
+                                  fontSize: 14,
                                   fontWeight: FontWeight.w800,
                                 ),
                               ),
                             ),
+                            PopupMenuButton<String>(
+                              icon: Icon(Icons.more_vert, color: kInk),
+                              onSelected: (_) => _chooseStampCover(c, photos),
+                              itemBuilder: (_) => [
+                                PopupMenuItem(
+                                  value: 'cover',
+                                  child: Text(_s.stampCover),
+                                ),
+                              ],
+                            ),
                           ],
-                        ),
-                        const SizedBox(height: 14),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 14,
-                          ),
-                          decoration: BoxDecoration(
-                            color: kMint,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: kBorder),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(Icons.folder, size: 19, color: kBlueSky),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    '${dates.isEmpty ? '' : '${dates.first.year} '}${_s.tripTitle(c)}',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 16,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              SizedBox(height: 5),
-                              Text(
-                                '$period · ${_s.countOnly(photos.length)}',
-                                style: TextStyle(color: kMuted, fontSize: 13.5),
-                              ),
-                            ],
-                          ),
                         ),
                       ],
                     ),
@@ -4801,7 +4801,7 @@ class _HomePageState extends State<HomePage> {
             crossAxisCount: 2,
             crossAxisSpacing: 16,
             mainAxisSpacing: 0,
-            childAspectRatio: 0.92,
+            childAspectRatio: 0.78,
           ),
           itemCount: shown.length,
           itemBuilder: (_, i) => stampCard(i),
@@ -5229,7 +5229,7 @@ class _HomePageState extends State<HomePage> {
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
-              child: Image.asset('assets/logo.png', width: 32, height: 32),
+              child: Image.asset('assets/logo.png', width: 36, height: 36),
             ),
             SizedBox(width: 8),
             Text(
