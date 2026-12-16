@@ -333,6 +333,9 @@ class _PostmarkTextPainter extends CustomPainter {
 const kHomeCountry = '한국';
 const kFreeLimit = 2000;
 
+/// GPS 없는 사진 위치 추정 신뢰도. 낮음은 타일에 '추정 낮음'으로 표시한다.
+enum InferenceConfidence { high, medium, low }
+
 class PhotoItem {
   String path;
   String uri;
@@ -351,6 +354,7 @@ class PhotoItem {
   String? tripLabel;
   String? segmentDate;
   String? recommendReason;
+  InferenceConfidence? inferenceConfidence; // 추정 신뢰도 (수동 재배치 시 해제)
   bool manualPick; // 직접 고른 사진은 국내여도 정리
   bool inferredPlace = false; // GPS 없이 날짜로 추정 분류됨
   final String? albumId; // 직접 고른 앨범 id (앨범 단위 추정 분류용)
@@ -449,7 +453,8 @@ String? excludedReason(
   }
   if (p.place == null) {
     return p.recommended != null
-        ? '위치 없음 (추정: ${p.recommended!.city}, 적용 안 됨)'
+        ? '위치 없음 (추정: ${p.recommended!.city}'
+              '${p.inferenceConfidence == InferenceConfidence.low ? ', 신뢰도 낮음' : ''}, 적용 안 됨)'
         : '위치 없음 (GPS 없음, 추정도 안 됨)';
   }
   if (p.path.isEmpty && p.uri.isEmpty) return '샘플이라 실제 파일 없음';
@@ -636,16 +641,117 @@ Future<PhotoItem> _photoFromBytes(
   );
 }
 
-/// GPS 없는 사진 추정 분류:
-/// 0) 직접 고른 앨범 안이면 같은 앨범 GPS 사진과 같은 여행으로 추정
+/// 촬영시간 기준 위치 추정 결과
+typedef _TimeInference = ({
+  CityInfo place,
+  InferenceConfidence confidence,
+  String reason,
+});
+
+String _gapLabel(Duration d) {
+  if (d.inMinutes < 60) return '${d.inMinutes}분';
+  if (d.inHours < 48) return '${d.inHours}시간';
+  return '${(d.inHours / 24).toStringAsFixed(d.inHours % 24 == 0 ? 0 : 1)}일';
+}
+
+/// 촬영시간 앞뒤 GPS 사진으로 위치 추정.
+/// - 앞뒤가 같은 도시면 그 도시로 확정 (여행 중 GPS가 띄엄띄엄해도,
+///   앞뒤 간격 21일 이내면 사이 사진은 같은 도시로 본다)
+/// - 앞뒤 도시가 다르면 시간상 가까운 쪽 (이동 중). 거의 같은 거리면
+///   어느 쪽인지 알 수 없어 추정하지 않는다.
+/// - 한쪽만 있으면 가장 가까운 GPS 사진 기준 72시간 이내만 추정.
+/// - 간격이 클수록 신뢰도를 낮추고, 너무 크면 추정하지 않는다.
+_TimeInference? _inferByTime(DateTime takenAt, List<PhotoItem> gpsSorted) {
+  PhotoItem? prev;
+  PhotoItem? next;
+  for (final g in gpsSorted) {
+    if (!g.takenAt!.isAfter(takenAt)) prev = g;
+    if (!g.takenAt!.isBefore(takenAt)) {
+      next = g;
+      break;
+    }
+  }
+  if (prev == null && next == null) return null;
+  final prevGap = prev == null ? null : takenAt.difference(prev.takenAt!);
+  final nextGap = next?.takenAt!.difference(takenAt);
+  final nearestGap = [
+    prevGap,
+    nextGap,
+  ].whereType<Duration>().reduce((a, b) => a <= b ? a : b);
+
+  if (prev != null && next != null && !identical(prev, next)) {
+    final sameCity =
+        prev.place!.city == next.place!.city &&
+        prev.place!.country == next.place!.country;
+    if (sameCity) {
+      final span = next.takenAt!.difference(prev.takenAt!);
+      // 같은 도시로 한참 뒤에 다시 간 경우, 그 사이 사진까지 같은 도시로
+      // 단정할 수 없다. 가까운 GPS 사진이 7일 넘게 떨어지면 제외.
+      if (nearestGap > const Duration(days: 7)) return null;
+      final confidence = nearestGap <= const Duration(hours: 48)
+          ? InferenceConfidence.high
+          : (nearestGap <= const Duration(hours: 72) &&
+                    span <= const Duration(days: 14)
+                ? InferenceConfidence.medium
+                : InferenceConfidence.low);
+      return (
+        place: prev.place!,
+        confidence: confidence,
+        reason:
+            '앞뒤 GPS 사진이 모두 ${prev.place!.city} '
+            '(가까운 사진과 ${_gapLabel(nearestGap)} 차이)',
+      );
+    }
+    // 도시 이동 중: 가까운 쪽 도시. 72시간 넘게 떨어졌거나 거의
+    // 같은 거리(차이 1시간 이내)면 추정하지 않는다.
+    if (nearestGap > const Duration(hours: 72)) return null;
+    if ((prevGap! - nextGap!).abs() <= const Duration(hours: 1) &&
+        nearestGap > const Duration(hours: 6)) {
+      return null;
+    }
+    final chosen = prevGap <= nextGap ? prev : next;
+    final confidence = nearestGap <= const Duration(hours: 12)
+        ? InferenceConfidence.high
+        : (nearestGap <= const Duration(hours: 48)
+              ? InferenceConfidence.medium
+              : InferenceConfidence.low);
+    return (
+      place: chosen.place!,
+      confidence: confidence,
+      reason:
+          '${prev.place!.city}→${next.place!.city} 이동 중, '
+          '촬영시간이 가까운 ${chosen.place!.city}로 추정 '
+          '(${_gapLabel(nearestGap)} 차이)',
+    );
+  }
+
+  // 한쪽에만 GPS 사진이 있는 경우 (여행 시작 직전/종료 직후 등)
+  if (nearestGap > const Duration(hours: 72)) return null;
+  final chosen = (prev ?? next)!;
+  final confidence = nearestGap <= const Duration(hours: 12)
+      ? InferenceConfidence.high
+      : (nearestGap <= const Duration(hours: 48)
+            ? InferenceConfidence.medium
+            : InferenceConfidence.low);
+  return (
+    place: chosen.place!,
+    confidence: confidence,
+    reason:
+        '촬영시간이 가장 가까운 GPS 사진이 ${chosen.place!.city} '
+        '(${_gapLabel(nearestGap)} 차이)',
+  );
+}
+
+/// GPS 없는 사진 추정 분류 (우선순위):
+/// 0) 직접 고른 앨범 안이면 같은 앨범 GPS 사진 기준. 촬영시간이 앨범
+///    GPS 사진과 가까우면 앞뒤 시간 추정으로 도시까지 정하고, 촬영시간이
+///    수신일로 밀렸거나 없으면 앨범의 대표 나라/가장 가까운 사진으로 붙인다.
 ///    (한 나라가 대부분이고 기간이 한 여행 범위일 때만 — 카메라 앨범처럼
 ///    여러 나라·긴 기간이 섞이면 일괄 추정하지 않는다)
-/// 1) 촬영 날짜(파일명 날짜 포함)가 여행 기간에 속하면 그 여행으로 추정
+/// 1) 촬영시간 앞뒤 GPS 사진 추정 (_inferByTime)
 /// 2) 파일명 도시명
-/// 3) 촬영시간이 가까운 GPS 사진 (72시간 이내)
 void computeRecommendations(List<PhotoItem> photos) {
   // 0) 앨범 단위 추정: 앨범을 직접 골랐다는 건 같은 여행이라는 뜻이다.
-  //    촬영시간이 수신일로 밀렸거나 없어도 앨범 안 GPS 사진 기준으로 붙인다.
   final byAlbum = <String, List<PhotoItem>>{};
   for (final p in photos) {
     if (p.albumId != null) byAlbum.putIfAbsent(p.albumId!, () => []).add(p);
@@ -674,79 +780,50 @@ void computeRecommendations(List<PhotoItem> photos) {
         .toList();
     for (final p in albumPhotos) {
       if (p.place != null) continue;
-      var nearest = dominantGps.first;
-      if (p.takenAt != null) {
-        var nearestDiff = nearest.takenAt!.difference(p.takenAt!).abs();
-        for (final g in dominantGps) {
-          final d = g.takenAt!.difference(p.takenAt!).abs();
-          if (d < nearestDiff) {
-            nearestDiff = d;
-            nearest = g;
+      // 촬영시간이 믿을 만하면 앨범 안 GPS 사진 앞뒤로 도시까지 정한다.
+      final byTime = p.takenAt == null
+          ? null
+          : _inferByTime(p.takenAt!, dominantGps);
+      if (byTime != null) {
+        p.recommended = byTime.place;
+        p.inferenceConfidence = byTime.confidence;
+        p.recommendReason = '같은 앨범 · ${byTime.reason}';
+      } else {
+        // 촬영시간이 수신일로 밀렸거나 없는 경우: 앨범 대표 나라의
+        // 시간상 가장 가까운(없으면 첫) GPS 사진으로 붙인다.
+        var nearest = dominantGps.first;
+        if (p.takenAt != null) {
+          var nearestDiff = nearest.takenAt!.difference(p.takenAt!).abs();
+          for (final g in dominantGps) {
+            final d = g.takenAt!.difference(p.takenAt!).abs();
+            if (d < nearestDiff) {
+              nearestDiff = d;
+              nearest = g;
+            }
           }
         }
+        p.recommended = nearest.place;
+        p.inferenceConfidence = InferenceConfidence.medium;
+        p.recommendReason = '같은 앨범의 GPS 사진과 같은 여행으로 추정';
       }
-      p.recommended = nearest.place;
       p.recommendedFromAlbum = true;
-      p.recommendReason = '같은 앨범의 GPS 사진과 같은 여행으로 추정';
     }
   });
+
   final withGps =
       photos
           .where((p) => p.hasGps && p.place != null && p.takenAt != null)
           .toList()
         ..sort((a, b) => a.takenAt!.compareTo(b.takenAt!));
-  // 여행 구간: 날짜 간격 21일 초과면 다른 여행, 여행 안에서는 나라가
-  // 바뀌는 지점에서 구간을 나눈다.
-  final segments = <List<PhotoItem>>[];
-  for (final g in withGps) {
-    if (segments.isEmpty ||
-        g.takenAt!.difference(segments.last.last.takenAt!).inDays > 21 ||
-        g.place!.country != segments.last.last.place!.country) {
-      segments.add([g]);
-    } else {
-      segments.last.add(g);
-    }
-  }
-  DateTime dayOf(DateTime d) => DateTime(d.year, d.month, d.day);
   for (final p in photos) {
     if (p.place != null || p.recommendedFromAlbum) continue;
-    // 1) 여행 기간 추정: 구간 시작~종료일 안에 들거나, 앞뒤 2일 이내
-    //    (카톡 등으로 주고받으며 날짜가 조금 밀린 경우)인 가장 가까운 구간
-    if (p.takenAt != null && segments.isNotEmpty) {
-      final day = dayOf(p.takenAt!);
-      List<PhotoItem>? bestSeg;
-      var bestDist = 1 << 30;
-      var ambiguous = false;
-      for (final seg in segments) {
-        final start = dayOf(seg.first.takenAt!);
-        final end = dayOf(seg.last.takenAt!);
-        final dist = day.isBefore(start)
-            ? start.difference(day).inDays
-            : (day.isAfter(end) ? day.difference(end).inDays : 0);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestSeg = seg;
-          ambiguous = false;
-        } else if (dist == bestDist &&
-            seg.first.place!.country != bestSeg!.first.place!.country) {
-          ambiguous = true;
-        }
-      }
-      if (bestSeg != null && bestDist <= 2 && !ambiguous) {
-        // 구간 안에서 촬영시간이 가장 가까운 사진의 도시로 추정
-        var nearest = bestSeg.first;
-        var nearestDiff = nearest.takenAt!.difference(p.takenAt!).abs();
-        for (final g in bestSeg) {
-          final d = g.takenAt!.difference(p.takenAt!).abs();
-          if (d < nearestDiff) {
-            nearestDiff = d;
-            nearest = g;
-          }
-        }
-        p.recommended = nearest.place;
-        p.recommendReason = bestDist == 0
-            ? '촬영 날짜가 여행 기간에 속함'
-            : '촬영 날짜가 여행 기간과 $bestDist일 차이';
+    // 1) 촬영시간 앞뒤 GPS 사진 추정
+    if (p.takenAt != null && withGps.isNotEmpty) {
+      final byTime = _inferByTime(p.takenAt!, withGps);
+      if (byTime != null) {
+        p.recommended = byTime.place;
+        p.inferenceConfidence = byTime.confidence;
+        p.recommendReason = byTime.reason;
         continue;
       }
     }
@@ -754,25 +831,9 @@ void computeRecommendations(List<PhotoItem> photos) {
     for (final c in kCities) {
       if (p.name.contains(c.city)) {
         p.recommended = c;
+        p.inferenceConfidence = InferenceConfidence.medium;
         p.recommendReason = '파일명에 "${c.city}"';
         break;
-      }
-    }
-    if (p.recommended != null) continue;
-    // 3) 촬영시간이 가까운 GPS 사진
-    if (p.takenAt != null && withGps.isNotEmpty) {
-      PhotoItem? best;
-      Duration? bestDiff;
-      for (final g in withGps) {
-        final diff = g.takenAt!.difference(p.takenAt!).abs();
-        if (bestDiff == null || diff < bestDiff) {
-          bestDiff = diff;
-          best = g;
-        }
-      }
-      if (best != null && bestDiff != null && bestDiff.inHours <= 72) {
-        p.recommended = best.place;
-        p.recommendReason = '촬영시간이 가까운 사진 (${bestDiff.inHours}시간 차이)';
       }
     }
   }
@@ -1320,7 +1381,7 @@ class _HomePageState extends State<HomePage> {
   AppMode _appMode = AppMode.view;
   String? _selectedCountry; // 폴더명 언어 표기
   String? _selectedCityKey; // '나라(한국어)/도시(한국어)'
-  int _viewTab = 0; // 0 지도 앨범 1 폴더 미리보기 2 나라 스탬프 3 사진 목록
+  int _viewTab = 0; // 0 지도 앨범 1 폴더 미리보기 2 나라 스탬프
   String? _folderOpenKey; // 폴더 미리보기에서 펼쳐 사진 목록을 보는 폴더
   String _sortMode = 'date'; // date / country / city
   double _focusZoom = 5;
@@ -2959,6 +3020,8 @@ class _HomePageState extends State<HomePage> {
         photo.place = chosen;
         photo.inferredPlace = false;
         photo.recommended = null;
+        photo.inferenceConfidence = null;
+        photo.recommendReason = null;
         _assignTrips(_photos);
       });
       _toast(
@@ -4604,7 +4667,7 @@ class _HomePageState extends State<HomePage> {
     ];
   }
 
-  /// 뷰모드 (MVP 스크린샷 구성): 나라 칩 + 정렬 + 탭(지도 앨범/폴더 미리보기/나라 스탬프/사진 목록)
+  /// 뷰모드 (MVP 스크린샷 구성): 나라 칩 + 정렬 + 탭(지도 앨범/폴더 미리보기/나라 스탬프)
   List<Widget> _viewModeBody(
     Map<String, Map<String, Map<String, List<PhotoItem>>>> grouped,
     List<String> countries,
@@ -5611,12 +5674,7 @@ class _HomePageState extends State<HomePage> {
       );
     }
 
-    final tabs = [
-      _s.mapAlbum,
-      _s.folderPreview,
-      _s.countryStamps,
-      _s.photoList,
-    ];
+    final tabs = [_s.mapAlbum, _s.folderPreview, _s.countryStamps];
 
     return [
       Wrap(
@@ -5684,7 +5742,6 @@ class _HomePageState extends State<HomePage> {
       switch (_viewTab) {
         1 => folderTab(),
         2 => stampTab(),
-        3 => photoCardGrid(filtered),
         _ => mapTab(),
       },
       const SizedBox(height: 20),
@@ -5882,12 +5939,7 @@ class _HomePageState extends State<HomePage> {
 
   /// 넓은 화면(태블릿/폴드/듀오) 상단 헤더: 로고 + 가운데 탭 + 우상단 캡슐
   PreferredSizeWidget _wideHeader() {
-    final tabs = [
-      _s.mapAlbum,
-      _s.folderPreview,
-      _s.countryStamps,
-      _s.photoList,
-    ];
+    final tabs = [_s.mapAlbum, _s.folderPreview, _s.countryStamps];
     return PreferredSize(
       preferredSize: const Size.fromHeight(68),
       child: Container(
@@ -6813,7 +6865,7 @@ class _PhotoTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = photo.place != null
-        ? '${photo.inferredPlace ? '${strings.inferred} · ' : ''}${flagEmoji(photo.place!.country)} ${cityNameIn(photo.place!.city, folderLangCode)}'
+        ? '${photo.inferredPlace ? '${photo.inferenceConfidence == InferenceConfidence.low ? strings.inferredLow : strings.inferred} · ' : ''}${flagEmoji(photo.place!.country)} ${cityNameIn(photo.place!.city, folderLangCode)}'
         : photo.recommended != null
         ? '${strings.recommended}: ${cityNameIn(photo.recommended!.city, folderLangCode)}'
         : strings.noLocation;

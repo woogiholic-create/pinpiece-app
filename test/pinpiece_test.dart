@@ -172,6 +172,101 @@ void main() {
     });
   });
 
+  group('촬영시간 앞뒤 GPS 추정 강화', () {
+    PhotoItem noGps(String name, DateTime taken, {String? albumId}) =>
+        PhotoItem(
+          path: '/tmp/$name',
+          name: name,
+          takenAt: taken,
+          albumId: albumId,
+        );
+    // 도쿄 35.68,139.69 / 오사카 34.69,135.50
+    test('앞뒤 같은 도시 사이 사진은 그 도시로 확정 (높음)', () {
+      final items = [
+        gps('a.jpg', 35.68, 139.69, DateTime(2026, 6, 1, 9)),
+        gps('b.jpg', 35.68, 139.69, DateTime(2026, 6, 1, 18)),
+        noGps('x.jpg', DateTime(2026, 6, 1, 13)),
+      ];
+      computeRecommendations(items);
+      expect(items.last.recommended!.city, '도쿄');
+      expect(items.last.inferenceConfidence, InferenceConfidence.high);
+      expect(items.last.recommendReason, contains('앞뒤 GPS 사진이 모두 도쿄'));
+    });
+
+    test('도시 이동 중에는 시간상 가까운 쪽 도시', () {
+      final items = [
+        gps('a.jpg', 35.68, 139.69, DateTime(2026, 6, 1, 9)), // 도쿄
+        gps('b.jpg', 34.69, 135.50, DateTime(2026, 6, 1, 21)), // 오사카
+        noGps('near-osaka.jpg', DateTime(2026, 6, 1, 18)),
+        noGps('near-tokyo.jpg', DateTime(2026, 6, 1, 10, 30)),
+      ];
+      computeRecommendations(items);
+      expect(items[2].recommended!.city, '오사카');
+      expect(items[3].recommended!.city, '도쿄');
+      expect(items[2].recommendReason, contains('이동 중'));
+    });
+
+    test('이동 중 거의 같은 거리면 추정 안 함', () {
+      final items = [
+        gps('a.jpg', 35.68, 139.69, DateTime(2026, 6, 1, 9)),
+        gps('b.jpg', 34.69, 135.50, DateTime(2026, 6, 2, 9)),
+        noGps('mid.jpg', DateTime(2026, 6, 1, 21)),
+      ];
+      computeRecommendations(items);
+      expect(items.last.recommended, isNull);
+    });
+
+    test('간격이 크면 제외, 48~72시간은 신뢰도 낮음', () {
+      final items = [
+        gps('a.jpg', 35.68, 139.69, DateTime(2026, 6, 1, 9)),
+        noGps('low.jpg', DateTime(2026, 6, 3, 21)), // 60시간 뒤
+        noGps('far.jpg', DateTime(2026, 6, 20, 9)), // 19일 뒤
+      ];
+      computeRecommendations(items);
+      expect(items[1].recommended!.city, '도쿄');
+      expect(items[1].inferenceConfidence, InferenceConfidence.low);
+      expect(items[2].recommended, isNull);
+    });
+
+    test('같은 도시라도 앞뒤 간격이 너무 크면 사이 사진 제외', () {
+      final items = [
+        gps('a.jpg', 35.68, 139.69, DateTime(2026, 6, 1, 9)),
+        gps('b.jpg', 35.68, 139.69, DateTime(2026, 7, 1, 9)),
+        noGps('mid.jpg', DateTime(2026, 6, 16, 9)),
+        // 여행 중 GPS가 띄엄띄엄한 경우는 같은 도시로 추정 (낮음)
+        gps('c.jpg', 34.69, 135.50, DateTime(2026, 8, 1, 9)),
+        gps('d.jpg', 34.69, 135.50, DateTime(2026, 8, 9, 9)),
+        noGps('sparse.jpg', DateTime(2026, 8, 5, 9)),
+      ];
+      computeRecommendations(items);
+      expect(items[2].recommended, isNull);
+      expect(items[5].recommended!.city, '오사카');
+      expect(items[5].inferenceConfidence, InferenceConfidence.low);
+    });
+
+    test('앨범 안 여러 도시는 촬영시간으로 도시까지 정함', () {
+      // 퀸스타운 -45.03,168.66 / 와나카 -44.70,169.13 (같은 나라)
+      final items = [
+        gps('a.jpg', -45.03, 168.66, DateTime(2026, 11, 30, 9), albumId: 'nz'),
+        gps('b.jpg', -44.70, 169.13, DateTime(2026, 12, 1, 9), albumId: 'nz'),
+        noGps('x.jpg', DateTime(2026, 12, 1, 7), albumId: 'nz'),
+      ];
+      computeRecommendations(items);
+      expect(items.last.recommendedFromAlbum, isTrue);
+      expect(items.last.recommended!.city, '와나카');
+    });
+
+    test('시간 추정이 안 되면 파일명 도시명으로 폴백', () {
+      final items = [
+        gps('a.jpg', 35.68, 139.69, DateTime(2026, 6, 1, 9)),
+        noGps('오사카 성.jpg', DateTime(2020, 1, 1)),
+      ];
+      computeRecommendations(items);
+      expect(items.last.recommended!.city, '오사카');
+      expect(items.last.inferenceConfidence, InferenceConfidence.medium);
+    });
+  });
+
   group('정리 제외 사유', () {
     test('위치 없음/국내/기간 밖/정상', () {
       final noGps = PhotoItem(path: '/tmp/x.jpg', name: 'x.jpg');
@@ -283,7 +378,7 @@ void main() {
       expect(find.text('지도 앨범'), findsWidgets);
       expect(find.text('폴더 미리보기'), findsWidgets);
       expect(find.text('나라 스탬프'), findsWidgets);
-      expect(find.text('사진 목록'), findsWidgets);
+      expect(find.text('사진 목록'), findsNothing);
       // 폰 하단 바 라벨은 없어야 함
       expect(find.text('홈'), findsNothing);
       expect(tester.takeException(), isNull);

@@ -59,6 +59,8 @@ class AppStrings {
   String get applyRecommendation =>
       _t({'ko': '추천 위치 적용', 'en': 'Apply suggestion', 'ja': 'おすすめを適用'});
   String get inferred => _t({'ko': '추정', 'en': 'Inferred', 'ja': '推定'});
+  String get inferredLow =>
+      _t({'ko': '추정 낮음', 'en': 'Inferred (low)', 'ja': '推定（低）'});
   String get inferredModeTitle => _t({
     'ko': 'GPS 없는 사진 추정 분류',
     'en': 'Infer place for photos without GPS',
@@ -75,10 +77,10 @@ class AppStrings {
   });
   String get inferredAskBody => _t({
     'ko':
-        '촬영 날짜가 여행 기간에 속하는 사진을 그 여행 폴더로 추정해 넣어요. 미리보기에서 "추정"으로 표시되고, 사진마다 바꿀 수 있어요.',
+        '촬영시간 앞뒤 GPS 사진의 위치로 추정해 넣어요. 미리보기에서 "추정"으로 표시되고(간격이 크면 "추정 낮음"), 사진마다 바꿀 수 있어요.',
     'en':
-        'Photos taken during a trip are placed in that trip folder. They are marked "Inferred" in the preview and can be changed per photo.',
-    'ja': '旅行期間中に撮影された写真をその旅行フォルダへ推定で入れます。プレビューで「推定」と表示され、写真ごとに変更できます。',
+        'Places are inferred from the nearest GPS photos by capture time. They are marked "Inferred" (or "Inferred (low)") in the preview and can be changed per photo.',
+    'ja': '撮影時刻の前後のGPS写真の場所から推定します。プレビューで「推定」と表示され、写真ごとに変更できます。',
   });
   String get inferredApplyOnce =>
       _t({'ko': '이번만 적용', 'en': 'Apply this time', 'ja': '今回だけ適用'});
