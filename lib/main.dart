@@ -3874,6 +3874,47 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _s.storageLocation,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _destChoice == DestChoice.pickedFolder &&
+                            _destTreeUri != null
+                        ? '${_destTreeName ?? _s.pickedFolder} / ${_fs.rootFolder}'
+                        : '${_s.appFolder} (${_fs.rootFolder})',
+                    style: TextStyle(fontSize: 13, color: kMuted),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          await _pickDestFolder();
+                          if (ctx.mounted) setSheet(() {});
+                        },
+                        icon: const Icon(Icons.folder_open_outlined, size: 18),
+                        label: Text(_s.pickFolderAgain),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _destChoice == DestChoice.appFolder
+                            ? null
+                            : () {
+                                setState(
+                                  () => _destChoice = DestChoice.appFolder,
+                                );
+                                setSheet(() {});
+                                _saveSettings();
+                              },
+                        icon: const Icon(Icons.home_outlined, size: 18),
+                        label: Text(_s.useAppFolder),
+                      ),
+                    ],
+                  ),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: const Icon(
@@ -3948,7 +3989,7 @@ class _HomePageState extends State<HomePage> {
                       Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          'PinPiece 0.5.11\n'
+                          'PinPiece 0.5.14\n'
                           'organized=$_organizedCount lifetime=$_lifetimeOwned\n'
                           '${_logs.isEmpty ? '(로그 없음)' : _logs.reversed.take(30).join('\n')}',
                           style: TextStyle(fontSize: 11, color: kMuted),

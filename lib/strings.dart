@@ -201,7 +201,14 @@ class AppStrings {
       _t({'ko': '이대로 정리할까요?', 'en': 'Organize like this?'});
   String get organizeConfirm => _t({'ko': '이대로 정리', 'en': 'Organize'});
   String get appFolder => _t({'ko': '앱 폴더', 'en': 'App folder'});
-  String get pickedFolder => _t({'ko': '지정 폴더', 'en': 'Chosen folder'});
+  String get pickedFolder =>
+      _t({'ko': '지정 폴더', 'en': 'Chosen folder', 'ja': '指定フォルダ'});
+  String get storageLocation =>
+      _t({'ko': '사진 저장 위치', 'en': 'Photo storage location', 'ja': '写真の保存場所'});
+  String get pickFolderAgain =>
+      _t({'ko': '폴더 다시 고르기', 'en': 'Choose folder again', 'ja': 'フォルダを選び直す'});
+  String get useAppFolder =>
+      _t({'ko': '앱 폴더로 되돌리기', 'en': 'Use app folder', 'ja': 'アプリフォルダに戻す'});
   String get doneTitle => _t({'ko': '정리 완료', 'en': 'Done'});
   String get resultTitle => _t({'ko': '정리 결과', 'en': 'Result'});
   String doneBody(int done, int failed) => _t({
