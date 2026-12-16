@@ -2,8 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:travel_photo/main.dart';
 
-PhotoItem gps(String name, double lat, double lng, DateTime taken,
-    {bool isVideo = false, String? albumId}) {
+PhotoItem gps(
+  String name,
+  double lat,
+  double lng,
+  DateTime taken, {
+  bool isVideo = false,
+  String? albumId,
+}) {
   final near = nearestCity(lat, lng);
   return PhotoItem(
     path: '/tmp/$name',
@@ -37,10 +43,14 @@ void main() {
 
   group('파일명 날짜 (카톡식 포함)', () {
     test('여러 형식', () {
-      expect(dateFromFilename('IMG_20261127_101530.jpg'),
-          DateTime(2026, 11, 27));
-      expect(dateFromFilename('KakaoTalk_20261127_101530.jpg'),
-          DateTime(2026, 11, 27));
+      expect(
+        dateFromFilename('IMG_20261127_101530.jpg'),
+        DateTime(2026, 11, 27),
+      );
+      expect(
+        dateFromFilename('KakaoTalk_20261127_101530.jpg'),
+        DateTime(2026, 11, 27),
+      );
       expect(dateFromFilename('2026-11-27 photo.jpg'), DateTime(2026, 11, 27));
       expect(dateFromFilename('photo.jpg'), isNull);
       expect(dateFromFilename('IMG_20261340.jpg'), isNull);
@@ -63,22 +73,26 @@ void main() {
     List<PhotoItem> berlinAlbum() {
       final items = <PhotoItem>[];
       for (var i = 0; i < 34; i++) {
-        items.add(gps(
-          '202610${26 + i % 4}_0702${(10 + i).toString().padLeft(2, '0')}.jpg',
-          52.52,
-          13.405,
-          DateTime(2026, 10, 26 + i % 4, 7 + i % 12),
-          albumId: 'berlin',
-        ));
+        items.add(
+          gps(
+            '202610${26 + i % 4}_0702${(10 + i).toString().padLeft(2, '0')}.jpg',
+            52.52,
+            13.405,
+            DateTime(2026, 10, 26 + i % 4, 7 + i % 12),
+            albumId: 'berlin',
+          ),
+        );
       }
       for (var i = 0; i < 78; i++) {
-        items.add(PhotoItem(
-          path: '/tmp/${1793017967079 + i * 100000}.jpg',
-          name: '${1793017967079 + i * 100000}.jpg',
-          // 절반은 촬영시간이 수신일(12월)로 밀림, 절반은 없음
-          takenAt: i.isEven ? DateTime(2026, 12, 10) : null,
-          albumId: 'berlin',
-        ));
+        items.add(
+          PhotoItem(
+            path: '/tmp/${1793017967079 + i * 100000}.jpg',
+            name: '${1793017967079 + i * 100000}.jpg',
+            // 절반은 촬영시간이 수신일(12월)로 밀림, 절반은 없음
+            takenAt: i.isEven ? DateTime(2026, 12, 10) : null,
+            albumId: 'berlin',
+          ),
+        );
       }
       return items;
     }
@@ -113,12 +127,9 @@ void main() {
 
     test('여러 나라·긴 기간 섞인 앨범은 일괄 추정 안 함', () {
       final items = [
-        gps('a.jpg', 52.52, 13.405, DateTime(2026, 10, 26),
-            albumId: 'camera'),
-        gps('b.jpg', 37.53, 126.93, DateTime(2026, 5, 10),
-            albumId: 'camera'),
-        gps('c.jpg', -45.03, 168.66, DateTime(2026, 11, 30),
-            albumId: 'camera'),
+        gps('a.jpg', 52.52, 13.405, DateTime(2026, 10, 26), albumId: 'camera'),
+        gps('b.jpg', 37.53, 126.93, DateTime(2026, 5, 10), albumId: 'camera'),
+        gps('c.jpg', -45.03, 168.66, DateTime(2026, 11, 30), albumId: 'camera'),
         PhotoItem(
           path: '/tmp/1793017967079.jpg',
           name: '1793017967079.jpg',
@@ -177,8 +188,7 @@ void main() {
         excludedReason(seoul, inPeriod: true, includeDomestic: true),
         isNull,
       );
-      final overseas =
-          gps('q.jpg', -45.03, 168.66, DateTime(2026, 11, 30));
+      final overseas = gps('q.jpg', -45.03, 168.66, DateTime(2026, 11, 30));
       expect(
         excludedReason(overseas, inPeriod: false, includeDomestic: false),
         contains('기간 밖'),
@@ -187,12 +197,15 @@ void main() {
         excludedReason(overseas, inPeriod: true, includeDomestic: false),
         isNull,
       );
-      final overseasVideo = gps('v.mp4', -45.03, 168.66,
-          DateTime(2026, 11, 30),
-          isVideo: true);
+      final overseasVideo = gps(
+        'v.mp4',
+        -45.03,
+        168.66,
+        DateTime(2026, 11, 30),
+        isVideo: true,
+      );
       expect(
-        excludedReason(overseasVideo,
-            inPeriod: true, includeDomestic: false),
+        excludedReason(overseasVideo, inPeriod: true, includeDomestic: false),
         isNull,
       );
     });
@@ -215,6 +228,49 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+  });
+
+  group('대표 썸네일 선택 (지도 핀·스탬프 공통)', () {
+    PhotoItem item(String name, {bool isVideo = false, String uri = ''}) =>
+        PhotoItem(
+          path: uri.isEmpty ? '/tmp/$name' : '',
+          uri: uri,
+          name: name,
+          isVideo: isVideo,
+        );
+    String keyOf(PhotoItem p) =>
+        p.uri.isNotEmpty ? p.uri : (p.path.isNotEmpty ? p.path : p.name);
+
+    test('대표 지정 사진이 목록에 있으면 그 사진', () {
+      final a = item('a.jpg');
+      final b = item('b.jpg', uri: 'content://media/2');
+      final picked = representativePhotoOf(
+        [a, b],
+        {'일본': 'content://media/2'},
+        keyOf,
+      );
+      expect(picked, same(b));
+    });
+
+    test('대표 지정이 다른 도시 사진이면 이 도시 첫 사진', () {
+      final tokyo = item('tokyo.jpg');
+      final picked = representativePhotoOf(
+        [tokyo],
+        {'미국': '/tmp/lasvegas.jpg'},
+        keyOf,
+      );
+      expect(picked, same(tokyo));
+    });
+
+    test('지정 없으면 영상보다 사진 우선, 표시 불가면 null', () {
+      final v = item('v.mp4', isVideo: true);
+      final p = item('p.jpg');
+      expect(representativePhotoOf([v, p], {}, keyOf), same(p));
+      expect(representativePhotoOf([v], {}, keyOf), same(v));
+      final hidden = PhotoItem(path: '', name: 'x.jpg');
+      expect(representativePhotoOf([hidden], {}, keyOf), isNull);
+      expect(representativePhotoOf([], {}, keyOf), isNull);
+    });
   });
 
   group('넓은 화면 목업 구성', () {

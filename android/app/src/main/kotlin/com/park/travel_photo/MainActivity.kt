@@ -22,6 +22,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 /**
@@ -931,13 +932,22 @@ class MainActivity : FlutterActivity() {
      */
     private fun thumbnail(uri: Uri?, path: String?, size: Int): String? {
         val target = size.coerceIn(160, 2560)
-        val dir = File(cacheDir, "thumbs_v2").apply { mkdirs() }
+        // v3: 이전 캐시(작은 시스템 썸네일이 큰 단계로 저장됐을 수 있음) 무효화.
+        // 키는 32비트 hashCode 충돌로 다른 사진 썸네일을 재사용하지 않게 SHA-256.
+        val dir = File(cacheDir, "thumbs_v3").apply { mkdirs() }
         val key = (uri?.toString() ?: path ?: return null)
-        val file = File(dir, key.hashCode().toString() + "_" + target + ".jpg")
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(key.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+            .take(32)
+        val file = File(dir, digest + "_" + target + ".jpg")
         if (file.exists() && file.length() > 0) return file.absolutePath
         var bmp: Bitmap? = null
         val isVideo = isVideoSource(uri, path)
-        if (uri != null && Build.VERSION.SDK_INT >= 29) {
+        // 큰 단계(그리드 이상)는 시스템 썸네일을 쓰지 않는다. loadThumbnail은
+        // 요청 크기를 채워도 내부적으로 작은 썸네일을 늘린 저화질일 수 있어
+        // 큰 카드에서 흐리게 보인다. 원본을 직접 디코딩한다.
+        if (uri != null && Build.VERSION.SDK_INT >= 29 && (isVideo || target <= 640)) {
             try {
                 val thumb = contentResolver.loadThumbnail(uri, Size(target, target), null)
                 // SAF 문서 URI는 요청 크기와 무관하게 작은 내장 썸네일(160~320px)이
@@ -1007,6 +1017,14 @@ class MainActivity : FlutterActivity() {
                 bmp = BitmapFactory.decodeFile(
                     path, BitmapFactory.Options().apply { inSampleSize = sample }
                 )
+            } catch (_: Exception) {
+            }
+        }
+        if (bmp == null && uri != null && Build.VERSION.SDK_INT >= 29) {
+            // 원본 디코딩 실패(HEIC 등) 시 마지막 수단으로 시스템 썸네일 사용.
+            // null을 반환하면 작은 기본 썸네일이 큰 카드에 늘어나 보인다.
+            try {
+                bmp = contentResolver.loadThumbnail(uri, Size(target, target), null)
             } catch (_: Exception) {
             }
         }

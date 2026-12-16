@@ -386,6 +386,29 @@ class PhotoItem {
       place == null ? fs.noGpsPhotos : cityNameIn(place!.city, lang);
 }
 
+/// 대표 썸네일 선택: 사용자가 대표 사진으로 지정한 사진이 목록 안에 있으면
+/// 그 사진을, 없으면 표시 가능한 첫 사진(영상보다 사진 우선)을 고른다.
+/// 지도 핀·나라 스탬프가 같은 대표 사진을 쓰도록 공통으로 쓴다.
+PhotoItem? representativePhotoOf(
+  List<PhotoItem> photos,
+  Map<String, String> covers,
+  String Function(PhotoItem) coverKeyOf,
+) {
+  bool displayable(PhotoItem p) =>
+      p.thumbPath != null || p.path.isNotEmpty || p.uri.isNotEmpty;
+  final coverKeys = covers.values.toSet();
+  for (final p in photos) {
+    if (displayable(p) && coverKeys.contains(coverKeyOf(p))) return p;
+  }
+  for (final p in photos) {
+    if (displayable(p) && !p.isVideo) return p;
+  }
+  for (final p in photos) {
+    if (displayable(p)) return p;
+  }
+  return null;
+}
+
 bool isVideoName(String name) {
   final lower = name.toLowerCase();
   return const [
@@ -1298,6 +1321,7 @@ class _HomePageState extends State<HomePage> {
   String? _selectedCountry; // 폴더명 언어 표기
   String? _selectedCityKey; // '나라(한국어)/도시(한국어)'
   int _viewTab = 0; // 0 지도 앨범 1 폴더 미리보기 2 나라 스탬프 3 사진 목록
+  String? _folderOpenKey; // 폴더 미리보기에서 펼쳐 사진 목록을 보는 폴더
   String _sortMode = 'date'; // date / country / city
   double _focusZoom = 5;
   double? _focusLat;
@@ -4746,12 +4770,12 @@ class _HomePageState extends State<HomePage> {
     }
 
     // 사진 목록 카드 (2열, 큰 썸네일+도시 칩+파일명+날짜+GPS 배지)
-    Widget photoCardGrid(List<PhotoItem> photos) {
+    Widget photoCardGrid(List<PhotoItem> photos, {int? columns}) {
       return GridView.builder(
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: wide ? 3 : 2,
+          crossAxisCount: columns ?? (wide ? 3 : 2),
           crossAxisSpacing: 12,
           mainAxisSpacing: 12,
           childAspectRatio: 0.78,
@@ -4867,43 +4891,64 @@ class _HomePageState extends State<HomePage> {
     ];
 
     Widget mapTab() {
-      final bubbleEntry = _selectedCityKey != null
-          ? cityMap[_selectedCityKey]
-          : (cityEntries.isEmpty ? null : cityEntries.first.value);
-      final bubblePhoto = bubbleEntry
-          ?.where((p) => p.thumbPath != null || p.path.isNotEmpty)
-          .firstOrNull;
+      // 모든 도시 핀에 대표 사진 말풍선 표시 (선택한 도시는 조금 크게).
+      // 대표 사진으로 지정한 사진이 그 도시에 있으면 그 사진을 쓴다.
+      final bubbles =
+          <
+            ({
+              double lat,
+              double lng,
+              double width,
+              double height,
+              Widget child,
+            })
+          >[];
+      for (final e in cityEntries) {
+        final photo = representativePhotoOf(e.value, _covers, _coverKeyOf);
+        if (photo == null) continue;
+        final selected = _selectedCityKey == e.key;
+        final size = selected ? 88.0 : 72.0;
+        bubbles.add((
+          lat: e.value.first.place!.lat,
+          lng: e.value.first.place!.lng,
+          width: size,
+          height: size + 10,
+          child: GestureDetector(
+            onTap: () => selectCity(e.key),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: size,
+                  height: size,
+                  padding: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: selected ? kTeal : kBorder,
+                      width: selected ? 2 : 1,
+                    ),
+                    boxShadow: const [
+                      BoxShadow(color: Colors.black26, blurRadius: 8),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: _thumbOf(photo, targetPx: 900),
+                  ),
+                ),
+                CustomPaint(
+                  size: const Size(18, 10),
+                  painter: _BubbleTailPainter(),
+                ),
+              ],
+            ),
+          ),
+        ));
+      }
       final map = TileMap(
-        bubbleLat: bubbleEntry?.first.place?.lat,
-        bubbleLng: bubbleEntry?.first.place?.lng,
-        bubble: bubblePhoto == null
-            ? null
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 82,
-                    height: 82,
-                    padding: const EdgeInsets.all(5),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: kBorder),
-                      boxShadow: const [
-                        BoxShadow(color: Colors.black26, blurRadius: 8),
-                      ],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: _thumbOf(bubblePhoto, targetPx: 900),
-                    ),
-                  ),
-                  CustomPaint(
-                    size: const Size(18, 10),
-                    painter: _BubbleTailPainter(),
-                  ),
-                ],
-              ),
+        bubbles: bubbles,
         lang: _s.lang,
         pins: mapPins,
         focusLat: _focusLat,
@@ -5060,60 +5105,120 @@ class _HomePageState extends State<HomePage> {
                   if (!countryNames.contains(n)) countryNames.add(n);
                 }
                 final year = dates.isEmpty ? '' : '${dates.first.year} ';
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 10,
-                      children: [
-                        Text(
-                          '📁 $year${_s.tripTitle(countryNames.join(' · '))}',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 19,
+                // 폴더(여행/나라/도시)를 누르면 그 폴더 사진 목록을 펼친다
+                Widget folderRow({
+                  required String key,
+                  required double indent,
+                  required Widget label,
+                  required List<PhotoItem> photos,
+                }) {
+                  final open = _folderOpenKey == key;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () =>
+                            setState(() => _folderOpenKey = open ? null : key),
+                        child: Padding(
+                          padding: EdgeInsets.only(
+                            left: indent,
+                            top: 6,
+                            bottom: 6,
+                            right: 8,
                           ),
-                        ),
-                        if (dates.isNotEmpty)
-                          Text(
-                            '${fmt(dates.first)} ~ ${fmt(dates.last)} · ${_countLabel(trip.value)}',
-                            style: TextStyle(color: kMuted),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    for (final country in countryNames) ...[
-                      Padding(
-                        padding: const EdgeInsets.only(left: 28, bottom: 8),
-                        child: Text(
-                          '${_flagForDisplay(country)} $country',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 16,
+                          child: Row(
+                            children: [
+                              Icon(
+                                open ? Icons.expand_more : Icons.chevron_right,
+                                size: 20,
+                                color: kMuted,
+                              ),
+                              const SizedBox(width: 4),
+                              Flexible(child: label),
+                            ],
                           ),
                         ),
                       ),
+                      if (open) ...[
+                        const SizedBox(height: 6),
+                        Padding(
+                          padding: EdgeInsets.only(left: indent + 24),
+                          child: photoCardGrid(
+                            sortedPhotos(photos),
+                            columns: wide ? 3 : 2,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                    ],
+                  );
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    folderRow(
+                      key: 'trip:${trip.key}',
+                      indent: 0,
+                      photos: trip.value,
+                      label: Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 10,
+                        children: [
+                          Text(
+                            '📁 $year${_s.tripTitle(countryNames.join(' · '))}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 19,
+                            ),
+                          ),
+                          if (dates.isNotEmpty)
+                            Text(
+                              '${fmt(dates.first)} ~ ${fmt(dates.last)} · ${_countLabel(trip.value)}',
+                              style: TextStyle(color: kMuted),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    for (final country in countryNames) ...[
                       Builder(
                         builder: (_) {
-                          final cityCounts = <String, int>{};
-                          for (final p in trip.value.where(
-                            (p) =>
-                                countryNameIn(p.place!.country, _s.lang) ==
-                                country,
-                          )) {
+                          final countryPhotos = trip.value
+                              .where(
+                                (p) =>
+                                    countryNameIn(p.place!.country, _s.lang) ==
+                                    country,
+                              )
+                              .toList();
+                          final cityPhotos = <String, List<PhotoItem>>{};
+                          for (final p in countryPhotos) {
                             final city = cityNameIn(p.place!.city, _s.lang);
-                            cityCounts[city] = (cityCounts[city] ?? 0) + 1;
+                            cityPhotos.putIfAbsent(city, () => []).add(p);
                           }
                           return Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              for (final e in cityCounts.entries)
-                                Padding(
-                                  padding: const EdgeInsets.only(
-                                    left: 56,
-                                    bottom: 8,
+                              folderRow(
+                                key: 'country:${trip.key}/$country',
+                                indent: 28,
+                                photos: countryPhotos,
+                                label: Text(
+                                  '${_flagForDisplay(country)} $country · ${_countLabel(countryPhotos)}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 16,
                                   ),
-                                  child: Row(
+                                ),
+                              ),
+                              for (final e in cityPhotos.entries)
+                                folderRow(
+                                  key: 'city:${trip.key}/$country/${e.key}',
+                                  indent: 56,
+                                  photos: e.value,
+                                  label: Row(
+                                    mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Container(
                                         padding: const EdgeInsets.symmetric(
@@ -5128,14 +5233,14 @@ class _HomePageState extends State<HomePage> {
                                         ),
                                         child: Text(
                                           '📁 ${e.key}',
-                                          style: TextStyle(
+                                          style: const TextStyle(
                                             fontWeight: FontWeight.w600,
                                           ),
                                         ),
                                       ),
-                                      SizedBox(width: 10),
+                                      const SizedBox(width: 10),
                                       Text(
-                                        _s.countOnly(e.value),
+                                        _countLabel(e.value),
                                         style: TextStyle(color: kMuted),
                                       ),
                                     ],
@@ -5286,16 +5391,8 @@ class _HomePageState extends State<HomePage> {
             ? fmtDate(dates.first)
             : '${fmtDate(dates.first)} ~ ${fmtDate(dates.last)}';
         final flag = _flagForDisplay(c);
-        PhotoItem? stampPhoto;
-        for (final p in photos) {
-          if (_covers[c] == _coverKeyOf(p)) {
-            stampPhoto = p;
-            break;
-          }
-        }
-        stampPhoto ??= photos
-            .where((p) => p.thumbPath != null || p.path.isNotEmpty)
-            .firstOrNull;
+        // 나라 대표 사진 지정값 우선, 없으면 표시 가능한 첫 사진
+        final stampPhoto = representativePhotoOf(photos, _covers, _coverKeyOf);
         return GestureDetector(
           onTap: () {
             selectCountry(c);
@@ -5326,7 +5423,9 @@ class _HomePageState extends State<HomePage> {
                             alignment: Alignment.center,
                             child: stampPhoto != null
                                 ? SizedBox.expand(
-                                    child: _thumbOf(stampPhoto, targetPx: 1600),
+                                    // 태블릿 큰 카드(약 850dp×DPR)에서도
+                                    // 선명하게 전체화면 단계 해상도 사용
+                                    child: _thumbOf(stampPhoto, targetPx: 2048),
                                   )
                                 : Text(
                                     countryEmoji[c] ??
@@ -6481,6 +6580,8 @@ class _PhotoImage extends StatefulWidget {
 }
 
 class _PhotoImageState extends State<_PhotoImage> {
+  int _retries = 0;
+
   @override
   void initState() {
     super.initState();
@@ -6510,6 +6611,13 @@ class _PhotoImageState extends State<_PhotoImage> {
           if (path != null) {
             p.sizedThumbs[widget.targetPx] = path;
             if (mounted) setState(() {});
+          } else if (_retries < 2) {
+            // 고해상도 생성이 실패하면 작은 썸네일이 늘어난 채로 남으므로
+            // 잠시 뒤 다시 요청한다 (일시적 디코딩/IO 실패 대응).
+            _retries++;
+            Future<void>.delayed(const Duration(seconds: 2), () {
+              if (mounted) _ensure();
+            });
           }
         })
         .catchError((_) => null);
@@ -6536,6 +6644,8 @@ class _PhotoImageState extends State<_PhotoImage> {
       File(file),
       fit: widget.fit,
       cacheWidth: widget.targetPx,
+      // 기본값(low)은 큰 사진을 카드 크기로 줄일 때 계단·흐림이 생긴다
+      filterQuality: FilterQuality.high,
       gaplessPlayback: true,
       errorBuilder: (_, __, ___) => Container(color: p.sampleColor),
     );
@@ -6579,6 +6689,7 @@ class _AlbumCoverState extends State<_AlbumCover> {
       File(_path!),
       fit: BoxFit.cover,
       cacheWidth: 900,
+      filterQuality: FilterQuality.high,
       errorBuilder: (_, __, ___) => Container(color: kMint),
     );
   }

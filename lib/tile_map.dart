@@ -24,10 +24,12 @@ class TileMap extends StatefulWidget {
   final String lang; // ko/en/ja — 지도 라벨 언어
   final void Function(MapPin pin)? onPinTap;
 
-  /// 선택한 핀 위에 띄우는 사진 썸네일 말풍선 (목업 지도 앨범)
-  final Widget? bubble;
-  final double? bubbleLat;
-  final double? bubbleLng;
+  /// 모든 도시 핀 위에 띄우는 대표 사진 썸네일 말풍선 (목업 지도 앨범).
+  /// width는 말풍선 전체 너비(논리 픽셀)로, 핀 중심에 맞춰 정렬한다.
+  final List<
+    ({double lat, double lng, double width, double height, Widget child})
+  >
+  bubbles;
 
   const TileMap({
     super.key,
@@ -39,9 +41,7 @@ class TileMap extends StatefulWidget {
     this.lang = 'ko',
     this.offlineText = '지도를 불러오지 못했어요. 인터넷 연결을 확인해주세요.',
     this.onPinTap,
-    this.bubble,
-    this.bubbleLat,
-    this.bubbleLng,
+    this.bubbles = const [],
   });
 
   @override
@@ -54,7 +54,7 @@ class _TileMapState extends State<TileMap> {
   bool _loadTimedOut = false;
   Timer? _loadTimer;
   String? _styleJson;
-  Offset? _bubblePos;
+  List<Offset?> _bubblePos = const [];
 
   ({double lat, double lng, double zoom}) get _initialCamera {
     if (widget.focusLat != null && widget.focusLng != null) {
@@ -128,8 +128,7 @@ class _TileMapState extends State<TileMap> {
     if (!_samePins(old.pins, widget.pins) && _styleLoaded) {
       _drawPins();
     }
-    if (widget.bubbleLat != old.bubbleLat ||
-        widget.bubbleLng != old.bubbleLng) {
+    if (!_sameBubbles(old.bubbles, widget.bubbles)) {
       _updateBubble();
     }
   }
@@ -165,23 +164,45 @@ class _TileMapState extends State<TileMap> {
     _animateTo(pos.target.latitude, pos.target.longitude, pos.zoom + delta);
   }
 
+  bool _sameBubbles(
+    List<({double lat, double lng, double width, double height, Widget child})>
+    a,
+    List<({double lat, double lng, double width, double height, Widget child})>
+    b,
+  ) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].lat != b[i].lat ||
+          a[i].lng != b[i].lng ||
+          a[i].width != b[i].width) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   Future<void> _updateBubble() async {
     final c = _controller;
-    if (c == null || widget.bubbleLat == null || widget.bubbleLng == null) {
-      if (mounted && _bubblePos != null) setState(() => _bubblePos = null);
+    if (c == null || widget.bubbles.isEmpty) {
+      if (mounted && _bubblePos.isNotEmpty) {
+        setState(() => _bubblePos = const []);
+      }
       return;
     }
     try {
-      final pt = await c.toScreenLocation(
-        LatLng(widget.bubbleLat!, widget.bubbleLng!),
-      );
+      final pts = await Future.wait([
+        for (final b in widget.bubbles)
+          c.toScreenLocation(LatLng(b.lat, b.lng)),
+      ]);
       if (mounted) {
         // Android MapLibre는 물리 픽셀 좌표를 반환한다. Flutter 논리 픽셀로
         // 나누지 않으면 말풍선이 핀에서 멀리 어긋나 표시된다.
         final dpr = MediaQuery.of(context).devicePixelRatio;
         setState(
-          () =>
-              _bubblePos = Offset(pt.x.toDouble() / dpr, pt.y.toDouble() / dpr),
+          () => _bubblePos = [
+            for (final pt in pts)
+              Offset(pt.x.toDouble() / dpr, pt.y.toDouble() / dpr),
+          ],
         );
       }
     } catch (_) {}
@@ -277,12 +298,14 @@ class _TileMapState extends State<TileMap> {
                 _updateBubble();
               },
             ),
-            if (widget.bubble != null && _bubblePos != null)
-              Positioned(
-                left: _bubblePos!.dx - 41,
-                top: _bubblePos!.dy - 92 - 13,
-                child: IgnorePointer(child: widget.bubble!),
-              ),
+            for (var i = 0; i < widget.bubbles.length; i++)
+              if (i < _bubblePos.length && _bubblePos[i] != null)
+                Positioned(
+                  left: _bubblePos[i]!.dx - widget.bubbles[i].width / 2,
+                  // 말풍선 꼬리 끝이 파란 점(반지름 11) 바로 위에 닿게
+                  top: _bubblePos[i]!.dy - widget.bubbles[i].height - 13,
+                  child: widget.bubbles[i].child,
+                ),
             // +/- 버튼과 처음 위치로
             Positioned(
               right: 12,
