@@ -131,4 +131,42 @@ void main() {
       });
     }
   });
+
+  group('넓은 화면 목업 구성', () {
+    testWidgets('태블릿: 상단 가운데 탭 + 하단 바 없음', (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const TravelPhotoApp());
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('지도 앨범'), findsWidgets);
+      expect(find.text('폴더 미리보기'), findsWidgets);
+      expect(find.text('나라 스탬프'), findsWidgets);
+      expect(find.text('사진 목록'), findsWidgets);
+      // 폰 하단 바 라벨은 없어야 함
+      expect(find.text('홈'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('폴드 펼침(717)도 넓은 화면 탭', (tester) async {
+      tester.view.physicalSize = const Size(717, 512);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const TravelPhotoApp());
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('지도 앨범'), findsWidgets);
+      expect(find.text('홈'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('폰은 기존 하단 바', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const TravelPhotoApp());
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('홈'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }

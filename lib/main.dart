@@ -3582,7 +3582,7 @@ class _HomePageState extends State<HomePage> {
                       Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          'PinPiece 0.5.6\n'
+                          'PinPiece 0.5.7\n'
                           'organized=$_organizedCount lifetime=$_lifetimeOwned\n'
                           '${_logs.isEmpty ? '(로그 없음)' : _logs.reversed.take(30).join('\n')}',
                           style: TextStyle(fontSize: 11, color: kMuted),
@@ -4336,7 +4336,7 @@ class _HomePageState extends State<HomePage> {
       ];
     }
 
-    final wide = MediaQuery.sizeOf(context).width >= 840;
+    final wide = MediaQuery.sizeOf(context).width >= 700;
     final realCountries = countries.where((c) => c != _fs.noLocation).toList();
 
     List<PhotoItem> sortedPhotos(List<PhotoItem> list) {
@@ -4629,7 +4629,7 @@ class _HomePageState extends State<HomePage> {
         focusLat: _focusLat,
         focusLng: _focusLng,
         focusZoom: _focusZoom,
-        height: wide ? 520 : 400,
+        height: wide ? 640 : 400,
         offlineText: _s.mapOffline,
         onPinTap: (pin) {
           final e = cityEntries
@@ -4698,12 +4698,29 @@ class _HomePageState extends State<HomePage> {
         ],
       );
       if (wide) {
+        // 목업 구성: 왼쪽 지도에 기록된 앨범 목록, 오른쪽 지도
         return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(flex: 5, child: map),
+            Expanded(
+              flex: 4,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _s.lang == 'ko' ? '지도에 기록된 앨범' : 'Albums on the map',
+                    style: const TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  right,
+                ],
+              ),
+            ),
             const SizedBox(width: 20),
-            Expanded(flex: 5, child: right),
+            Expanded(flex: 6, child: map),
           ],
         );
       }
@@ -5147,17 +5164,35 @@ class _HomePageState extends State<HomePage> {
       }
 
       if (wide) {
-        return GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            crossAxisSpacing: 16,
-            mainAxisSpacing: 0,
-            childAspectRatio: 0.78,
-          ),
-          itemCount: shown.length,
-          itemBuilder: (_, i) => stampCard(i),
+        // 목업 구성: 왼쪽 큰 나라 스탬프, 오른쪽 폴더 미리보기
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              flex: 5,
+              child: Column(
+                children: [for (var i = 0; i < shown.length; i++) stampCard(i)],
+              ),
+            ),
+            const SizedBox(width: 24),
+            Expanded(
+              flex: 6,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _s.folderPreview,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  folderTab(),
+                ],
+              ),
+            ),
+          ],
         );
       }
       return Column(
@@ -5236,35 +5271,36 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
       ),
-      const SizedBox(height: 18),
-      Row(
-        children: [
-          for (var i = 0; i < tabs.length; i++)
-            Expanded(
-              child: InkWell(
-                onTap: () => setState(() => _viewTab = i),
-                child: Column(
-                  children: [
-                    Text(
-                      tabs[i],
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: _viewTab == i ? kBlueSky : kMuted,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 16,
+      if (!wide) const SizedBox(height: 18),
+      if (!wide)
+        Row(
+          children: [
+            for (var i = 0; i < tabs.length; i++)
+              Expanded(
+                child: InkWell(
+                  onTap: () => setState(() => _viewTab = i),
+                  child: Column(
+                    children: [
+                      Text(
+                        tabs[i],
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: _viewTab == i ? kBlueSky : kMuted,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 16,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    Container(
-                      height: 4,
-                      color: _viewTab == i ? kBlueSky : kBorder,
-                    ),
-                  ],
+                      const SizedBox(height: 10),
+                      Container(
+                        height: 4,
+                        color: _viewTab == i ? kBlueSky : kBorder,
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-        ],
-      ),
+          ],
+        ),
       const SizedBox(height: 20),
       switch (_viewTab) {
         1 => folderTab(),
@@ -5422,8 +5458,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// 여행모드: 기간 + 폴더 이름(직접/틀)
-  List<Widget> _travelModeBody() {
-    final matching = _visiblePhotos.where(_inTravelPeriod).toList();
+  List<Widget> _travelModeBodyLeft() {
     final templates = [
       ('custom', _s.travelCustomName),
       ('dateFlagCountry', '${_s.partDate}_${_s.partFlag}_${_s.partCountry}'),
@@ -5452,11 +5487,282 @@ class _HomePageState extends State<HomePage> {
       ),
       SizedBox(height: 12),
       Text(_examplePath, style: TextStyle(color: kMuted, fontSize: 13)),
+    ];
+  }
+
+  List<Widget> _travelModeBody() {
+    final matching = _visiblePhotos.where(_inTravelPeriod).toList();
+    return [
+      ..._travelModeBodyLeft(),
       if (_travelPeriod != null && matching.isNotEmpty) ...[
         _sectionTitle(_s.travelModeCount(matching.length)),
         _photoGrid(matching),
       ],
     ];
+  }
+
+  /// 넓은 화면(태블릿/폴드/듀오) 상단 헤더: 로고 + 가운데 탭 + 우상단 캡슐
+  PreferredSizeWidget _wideHeader() {
+    final tabs = [
+      _s.mapAlbum,
+      _s.folderPreview,
+      _s.countryStamps,
+      _s.photoList,
+    ];
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(68),
+      child: Container(
+        decoration: BoxDecoration(
+          color: kCard,
+          border: Border(bottom: BorderSide(color: kBorder)),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.asset('assets/logo.png', width: 38, height: 38),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  'PinPiece',
+                  style: TextStyle(
+                    fontFamily: 'serif',
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
+                    color: kInk,
+                  ),
+                ),
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        for (var i = 0; i < tabs.length; i++)
+                          InkWell(
+                            onTap: () => setState(() {
+                              _appMode = AppMode.view;
+                              _viewTab = i;
+                            }),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 8,
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    tabs[i],
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight:
+                                          _appMode == AppMode.view &&
+                                              _viewTab == i
+                                          ? FontWeight.w800
+                                          : FontWeight.w500,
+                                      color:
+                                          _appMode == AppMode.view &&
+                                              _viewTab == i
+                                          ? kInk
+                                          : kMuted,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 5),
+                                  Container(
+                                    height: 3,
+                                    width: 44,
+                                    color:
+                                        _appMode == AppMode.view &&
+                                            _viewTab == i
+                                        ? kSkin.accent
+                                        : Colors.transparent,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: kCard,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: kBorder),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _modeSwitch(),
+                      IconButton(
+                        icon: const Icon(Icons.settings_outlined),
+                        onPressed: _showSettings,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 넓은 화면 정리모드: 왼쪽 사진 넣기/폴더 구성, 오른쪽 빈 상태/결과
+  Widget _wideOrganizeBody(
+    Map<String, Map<String, Map<String, List<PhotoItem>>>> grouped,
+    List<String> countries,
+    int recommendCount,
+  ) {
+    if (_photos.isEmpty) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            flex: 4,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 20, 10, 20),
+              children: [
+                _pickCard(),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 18,
+                  ),
+                  decoration: BoxDecoration(
+                    color: kCard,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: kBorder),
+                  ),
+                  child: Text(
+                    _s.lang == 'ko'
+                        ? '아직 분류할 사진이 선택되지 않았어요.'
+                        : 'No photos selected yet.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: kMuted),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const VerticalDivider(width: 1),
+          Expanded(
+            flex: 6,
+            child: Center(
+              child: SingleChildScrollView(child: _emptyIllustration()),
+            ),
+          ),
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          flex: 4,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 16, 10, 24),
+            children: [
+              Text(
+                _s.lang == 'ko' ? '폴더 구성' : 'Folder setup',
+                style: const TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '${_isSample ? '${_s.sample} ' : ''}${_countLabel(_visiblePhotos)}'
+                ' · ${countries.where((c) => c != _fs.noLocation).length} ${_s.countriesUnit}'
+                '${recommendCount > 0 ? ' · ${_s.recommended} $recommendCount' : ''}'
+                '${_domesticExcluded > 0 ? ' · ${_s.domesticExcluded(_domesticExcluded)}' : ''}',
+                style: TextStyle(color: kMuted, fontSize: 13),
+              ),
+              Row(
+                children: [
+                  TextButton.icon(
+                    onPressed: _busy ? null : _pickAlbums,
+                    icon: const Icon(Icons.photo_album_outlined, size: 18),
+                    label: Text(_s.pickAlbums),
+                  ),
+                  TextButton.icon(
+                    onPressed: _busy ? null : _pickPhotos,
+                    icon: const Icon(Icons.photo_library_outlined, size: 18),
+                    label: Text(_s.pickPhotos),
+                  ),
+                ],
+              ),
+              _nameBuilderCard(),
+              const SizedBox(height: 12),
+              _folderTreePreview(),
+            ],
+          ),
+        ),
+        const VerticalDivider(width: 1),
+        Expanded(
+          flex: 6,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 20, 24),
+            children: [
+              Text(
+                _s.lang == 'ko' ? '이렇게 정리돼요' : _s.resultPreview,
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 12),
+              ..._tripCards(grouped, countries),
+              _sectionTitle(_s.photoList),
+              ..._photoSections(grouped, countries),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 넓은 화면 여행모드: 왼쪽 설정, 오른쪽 해당 기간 사진
+  Widget _wideTravelBody() {
+    final matching = _visiblePhotos.where(_inTravelPeriod).toList();
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          flex: 4,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 16, 10, 24),
+            children: _travelModeBodyLeft(),
+          ),
+        ),
+        const VerticalDivider(width: 1),
+        Expanded(
+          flex: 6,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 20, 24),
+            children: [
+              if (_travelPeriod != null && matching.isNotEmpty) ...[
+                _sectionTitle(_s.travelModeCount(matching.length)),
+                _photoGrid(matching),
+              ] else
+                Center(child: _emptyIllustration()),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   @override
@@ -5575,45 +5881,52 @@ class _HomePageState extends State<HomePage> {
       );
     }
 
+    final wide = MediaQuery.sizeOf(context).width >= 700;
     return Scaffold(
-      appBar: AppBar(
-        title: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: Image.asset('assets/logo.png', width: 36, height: 36),
-            ),
-            SizedBox(width: 8),
-            Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  'PinPiece',
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontFamily: 'serif',
-                    fontSize: 23,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.2,
-                    color: kInk,
+      appBar: wide
+          ? _wideHeader()
+          : AppBar(
+              title: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.asset(
+                      'assets/logo.png',
+                      width: 36,
+                      height: 36,
+                    ),
                   ),
-                ),
+                  SizedBox(width: 8),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'PinPiece',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontFamily: 'serif',
+                          fontSize: 23,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.2,
+                          color: kInk,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
+              actions: [
+                _modeSwitch(),
+                IconButton(
+                  icon: const Icon(Icons.settings_outlined),
+                  onPressed: _showSettings,
+                ),
+              ],
             ),
-          ],
-        ),
-        actions: [
-          _modeSwitch(),
-          IconButton(
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: _showSettings,
-          ),
-        ],
-      ),
       bottomNavigationBar: _appMode != AppMode.organize
-          ? _bottomIconBar()
+          ? (wide ? null : _bottomIconBar())
           : SafeArea(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -5672,25 +5985,35 @@ class _HomePageState extends State<HomePage> {
             ),
       body: Stack(
         children: [
-          ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-            children: switch (_appMode) {
-              AppMode.view => _viewModeBody(
-                grouped,
-                countries,
-                visitedIso,
-                pins,
-                cityLabels,
-                countryLabels,
+          if (wide && _appMode == AppMode.organize)
+            _wideOrganizeBody(grouped, countries, recommendCount)
+          else if (wide && _appMode == AppMode.travel)
+            _wideTravelBody()
+          else
+            ListView(
+              padding: EdgeInsets.fromLTRB(
+                wide ? 24 : 16,
+                8,
+                wide ? 24 : 16,
+                32,
               ),
-              AppMode.organize => _organizeModeBody(
-                grouped,
-                countries,
-                recommendCount,
-              ),
-              AppMode.travel => _travelModeBody(),
-            },
-          ),
+              children: switch (_appMode) {
+                AppMode.view => _viewModeBody(
+                  grouped,
+                  countries,
+                  visitedIso,
+                  pins,
+                  cityLabels,
+                  countryLabels,
+                ),
+                AppMode.organize => _organizeModeBody(
+                  grouped,
+                  countries,
+                  recommendCount,
+                ),
+                AppMode.travel => _travelModeBody(),
+              },
+            ),
           if (_busy)
             Positioned(
               top: 0,
