@@ -312,8 +312,8 @@ class _TileMapState extends State<TileMap> {
                     elevation: 3,
                     child: IconButton(
                       icon: const Icon(
-                        Icons.navigation,
-                        color: Color(0xFFE53935),
+                        Icons.navigation_outlined,
+                        color: Color(0xFF3E352C),
                         size: 20,
                       ),
                       tooltip: '처음 위치로',
@@ -346,12 +346,19 @@ class _TileMapState extends State<TileMap> {
                   ),
                 ),
               ),
-            const Positioned(
+            Positioned(
               left: 8,
               bottom: 6,
-              child: Text(
-                'OpenFreeMap © OpenMapTiles © OpenStreetMap',
-                style: TextStyle(fontSize: 10, color: Colors.black54),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.75),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text(
+                  'OpenFreeMap · OpenMapTiles © OpenStreetMap contributors',
+                  style: TextStyle(fontSize: 9.5, color: Colors.black54),
+                ),
               ),
             ),
           ],

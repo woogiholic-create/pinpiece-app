@@ -535,13 +535,18 @@ class MainActivity : FlutterActivity() {
      */
     private fun thumbnail(uri: Uri, size: Int): String? {
         val target = size.coerceIn(160, 2560)
-        val dir = File(cacheDir, "thumbs").apply { mkdirs() }
+        val dir = File(cacheDir, "thumbs_v2").apply { mkdirs() }
         val file = File(dir, uri.toString().hashCode().toString() + "_" + target + ".jpg")
         if (file.exists() && file.length() > 0) return file.absolutePath
         var bmp: Bitmap? = null
         if (Build.VERSION.SDK_INT >= 29) {
             try {
-                bmp = contentResolver.loadThumbnail(uri, Size(target, target), null)
+                val thumb = contentResolver.loadThumbnail(uri, Size(target, target), null)
+                // SAF 문서 URI는 요청 크기와 무관하게 작은 내장 썸네일(160~320px)이
+                // 돌아오는 경우가 많다. 목표보다 한참 작으면 버리고 원본을 디코딩한다.
+                if (maxOf(thumb.width, thumb.height) >= target * 3 / 4) {
+                    bmp = thumb
+                }
             } catch (_: Exception) {
             }
         }
@@ -588,7 +593,7 @@ class MainActivity : FlutterActivity() {
             }
         }
         val b = bmp ?: return null
-        val quality = if (target > 640) 90 else 85
+        val quality = if (target > 640) 92 else 88
         FileOutputStream(file).use { b.compress(Bitmap.CompressFormat.JPEG, quality, it) }
         return file.absolutePath
     }
