@@ -36,17 +36,6 @@ class Skin {
 
 const kSkins = [
   Skin(
-    'green',
-    '세이지 그린',
-    Color(0xFFA9C6A4),
-    Color(0xFF7FA37C),
-    Color(0xFFDCE9D8),
-    Color(0xFFFAF6EC),
-    Color(0xFFFFFCF4),
-    Color(0xFFF1EBDB),
-    Color(0xFFE2D8C2),
-  ),
-  Skin(
     'pink',
     '파스텔 핑크',
     Color(0xFFE8A0A0),
@@ -58,8 +47,19 @@ const kSkins = [
     Color(0xFFE3D3BC),
   ),
   Skin(
+    'green',
+    '그린',
+    Color(0xFFA9C6A4),
+    Color(0xFF7FA37C),
+    Color(0xFFDCE9D8),
+    Color(0xFFFAF6EC),
+    Color(0xFFFFFCF4),
+    Color(0xFFF1EBDB),
+    Color(0xFFE2D8C2),
+  ),
+  Skin(
     'blue',
-    '파스텔 블루',
+    '블루',
     Color(0xFF9DBEDE),
     Color(0xFF6E97C4),
     Color(0xFFD9E8F5),
@@ -70,7 +70,7 @@ const kSkins = [
   ),
   Skin(
     'purple',
-    '파스텔 퍼플',
+    '라벤더',
     Color(0xFFBFA8DC),
     Color(0xFF977FC0),
     Color(0xFFE9E0F5),
@@ -80,18 +80,54 @@ const kSkins = [
     Color(0xFFE0D4E6),
   ),
   Skin(
-    'butter',
-    '파스텔 버터',
-    Color(0xFFEAC97E),
-    Color(0xFFD3A94F),
-    Color(0xFFF7EBC8),
-    Color(0xFFFCF8EA),
-    Color(0xFFFFFCF0),
-    Color(0xFFF5EED6),
-    Color(0xFFE8DCB8),
+    'peach',
+    '피치',
+    Color(0xFFF0B27A),
+    Color(0xFFE08F4D),
+    Color(0xFFFBE3CC),
+    Color(0xFFFCF7EC),
+    Color(0xFFFFFBF2),
+    Color(0xFFF6EBD8),
+    Color(0xFFE8D6BC),
+  ),
+  Skin(
+    'vividBlue',
+    '선명한 파랑',
+    Color(0xFF0A84FF),
+    Color(0xFF0066D6),
+    Color(0xFFD6EBFF),
+    Color(0xFFF7F7F2),
+    Color(0xFFFFFFFF),
+    Color(0xFFEAF3FC),
+    Color(0xFFD8E4F0),
+  ),
+  Skin(
+    'mono',
+    '무채색',
+    Color(0xFF48484A),
+    Color(0xFF2C2C2E),
+    Color(0xFFE5E5EA),
+    Color(0xFFF7F7F2),
+    Color(0xFFFFFFFF),
+    Color(0xFFEEEEEE),
+    Color(0xFFDCDCDC),
+  ),
+  Skin(
+    'photo',
+    '사진색',
+    Color(0xFFB8A99A),
+    Color(0xFF8A7D6B),
+    Color(0xFFEDE6DA),
+    Color(0xFFFAF6EC),
+    Color(0xFFFFFCF4),
+    Color(0xFFF1EBDB),
+    Color(0xFFE2D8C2),
   ),
 ];
-final skinNotifier = ValueNotifier<int>(0); // 기본 세이지 그린 (스크린샷 톤)
+final skinNotifier = ValueNotifier<int>(1); // 기본 그린
+// 스타일: 0 종이 우표(기존), 1 깔끔(아이폰 느낌)
+final styleNotifier = ValueNotifier<int>(0);
+bool get kCleanStyle => styleNotifier.value == 1;
 Skin get kSkin => kSkins[skinNotifier.value.clamp(0, kSkins.length - 1)];
 
 Color get kTeal => kSkin.accent;
@@ -103,14 +139,15 @@ LinearGradient get kBlueGradient => LinearGradient(
   colors: [kSkin.accent, kSkin.accentDeep],
 );
 Color get kTealDark => kSkin.accentDeep;
-Color get kMint => kSkin.surface;
-Color get kCard => kSkin.card;
-Color get kCream => kSkin.bg;
+Color get kMint => kCleanStyle ? Color(0xFFF2F2F7) : kSkin.surface;
+Color get kCard => kCleanStyle ? Colors.white : kSkin.card;
+Color get kCream => kCleanStyle ? Color(0xFFF2F2F7) : kSkin.bg;
 const kCoral = Color(0xFFE8A0A0);
 const kAmber = Color(0xFFD3A94F);
-const kInk = Color(0xFF3E352C);
-const kMuted = Color(0xFF8A7D6B);
-Color get kBorder => kSkin.border;
+Color get kInk => kCleanStyle ? Color(0xFF1C1C1E) : const Color(0xFF3E352C);
+Color get kMuted =>
+    kCleanStyle ? const Color(0xFF8E8E93) : const Color(0xFF8A7D6B);
+Color get kBorder => kCleanStyle ? const Color(0xFFE5E5EA) : kSkin.border;
 
 /// 우표 톱니 테두리 카드
 class StampCard extends StatelessWidget {
@@ -122,10 +159,30 @@ class StampCard extends StatelessWidget {
     this.padding = const EdgeInsets.all(18),
   });
   @override
-  Widget build(BuildContext context) => CustomPaint(
-    painter: _StampPainter(kCard, kBorder),
-    child: Padding(padding: padding, child: child),
-  );
+  Widget build(BuildContext context) {
+    if (kCleanStyle) {
+      // 깔끔(아이폰 느낌): 흰 카드, 큰 라운드, 얇은 테두리, 톱니/점선 없음
+      return Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: kBorder),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x0D000000),
+              blurRadius: 12,
+              offset: Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Padding(padding: padding, child: child),
+      );
+    }
+    return CustomPaint(
+      painter: _StampPainter(kCard, kBorder),
+      child: Padding(padding: padding, child: child),
+    );
+  }
 }
 
 class _StampPainter extends CustomPainter {
@@ -190,34 +247,43 @@ class Postmark extends StatelessWidget {
   final String text;
   const Postmark({super.key, required this.text});
   @override
-  Widget build(BuildContext context) => Transform.rotate(
-    angle: -0.18,
-    child: Container(
-      width: 74,
-      height: 74,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        border: Border.all(color: kMuted.withValues(alpha: 0.65), width: 1.6),
-      ),
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.flight, size: 18, color: kMuted.withValues(alpha: 0.8)),
-            Text(
-              text,
-              style: TextStyle(
-                fontSize: 8.5,
-                fontWeight: FontWeight.w700,
-                color: kMuted.withValues(alpha: 0.9),
-                letterSpacing: 0.4,
+  Widget build(BuildContext context) => kCleanStyle
+      ? const SizedBox.shrink()
+      : Transform.rotate(
+          angle: -0.18,
+          child: Container(
+            width: 74,
+            height: 74,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: kMuted.withValues(alpha: 0.65),
+                width: 1.6,
               ),
             ),
-          ],
-        ),
-      ),
-    ),
-  );
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.flight,
+                    size: 18,
+                    color: kMuted.withValues(alpha: 0.8),
+                  ),
+                  Text(
+                    text,
+                    style: TextStyle(
+                      fontSize: 8.5,
+                      fontWeight: FontWeight.w700,
+                      color: kMuted.withValues(alpha: 0.9),
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
 }
 
 const kHomeCountry = '한국';
@@ -657,7 +723,10 @@ class TravelPhotoApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<int>(
     valueListenable: skinNotifier,
-    builder: (context, _, _) => _buildApp(context),
+    builder: (context, _, _) => ValueListenableBuilder<int>(
+      valueListenable: styleNotifier,
+      builder: (context, _, _) => _buildApp(context),
+    ),
   );
 
   Widget _buildApp(BuildContext context) {
@@ -676,7 +745,7 @@ class TravelPhotoApp extends StatelessWidget {
         ),
         scaffoldBackgroundColor: kCream,
         // 상용앱 타이포 체계: 큰 굵은 제목, 촘촘한 자간, 넉넉한 행간
-        textTheme: const TextTheme(
+        textTheme: TextTheme(
           displaySmall: TextStyle(
             fontSize: 32,
             fontWeight: FontWeight.w800,
@@ -830,7 +899,7 @@ class TravelPhotoApp extends StatelessWidget {
         chipTheme: ChipThemeData(
           backgroundColor: kMint,
           selectedColor: kTeal,
-          labelStyle: const TextStyle(
+          labelStyle: TextStyle(
             fontFamily: 'Pretendard',
             fontSize: 14,
             fontWeight: FontWeight.w700,
@@ -871,7 +940,7 @@ class TravelPhotoApp extends StatelessWidget {
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
           fillColor: kMint,
-          hintStyle: const TextStyle(color: kMuted),
+          hintStyle: TextStyle(color: kMuted),
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 16,
             vertical: 14,
@@ -903,14 +972,14 @@ class TravelPhotoApp extends StatelessWidget {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(24),
           ),
-          titleTextStyle: const TextStyle(
+          titleTextStyle: TextStyle(
             fontFamily: 'Pretendard',
             fontSize: 19,
             fontWeight: FontWeight.w800,
             letterSpacing: -0.4,
             color: kInk,
           ),
-          contentTextStyle: const TextStyle(
+          contentTextStyle: TextStyle(
             fontFamily: 'Pretendard',
             fontSize: 15,
             fontWeight: FontWeight.w500,
@@ -1127,11 +1196,14 @@ class _HomePageState extends State<HomePage> {
         );
         _travelNameTemplate = m['travelNameTemplate'] as String? ?? 'custom';
         if (m['skinV2'] == true) {
-          final skinIdx = kSkins.indexWhere((e) => e.id == m['skin']);
+          var skinId = m['skin'] as String?;
+          if (skinId == 'butter') skinId = 'peach'; // 옛 버터 → 피치
+          final skinIdx = kSkins.indexWhere((e) => e.id == skinId);
           if (skinIdx >= 0) skinNotifier.value = skinIdx;
         } else {
-          skinNotifier.value = 0; // 세이지 그린으로 한 번 전환
+          skinNotifier.value = 1; // 그린으로 한 번 전환
         }
+        styleNotifier.value = m['style'] == 'clean' ? 1 : 0;
         _includeDomestic = m['includeDomestic'] == true;
         _inferredMode = InferredMode.values.firstWhere(
           (e) => e.name == m['inferredMode'],
@@ -1210,6 +1282,7 @@ class _HomePageState extends State<HomePage> {
           'travelNameTemplate': _travelNameTemplate,
           'skin': kSkin.id,
           'skinV2': true,
+          'style': kCleanStyle ? 'clean' : 'stamp',
           'folderLang': _folderLang.name,
           'depth': _depth.name,
           'includeDomestic': _includeDomestic,
@@ -1481,10 +1554,10 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 4),
+              SizedBox(height: 4),
               Text(
                 _s.stampCoverHint,
-                style: const TextStyle(color: kMuted, fontSize: 13),
+                style: TextStyle(color: kMuted, fontSize: 13),
               ),
               const SizedBox(height: 14),
               Flexible(
@@ -1972,12 +2045,12 @@ class _HomePageState extends State<HomePage> {
                   fontWeight: FontWeight.w800,
                 ),
               ),
-              const SizedBox(height: 8),
+              SizedBox(height: 8),
               Text(_s.lifetimeBody, textAlign: TextAlign.center),
-              const SizedBox(height: 8),
+              SizedBox(height: 8),
               Text(
                 _s.freeRemaining(kFreeLimit - _organizedCount),
-                style: const TextStyle(color: kMuted),
+                style: TextStyle(color: kMuted),
               ),
               const SizedBox(height: 18),
               FilledButton(
@@ -2313,7 +2386,7 @@ class _HomePageState extends State<HomePage> {
     if (keys.isEmpty) {
       return Text(
         _organizeBlockReason ?? _s.reasonNoPhotos,
-        style: const TextStyle(color: kMuted),
+        style: TextStyle(color: kMuted),
       );
     }
     return Container(
@@ -2331,15 +2404,15 @@ class _HomePageState extends State<HomePage> {
               padding: const EdgeInsets.symmetric(vertical: 2),
               child: Row(
                 children: [
-                  const Icon(Icons.folder, color: kAmber, size: 18),
-                  const SizedBox(width: 6),
+                  Icon(Icons.folder, color: kAmber, size: 18),
+                  SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       k,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
+                      style: TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ),
-                  Text('${counts[k]}', style: const TextStyle(color: kMuted)),
+                  Text('${counts[k]}', style: TextStyle(color: kMuted)),
                 ],
               ),
             ),
@@ -2376,12 +2449,9 @@ class _HomePageState extends State<HomePage> {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: 12),
           if (entries.isEmpty)
-            Text(
-              _examplePath,
-              style: const TextStyle(color: kMuted, fontSize: 13),
-            )
+            Text(_examplePath, style: TextStyle(color: kMuted, fontSize: 13))
           else
             SizedBox(
               height: 168,
@@ -2419,26 +2489,26 @@ class _HomePageState extends State<HomePage> {
                             style: const TextStyle(fontSize: 30),
                           ),
                         ),
-                        const SizedBox(height: 6),
+                        SizedBox(height: 6),
                         if (parent != null)
                           Text(
                             '$parent ›',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12, color: kMuted),
+                            style: TextStyle(fontSize: 12, color: kMuted),
                           ),
                         Text(
                           segs.last,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                         Text(
                           _s.countOnly(e.value.length),
-                          style: const TextStyle(fontSize: 12, color: kMuted),
+                          style: TextStyle(fontSize: 12, color: kMuted),
                         ),
                       ],
                     ),
@@ -2511,7 +2581,7 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                SizedBox(width: 8),
               ],
               Text(
                 label,
@@ -2574,10 +2644,10 @@ class _HomePageState extends State<HomePage> {
                 ),
               ],
             ),
-            const SizedBox(height: 4),
+            SizedBox(height: 4),
             Text(
               _s.folderNameHint,
-              style: const TextStyle(color: kMuted, fontSize: 13),
+              style: TextStyle(color: kMuted, fontSize: 13),
             ),
             const SizedBox(height: 10),
             Wrap(
@@ -2620,13 +2690,13 @@ class _HomePageState extends State<HomePage> {
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            SizedBox(height: 6),
             Text(
               _travelPeriod == null
                   ? _s.travelModeHint
                   : '${_fmtRange(_travelPeriod!)} · ${_travelNameTemplate == 'custom' ? _travelFolderName : _s.travelTemplate}'
                         '${count > 0 ? ' · ${_s.travelModeCount(count)}' : ''}',
-              style: const TextStyle(color: kMuted),
+              style: TextStyle(color: kMuted),
             ),
             const SizedBox(height: 10),
             Row(
@@ -2713,256 +2783,431 @@ class _HomePageState extends State<HomePage> {
         builder: (ctx, setSheet) => SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _s.settings,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _s.settings,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Text(
-                      _s.uiLang,
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    const SizedBox(width: 10),
-                    for (final (code, label) in const [
-                      ('ko', '한국어'),
-                      ('en', 'English'),
-                      ('ja', '日本語'),
-                    ])
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: ChoiceChip(
-                          label: Text(label),
-                          selected: _s.lang == code,
-                          onSelected: (_) {
-                            setState(() => _s = AppStrings(code));
-                            setSheet(() {});
-                            _saveSettings();
-                          },
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    const Text(
-                      '스킨',
-                      style: TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    const SizedBox(width: 12),
-                    for (var i = 0; i < kSkins.length; i++)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 10),
-                        child: Tooltip(
-                          message: kSkins[i].label,
-                          child: InkWell(
-                            customBorder: const CircleBorder(),
-                            onTap: () {
-                              skinNotifier.value = i;
-                              setState(() {});
-                              setSheet(() {});
-                              _saveSettings();
-                            },
-                            child: Container(
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: kSkins[i].accent,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: skinNotifier.value == i
-                                      ? kInk
-                                      : kBorder,
-                                  width: skinNotifier.value == i ? 2.4 : 1,
-                                ),
-                              ),
-                              child: skinNotifier.value == i
-                                  ? const Icon(
-                                      Icons.check,
-                                      size: 18,
-                                      color: Colors.white,
-                                    )
-                                  : null,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Text(
-                      _s.depth,
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    const SizedBox(width: 10),
-                    SegmentedButton<DepthMode>(
-                      segments: [
-                        ButtonSegment(
-                          value: DepthMode.countryOnly,
-                          label: Text(_s.countryOnly),
-                        ),
-                        ButtonSegment(
-                          value: DepthMode.countryCity,
-                          label: Text(_s.countryCity),
-                        ),
-                      ],
-                      selected: {_depth},
-                      onSelectionChanged: (v) {
-                        setState(() => _depth = v.first);
-                        setSheet(() {});
-                        _saveSettings();
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                        _s.folderLang,
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Text(
+                        _s.uiLang,
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          ChoiceChip(
-                            label: Text(_s.followUi),
-                            selected: _folderLang == FolderLang.followUi,
+                      const SizedBox(width: 10),
+                      for (final (code, label) in const [
+                        ('ko', '한국어'),
+                        ('en', 'English'),
+                        ('ja', '日本語'),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(label),
+                            selected: _s.lang == code,
                             onSelected: (_) {
-                              setState(() => _folderLang = FolderLang.followUi);
+                              setState(() => _s = AppStrings(code));
                               setSheet(() {});
                               _saveSettings();
                             },
                           ),
-                          for (final (mode, label) in const [
-                            (FolderLang.ko, '한국어'),
-                            (FolderLang.en, 'English'),
-                            (FolderLang.ja, '日本語'),
-                          ])
-                            ChoiceChip(
-                              label: Text(label),
-                              selected: _folderLang == mode,
-                              onSelected: (_) {
-                                setState(() => _folderLang = mode);
+                        ),
+                    ],
+                  ),
+                  SizedBox(height: 18),
+                  Text(
+                    '스타일',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                  ),
+                  SizedBox(height: 4),
+                  Text(
+                    '바탕과 카드 모양이 바뀌어요. 로고는 그대로예요.',
+                    style: TextStyle(fontSize: 12.5, color: kMuted),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      for (final (value, label) in const [
+                        (0, '종이 우표'),
+                        (1, '깔끔(아이폰 느낌)'),
+                      ])
+                        Expanded(
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              right: value == 0 ? 10 : 0,
+                            ),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(16),
+                              onTap: () {
+                                styleNotifier.value = value;
+                                setState(() {});
                                 setSheet(() {});
                                 _saveSettings();
                               },
+                              child: Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: value == 1
+                                      ? const Color(0xFFF2F2F7)
+                                      : const Color(0xFFFAF6EC),
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: styleNotifier.value == value
+                                        ? kSkin.accentDeep
+                                        : kBorder,
+                                    width: styleNotifier.value == value
+                                        ? 2.2
+                                        : 1,
+                                  ),
+                                ),
+                                child: Column(
+                                  children: [
+                                    Container(
+                                      height: 44,
+                                      decoration: BoxDecoration(
+                                        color: value == 1
+                                            ? Colors.white
+                                            : const Color(0xFFFFFCF4),
+                                        borderRadius: BorderRadius.circular(
+                                          value == 1 ? 12 : 6,
+                                        ),
+                                        border: Border.all(
+                                          color: value == 1
+                                              ? const Color(0xFFE5E5EA)
+                                              : const Color(0xFFE2D8C2),
+                                          style: value == 1
+                                              ? BorderStyle.solid
+                                              : BorderStyle.solid,
+                                        ),
+                                      ),
+                                      alignment: Alignment.centerLeft,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                      ),
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Container(
+                                            width: 56,
+                                            height: 7,
+                                            color: value == 1
+                                                ? Color(0xFF1C1C1E)
+                                                : Color(0xFF3E352C),
+                                          ),
+                                          SizedBox(height: 5),
+                                          Container(
+                                            width: 84,
+                                            height: 5,
+                                            color: kMuted.withValues(
+                                              alpha: 0.6,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Container(
+                                      height: 22,
+                                      decoration: BoxDecoration(
+                                        color: kSkin.accent,
+                                        borderRadius: BorderRadius.circular(11),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        if (styleNotifier.value == value)
+                                          Icon(
+                                            Icons.check_circle,
+                                            size: 17,
+                                            color: kSkin.accentDeep,
+                                          ),
+                                        if (styleNotifier.value == value)
+                                          const SizedBox(width: 4),
+                                        Text(
+                                          label,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 13.5,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(_s.includeDomestic),
-                  subtitle: Text(_s.includeDomesticHint),
-                  value: _includeDomestic,
-                  onChanged: (v) {
-                    setState(() => _includeDomestic = v);
-                    setSheet(() {});
-                    _saveSettings();
-                  },
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _s.inferredModeTitle,
-                          style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
                         ),
-                      ),
-                      ChoiceChip(
-                        label: Text(_s.inferredAskEach),
-                        selected: _inferredMode == InferredMode.askEach,
-                        onSelected: (_) {
-                          setState(() {
-                            _inferredMode = InferredMode.askEach;
-                            _inferredModeChosen = true;
-                          });
+                    ],
+                  ),
+                  SizedBox(height: 18),
+                  Text(
+                    '스킨 색',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                  ),
+                  SizedBox(height: 4),
+                  Text(
+                    '버튼·칩·스위치 색이 함께 바뀌어요.',
+                    style: TextStyle(fontSize: 12.5, color: kMuted),
+                  ),
+                  const SizedBox(height: 10),
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: kSkins.length,
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 4,
+                          mainAxisSpacing: 12,
+                          crossAxisSpacing: 12,
+                          childAspectRatio: 0.82,
+                        ),
+                    itemBuilder: (ctx, i) {
+                      final selected = skinNotifier.value == i;
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () {
+                          skinNotifier.value = i;
+                          setState(() {});
                           setSheet(() {});
                           _saveSettings();
                         },
+                        child: Column(
+                          children: [
+                            Expanded(
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: kSkins[i].accentSoft,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: selected
+                                        ? kSkins[i].accentDeep
+                                        : kBorder,
+                                    width: selected ? 2.2 : 1,
+                                  ),
+                                ),
+                                padding: const EdgeInsets.all(7),
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: kSkins[i].accent,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Center(
+                                    child: selected
+                                        ? const Icon(
+                                            Icons.check,
+                                            color: Colors.white,
+                                            size: 22,
+                                          )
+                                        : (kSkins[i].id == 'photo'
+                                              ? const Icon(
+                                                  Icons.image_outlined,
+                                                  color: Colors.white,
+                                                  size: 20,
+                                                )
+                                              : null),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            SizedBox(height: 5),
+                            Text(
+                              kSkins[i].label,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: selected
+                                    ? FontWeight.w800
+                                    : FontWeight.w500,
+                                color: selected ? kSkin.accentDeep : kInk,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Text(
+                        _s.depth,
+                        style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
-                      const SizedBox(width: 8),
-                      ChoiceChip(
-                        label: Text(_s.inferredAuto),
-                        selected: _inferredMode == InferredMode.auto,
-                        onSelected: (_) {
-                          setState(() {
-                            _inferredMode = InferredMode.auto;
-                            _inferredModeChosen = true;
-                            _applyInferred(
-                              _photos
-                                  .where(
-                                    (p) =>
-                                        p.place == null &&
-                                        p.recommended != null,
-                                  )
-                                  .toList(),
-                            );
-                            _assignTrips(_photos);
-                          });
+                      const SizedBox(width: 10),
+                      SegmentedButton<DepthMode>(
+                        segments: [
+                          ButtonSegment(
+                            value: DepthMode.countryOnly,
+                            label: Text(_s.countryOnly),
+                          ),
+                          ButtonSegment(
+                            value: DepthMode.countryCity,
+                            label: Text(_s.countryCity),
+                          ),
+                        ],
+                        selected: {_depth},
+                        onSelectionChanged: (v) {
+                          setState(() => _depth = v.first);
                           setSheet(() {});
                           _saveSettings();
                         },
                       ),
                     ],
                   ),
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(
-                    Icons.workspace_premium_outlined,
-                    color: kAmber,
-                  ),
-                  title: Text(
-                    _lifetimeOwned
-                        ? _s.lifetimeOwned
-                        : _s.freeRemaining(kFreeLimit - _organizedCount),
-                  ),
-                  subtitle: Text(_s.lifetimeTitle),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _showPaywall();
-                  },
-                ),
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  title: Text(_s.developerMenu),
-                  children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        'PinPiece 0.5.1\n'
-                        'organized=$_organizedCount lifetime=$_lifetimeOwned\n'
-                        '${_logs.isEmpty ? '(로그 없음)' : _logs.reversed.take(30).join('\n')}',
-                        style: const TextStyle(fontSize: 11, color: kMuted),
+                  const SizedBox(height: 10),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          _s.folderLang,
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
                       ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            ChoiceChip(
+                              label: Text(_s.followUi),
+                              selected: _folderLang == FolderLang.followUi,
+                              onSelected: (_) {
+                                setState(
+                                  () => _folderLang = FolderLang.followUi,
+                                );
+                                setSheet(() {});
+                                _saveSettings();
+                              },
+                            ),
+                            for (final (mode, label) in const [
+                              (FolderLang.ko, '한국어'),
+                              (FolderLang.en, 'English'),
+                              (FolderLang.ja, '日本語'),
+                            ])
+                              ChoiceChip(
+                                label: Text(label),
+                                selected: _folderLang == mode,
+                                onSelected: (_) {
+                                  setState(() => _folderLang = mode);
+                                  setSheet(() {});
+                                  _saveSettings();
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(_s.includeDomestic),
+                    subtitle: Text(_s.includeDomesticHint),
+                    value: _includeDomestic,
+                    onChanged: (v) {
+                      setState(() => _includeDomestic = v);
+                      setSheet(() {});
+                      _saveSettings();
+                    },
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _s.inferredModeTitle,
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        ChoiceChip(
+                          label: Text(_s.inferredAskEach),
+                          selected: _inferredMode == InferredMode.askEach,
+                          onSelected: (_) {
+                            setState(() {
+                              _inferredMode = InferredMode.askEach;
+                              _inferredModeChosen = true;
+                            });
+                            setSheet(() {});
+                            _saveSettings();
+                          },
+                        ),
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: Text(_s.inferredAuto),
+                          selected: _inferredMode == InferredMode.auto,
+                          onSelected: (_) {
+                            setState(() {
+                              _inferredMode = InferredMode.auto;
+                              _inferredModeChosen = true;
+                              _applyInferred(
+                                _photos
+                                    .where(
+                                      (p) =>
+                                          p.place == null &&
+                                          p.recommended != null,
+                                    )
+                                    .toList(),
+                              );
+                              _assignTrips(_photos);
+                            });
+                            setSheet(() {});
+                            _saveSettings();
+                          },
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ],
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(
+                      Icons.workspace_premium_outlined,
+                      color: kAmber,
+                    ),
+                    title: Text(
+                      _lifetimeOwned
+                          ? _s.lifetimeOwned
+                          : _s.freeRemaining(kFreeLimit - _organizedCount),
+                    ),
+                    subtitle: Text(_s.lifetimeTitle),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showPaywall();
+                    },
+                  ),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: Text(_s.developerMenu),
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          'PinPiece 0.5.3\n'
+                          'organized=$_organizedCount lifetime=$_lifetimeOwned\n'
+                          '${_logs.isEmpty ? '(로그 없음)' : _logs.reversed.take(30).join('\n')}',
+                          style: TextStyle(fontSize: 11, color: kMuted),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -3055,10 +3300,7 @@ class _HomePageState extends State<HomePage> {
                   borderRadius: BorderRadius.circular(999),
                   onTap: () => _setAppMode(mode),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 7,
-                    ),
+                    padding: EdgeInsets.symmetric(horizontal: 11, vertical: 7),
                     child: Icon(
                       icon,
                       size: 23,
@@ -3125,7 +3367,7 @@ class _HomePageState extends State<HomePage> {
                 child: InkWell(
                   onTap: onTap,
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 7),
+                    padding: EdgeInsets.symmetric(vertical: 7),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -3134,7 +3376,7 @@ class _HomePageState extends State<HomePage> {
                           size: 25,
                           color: selected ? kSkin.accentDeep : kMuted,
                         ),
-                        const SizedBox(height: 2),
+                        SizedBox(height: 2),
                         Text(
                           label,
                           style: TextStyle(
@@ -3188,11 +3430,11 @@ class _HomePageState extends State<HomePage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(Icons.shield_outlined, size: 16, color: kTealDark),
-                const SizedBox(width: 6),
+                SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     _s.privacyNote,
-                    style: const TextStyle(color: kMuted, height: 1.45),
+                    style: TextStyle(color: kMuted, height: 1.45),
                   ),
                 ),
               ],
@@ -3398,7 +3640,7 @@ class _HomePageState extends State<HomePage> {
                 children: [
                   Text(
                     enName,
-                    style: const TextStyle(
+                    style: TextStyle(
                       letterSpacing: 2,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -3408,25 +3650,22 @@ class _HomePageState extends State<HomePage> {
                   const SizedBox(height: 4),
                   Text(
                     '${_flagForDisplay(country)} $country',
-                    style: const TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.w800,
-                    ),
+                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
                   ),
-                  const SizedBox(height: 6),
-                  Text(dateLine, style: const TextStyle(color: kMuted)),
+                  SizedBox(height: 6),
+                  Text(dateLine, style: TextStyle(color: kMuted)),
                   if (cityNames.isNotEmpty) ...[
-                    const SizedBox(height: 4),
+                    SizedBox(height: 4),
                     Text(
                       cityNames.join(' → '),
-                      style: const TextStyle(color: kMuted),
+                      style: TextStyle(color: kMuted),
                     ),
                   ],
                   if (memo != null) ...[
-                    const SizedBox(height: 6),
+                    SizedBox(height: 6),
                     Text(
                       '💌 $memo',
-                      style: const TextStyle(
+                      style: TextStyle(
                         color: kMuted,
                         fontStyle: FontStyle.italic,
                       ),
@@ -3613,10 +3852,10 @@ class _HomePageState extends State<HomePage> {
                   ),
                 if (_memos['$c/${trip.key}'] != null)
                   Padding(
-                    padding: const EdgeInsets.only(top: 2),
+                    padding: EdgeInsets.only(top: 2),
                     child: Text(
                       '💌 ${_memos['$c/${trip.key}']}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         color: kMuted,
                         fontStyle: FontStyle.italic,
                       ),
@@ -3648,10 +3887,10 @@ class _HomePageState extends State<HomePage> {
               ),
               if (_memos['$c/${trip.key}/${entry.key}'] != null)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
+                  padding: EdgeInsets.only(bottom: 6),
                   child: Text(
                     '💌 ${_memos['$c/${trip.key}/${entry.key}']}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: kMuted,
                       fontStyle: FontStyle.italic,
                     ),
@@ -3678,14 +3917,14 @@ class _HomePageState extends State<HomePage> {
   ) {
     if (_photos.isEmpty) {
       return [
-        const SizedBox(height: 48),
+        SizedBox(height: 48),
         Icon(Icons.map_outlined, size: 72, color: kTeal),
-        const SizedBox(height: 14),
+        SizedBox(height: 14),
         Center(
           child: Text(
             _s.viewEmpty,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: kMuted, height: 1.6),
+            style: TextStyle(color: kMuted, height: 1.6),
           ),
         ),
         const SizedBox(height: 22),
@@ -3808,15 +4047,12 @@ class _HomePageState extends State<HomePage> {
                   const SizedBox(width: 12),
                   Text(
                     cityNameIn(parts[1], _s.lang),
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 17,
-                    ),
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
                   ),
-                  const SizedBox(width: 8),
+                  SizedBox(width: 8),
                   Text(
                     countryNameIn(parts[0], _s.lang),
-                    style: const TextStyle(color: kMuted),
+                    style: TextStyle(color: kMuted),
                   ),
                   const Spacer(),
                   Text(
@@ -3885,7 +4121,7 @@ class _HomePageState extends State<HomePage> {
                               ),
                               child: Text(
                                 '${flagEmoji(p.place!.country)} ${cityNameIn(p.place!.city, _s.lang)}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   color: kInk,
                                   fontWeight: FontWeight.w800,
                                   fontSize: 13,
@@ -3905,17 +4141,14 @@ class _HomePageState extends State<HomePage> {
                           p.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                          style: TextStyle(fontWeight: FontWeight.w600),
                         ),
-                        const SizedBox(height: 4),
+                        SizedBox(height: 4),
                         Row(
                           children: [
                             Text(
                               date,
-                              style: const TextStyle(
-                                color: kMuted,
-                                fontSize: 12.5,
-                              ),
+                              style: TextStyle(color: kMuted, fontSize: 12.5),
                             ),
                             const SizedBox(width: 6),
                             if (p.hasGps || p.place != null)
@@ -4027,7 +4260,7 @@ class _HomePageState extends State<HomePage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 15, color: kSkin.accentDeep),
-            const SizedBox(width: 5),
+            SizedBox(width: 5),
             Text(
               label,
               style: TextStyle(
@@ -4084,8 +4317,8 @@ class _HomePageState extends State<HomePage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           map,
-          const SizedBox(height: 12),
-          Text(_s.mapHint, style: const TextStyle(color: kMuted, height: 1.55)),
+          SizedBox(height: 12),
+          Text(_s.mapHint, style: TextStyle(color: kMuted, height: 1.55)),
           const SizedBox(height: 16),
           right,
         ],
@@ -4145,7 +4378,7 @@ class _HomePageState extends State<HomePage> {
                       children: [
                         Text(
                           '📁 $year${_s.tripTitle(countryNames.join(' · '))}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontWeight: FontWeight.w800,
                             fontSize: 19,
                           ),
@@ -4153,7 +4386,7 @@ class _HomePageState extends State<HomePage> {
                         if (dates.isNotEmpty)
                           Text(
                             '${fmt(dates.first)} ~ ${fmt(dates.last)} · ${_s.countOnly(trip.value.length)}',
-                            style: const TextStyle(color: kMuted),
+                            style: TextStyle(color: kMuted),
                           ),
                       ],
                     ),
@@ -4204,15 +4437,15 @@ class _HomePageState extends State<HomePage> {
                                         ),
                                         child: Text(
                                           '📁 ${e.key}',
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             fontWeight: FontWeight.w600,
                                           ),
                                         ),
                                       ),
-                                      const SizedBox(width: 10),
+                                      SizedBox(width: 10),
                                       Text(
                                         _s.countOnly(e.value),
-                                        style: const TextStyle(color: kMuted),
+                                        style: TextStyle(color: kMuted),
                                       ),
                                     ],
                                   ),
@@ -4417,9 +4650,9 @@ class _HomePageState extends State<HomePage> {
                           color: Colors.white.withValues(alpha: 0.92),
                           shape: const CircleBorder(),
                           child: InkWell(
-                            customBorder: const CircleBorder(),
+                            customBorder: CircleBorder(),
                             onTap: () => _chooseStampCover(c, photos),
-                            child: const Padding(
+                            child: Padding(
                               padding: EdgeInsets.all(8),
                               child: Icon(
                                 Icons.photo_library_outlined,
@@ -4453,7 +4686,7 @@ class _HomePageState extends State<HomePage> {
                           ),
                           child: Text(
                             flag.isEmpty ? c : '$flag $c',
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: kInk,
                               fontWeight: FontWeight.w800,
                               fontSize: 13.5,
@@ -4483,10 +4716,10 @@ class _HomePageState extends State<HomePage> {
                                       fontWeight: FontWeight.w800,
                                     ),
                                   ),
-                                  const SizedBox(height: 4),
+                                  SizedBox(height: 4),
                                   Text(
                                     period,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       color: kMuted,
                                       fontSize: 13.5,
                                     ),
@@ -4542,13 +4775,10 @@ class _HomePageState extends State<HomePage> {
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 5),
+                              SizedBox(height: 5),
                               Text(
                                 '$period · ${_s.countOnly(photos.length)}',
-                                style: const TextStyle(
-                                  color: kMuted,
-                                  fontSize: 13.5,
-                                ),
+                                style: TextStyle(color: kMuted, fontSize: 13.5),
                               ),
                             ],
                           ),
@@ -4776,13 +5006,13 @@ class _HomePageState extends State<HomePage> {
         Text(
           _s.emptyTitle,
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
         ),
-        const SizedBox(height: 6),
+        SizedBox(height: 6),
         Text(
           _s.emptyHint,
           textAlign: TextAlign.center,
-          style: const TextStyle(color: kMuted, height: 1.5),
+          style: TextStyle(color: kMuted, height: 1.5),
         ),
       ],
     );
@@ -4848,10 +5078,7 @@ class _HomePageState extends State<HomePage> {
       ('flagCountryCity', '${_s.partFlag}_${_s.partCountry}_${_s.partCity}'),
     ];
     return [
-      Text(
-        _s.travelModePageHint,
-        style: const TextStyle(color: kMuted, height: 1.5),
-      ),
+      Text(_s.travelModePageHint, style: TextStyle(color: kMuted, height: 1.5)),
       const SizedBox(height: 16),
       _travelModeCard(),
       _sectionTitle(_s.travelTemplate),
@@ -4870,8 +5097,8 @@ class _HomePageState extends State<HomePage> {
             ),
         ],
       ),
-      const SizedBox(height: 12),
-      Text(_examplePath, style: const TextStyle(color: kMuted, fontSize: 13)),
+      SizedBox(height: 12),
+      Text(_examplePath, style: TextStyle(color: kMuted, fontSize: 13)),
       if (_travelPeriod != null && matching.isNotEmpty) ...[
         _sectionTitle(_s.travelModeCount(matching.length)),
         _photoGrid(matching),
@@ -5004,8 +5231,8 @@ class _HomePageState extends State<HomePage> {
               borderRadius: BorderRadius.circular(8),
               child: Image.asset('assets/logo.png', width: 32, height: 32),
             ),
-            const SizedBox(width: 8),
-            const Text(
+            SizedBox(width: 8),
+            Text(
               'PinPiece',
               style: TextStyle(
                 fontFamily: 'serif',
@@ -5035,10 +5262,10 @@ class _HomePageState extends State<HomePage> {
                   children: [
                     if (reason != null && _photos.isNotEmpty)
                       Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
+                        padding: EdgeInsets.only(bottom: 6),
                         child: Text(
                           reason,
-                          style: const TextStyle(color: kMuted, fontSize: 13),
+                          style: TextStyle(color: kMuted, fontSize: 13),
                         ),
                       ),
                     if (_organizing)
@@ -5059,10 +5286,10 @@ class _HomePageState extends State<HomePage> {
                                 : () => setState(
                                     () => _organizeCancelRequested = true,
                                   ),
-                            icon: const Icon(Icons.close),
+                            icon: Icon(Icons.close),
                             label: Text(_s.cancel),
                             style: OutlinedButton.styleFrom(
-                              minimumSize: const Size(0, 54),
+                              minimumSize: Size(0, 54),
                               foregroundColor: kInk,
                               side: BorderSide(color: kBorder),
                               shape: RoundedRectangleBorder(
@@ -5168,10 +5395,10 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 0),
             child: Row(
               children: [
-                const Icon(Icons.grid_view, size: 18, color: kMuted),
+                Icon(Icons.grid_view, size: 18, color: kMuted),
                 Expanded(
                   child: Slider(
                     value: (6 - _columns).toDouble(),
@@ -5181,7 +5408,7 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
                     onChanged: (v) => setState(() => _columns = 6 - v.round()),
                   ),
                 ),
-                const Icon(Icons.grid_on, size: 18, color: kMuted),
+                Icon(Icons.grid_on, size: 18, color: kMuted),
               ],
             ),
           ),
@@ -5252,11 +5479,11 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
                         a['name']?.toString() ?? '',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
+                        style: TextStyle(fontWeight: FontWeight.w600),
                       ),
                       Text(
                         '${a['count']}',
-                        style: const TextStyle(color: kMuted, fontSize: 12),
+                        style: TextStyle(color: kMuted, fontSize: 12),
                       ),
                     ],
                   ),
@@ -5425,12 +5652,12 @@ class _PlacePickerSheetState extends State<_PlacePickerSheet> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            const SizedBox(height: 4),
+            SizedBox(height: 4),
             Text(
               photo.place != null
                   ? '${photo.place!.country} ${photo.place!.city}'
                   : s.noLocation,
-              style: const TextStyle(color: kMuted),
+              style: TextStyle(color: kMuted),
             ),
             if (photo.recommended != null) ...[
               const SizedBox(height: 12),
