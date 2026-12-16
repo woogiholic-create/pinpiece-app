@@ -481,7 +481,7 @@ class _WorldPainter extends CustomPainter {
   }
 
   bool _labelVisibleAtScale(MapPin label, {required bool country}) {
-    // 확대할수록 더 작은 나라/도시까지 옅게 드러난다 (아이폰 지도처럼).
+    // 확대할수록 더 작은 나라/도시까지 옅게 드러난다 (지도 앱처럼).
     if (label.priority >= 3) return scale >= 1.15;
     if (country) {
       if (label.priority >= 2) return true;

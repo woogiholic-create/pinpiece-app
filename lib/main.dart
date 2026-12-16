@@ -125,7 +125,7 @@ const kSkins = [
   ),
 ];
 final skinNotifier = ValueNotifier<int>(1); // 기본 그린
-// 스타일: 0 종이 우표(기존), 1 깔끔(아이폰 느낌)
+// 스타일: 0 종이 우표(기존), 1 깔끔한 스타일
 final styleNotifier = ValueNotifier<int>(0);
 bool get kCleanStyle => styleNotifier.value == 1;
 Skin get kSkin => kSkins[skinNotifier.value.clamp(0, kSkins.length - 1)];
@@ -161,7 +161,7 @@ class StampCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (kCleanStyle) {
-      // 깔끔(아이폰 느낌): 흰 카드, 큰 라운드, 얇은 테두리, 톱니/점선 없음
+      // 깔끔한 스타일: 흰 카드, 큰 라운드, 얇은 테두리, 톱니/점선 없음
       return Container(
         decoration: BoxDecoration(
           color: Colors.white,
@@ -3450,7 +3450,7 @@ class _HomePageState extends State<HomePage> {
                     children: [
                       for (final (value, label) in const [
                         (0, '종이 우표'),
-                        (1, '깔끔(아이폰 느낌)'),
+                        (1, '깔끔한 스타일'),
                       ])
                         Expanded(
                           child: Padding(
@@ -3861,7 +3861,7 @@ class _HomePageState extends State<HomePage> {
                       Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          'PinPiece 0.5.10\n'
+                          'PinPiece 0.5.11\n'
                           'organized=$_organizedCount lifetime=$_lifetimeOwned\n'
                           '${_logs.isEmpty ? '(로그 없음)' : _logs.reversed.take(30).join('\n')}',
                           style: TextStyle(fontSize: 11, color: kMuted),
