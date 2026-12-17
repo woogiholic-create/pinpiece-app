@@ -174,13 +174,82 @@ Future<String> sha256OfFile(File f) async {
 
 String sha256OfBytes(List<int> bytes) => (Sha256()..add(bytes)).digestHex();
 
-/// 배치 실행 결과. done만 원본 삭제(이동 모드) 대상이 된다.
+/// 목적지 폴더에 같은 파일이 이미 있는지 판정 (이름+크기).
+/// 크기를 모르면(<=0) 같은 파일이라고 단정하지 않는다 — 건너뛰는 쪽이
+/// 아니라 복사하는 쪽으로 기울어야 사진이 사라지지 않는다.
+/// 네이티브 경로는 여기에 해시 대조까지 더해 확정한다.
+bool isAlreadyInDest({
+  required String name,
+  required int size,
+  required Iterable<(String, int)> existing,
+}) {
+  if (size <= 0) return false;
+  final safe = sanitizeFolderSegment(name);
+  return existing.any((e) => e.$1 == safe && e.$2 == size);
+}
+
+/// 무료 한도 카운트용 사진 고유 키.
+/// MediaStore URI는 기기 안에서 고유하므로 그대로 쓰고, 그 외에는
+/// 이름+촬영시각+크기 조합으로 같은 사진을 알아본다.
+String organizedIdentityKey({
+  required String uri,
+  required String name,
+  DateTime? takenAt,
+  int size = 0,
+}) {
+  if (uri.isNotEmpty) return 'uri:$uri';
+  return 'file:$name|${takenAt?.millisecondsSinceEpoch ?? 0}|$size';
+}
+
+/// 이번에 정리된 사진 중 처음 정리되는 것만 센다 (재실행 중복 차감 방지).
+/// 반환: (새로 센 개수, 갱신된 키 집합)
+({int newlyCounted, Set<String> keys}) countNewOrganizedKeys(
+  Set<String> known,
+  Iterable<String> doneKeys,
+) {
+  final keys = Set<String>.of(known);
+  var newly = 0;
+  for (final k in doneKeys) {
+    if (keys.add(k)) newly++;
+  }
+  return (newlyCounted: newly, keys: keys);
+}
+
+/// 원본 삭제(이동 모드) 허용 조건.
+/// 복사본 해시 검증이 끝났거나, 목적지에 같은 파일이 이미 있음이
+/// 확인된 경우에만 원본을 지울 수 있다. 복사 실패 시에는 절대 지우지 않는다.
+bool shouldDeleteOriginal({
+  required bool moveMode,
+  required bool copyVerified,
+  required bool alreadyExists,
+}) => moveMode && (copyVerified || alreadyExists);
+
+/// 삭제 동의 결과 분류. 거부와 부분 실패를 구분해 다음 행동을 안내한다.
+enum DeleteConsentOutcome { allDeleted, refused, partial, noneDeleted }
+
+DeleteConsentOutcome classifyDeleteResult({
+  required int requested,
+  required int deleted,
+  required bool consentRefused,
+}) {
+  if (requested <= 0 || deleted >= requested) {
+    return DeleteConsentOutcome.allDeleted;
+  }
+  if (consentRefused && deleted == 0) return DeleteConsentOutcome.refused;
+  if (deleted > 0) return DeleteConsentOutcome.partial;
+  return DeleteConsentOutcome.noneDeleted;
+}
+
+/// 배치 실행 결과. done(새로 복사)과 skipped(이미 정리됨)만
+/// 원본 삭제(이동 모드) 대상이 된다. failures는 원본을 절대 건드리지 않는다.
 class OrganizeBatchResult<T> {
   final List<T> done = [];
+  final List<T> skipped = [];
   final List<(T, Object)> failures = [];
   bool cancelled = false;
   bool storageFull = false;
-  int get remaining => _total - done.length - failures.length;
+  int get processed => done.length + skipped.length + failures.length;
+  int get remaining => _total - processed;
   final int _total;
   OrganizeBatchResult(this._total);
 }
@@ -188,9 +257,11 @@ class OrganizeBatchResult<T> {
 /// 정리 배치: 파일마다 복사·검증하고, 취소/용량 부족이면 안전하게 멈춘다.
 /// 용량 부족은 파일마다 반복 실패시키지 않고 즉시 중단한다.
 /// [copyOne]이 던진 StorageFullException/ENOSPC를 중단 신호로 본다.
+/// [copyOne] 반환값 true는 "목적지에 같은 파일이 이미 있어 건너뜀"이다.
+/// 저장 위치를 조용히 바꾸는 대체 경로는 두지 않는다 — 실패는 실패로 남는다.
 Future<OrganizeBatchResult<T>> runOrganizeBatch<T>(
   List<T> items, {
-  required Future<void> Function(T item) copyOne,
+  required Future<bool> Function(T item) copyOne,
   bool Function()? isCancelled,
   void Function(int done, int total)? onProgress,
 }) async {
@@ -201,9 +272,16 @@ Future<OrganizeBatchResult<T>> runOrganizeBatch<T>(
       break;
     }
     try {
-      await copyOne(item);
-      result.done.add(item);
-      onProgress?.call(result.done.length, items.length);
+      final alreadyExists = await copyOne(item);
+      if (alreadyExists) {
+        result.skipped.add(item);
+      } else {
+        result.done.add(item);
+      }
+      onProgress?.call(
+        result.done.length + result.skipped.length,
+        items.length,
+      );
     } catch (e) {
       if (isStorageFullError(e)) {
         result.storageFull = true;

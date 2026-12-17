@@ -171,6 +171,7 @@ void main() {
         copyOne: (i) async {
           attempted.add(i);
           if (i == 3) throw const StorageFullException();
+          return false;
         },
       );
       expect(attempted, [1, 2, 3]);
@@ -186,6 +187,7 @@ void main() {
           if (i == 2) {
             throw const FileSystemException('No space left on device');
           }
+          return false;
         },
       );
       expect(result.done, [1]);
@@ -197,6 +199,7 @@ void main() {
         [1, 2, 3],
         copyOne: (i) async {
           if (i == 2) throw StateError('읽기 실패');
+          return false;
         },
       );
       expect(result.done, [1, 3]);
@@ -211,6 +214,7 @@ void main() {
         isCancelled: () => cancel,
         copyOne: (i) async {
           if (i == 2) cancel = true;
+          return false;
         },
       );
       expect(result.done, [1, 2]);
@@ -228,12 +232,15 @@ void main() {
       }
       final result = await runOrganizeBatch<File>(
         sources,
-        copyOne: (f) => copyFileVerified(
-          source: f,
-          destDir: destDir,
-          name: f.path.split('/').last,
-          maxBytes: f.path.contains('0002') ? 10 : null,
-        ),
+        copyOne: (f) async {
+          await copyFileVerified(
+            source: f,
+            destDir: destDir,
+            name: f.path.split('/').last,
+            maxBytes: f.path.contains('0002') ? 10 : null,
+          );
+          return false;
+        },
       );
       expect(result.done.length, 1);
       expect(result.storageFull, isTrue);

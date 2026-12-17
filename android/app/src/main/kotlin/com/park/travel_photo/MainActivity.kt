@@ -4,6 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.app.RecoverableSecurityException
 import android.content.ContentUris
+import android.content.ContentValues
+import android.media.MediaScannerConnection
+import android.os.Environment
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.ExifInterface
@@ -50,6 +53,7 @@ class MainActivity : FlutterActivity() {
     private var pendingDeleteUris: List<Uri> = emptyList()
     private var pendingDeleteDone: MutableList<String> = mutableListOf()
     private var pendingDeleteLog: StringBuilder = StringBuilder()
+    private var pendingDeleteRefused: Boolean = false
     private val io = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -141,6 +145,15 @@ class MainActivity : FlutterActivity() {
                     call.argument<String>("name")!!
                 )
             }
+            "copyToMediaStore" -> async(result) {
+                copyToMediaStore(
+                    call.argument<String>("src")!!,
+                    call.argument<String>("relativePath")!!,
+                    call.argument<String>("name")!!,
+                    call.argument<Boolean>("isVideo") == true,
+                    (call.argument<Number>("takenMs"))?.toLong() ?: 0L
+                )
+            }
             "availableBytes" -> async(result) {
                 val path = call.argument<String>("path") ?: filesDir.path
                 try {
@@ -211,10 +224,17 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 } else {
+                    pendingDeleteRefused = true
                     log.append("\n사용자가 삭제 동의를 취소함 (resultCode=$resultCode)")
                 }
                 runOnUiThread {
-                    result.success(mapOf("deleted" to done, "log" to log.toString()))
+                    result.success(
+                        mapOf(
+                            "deleted" to done,
+                            "log" to log.toString(),
+                            "consentRefused" to pendingDeleteRefused
+                        )
+                    )
                 }
             }
             return
@@ -383,6 +403,8 @@ class MainActivity : FlutterActivity() {
                     val idIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                     val bucketIdx =
                         c.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_ID)
+                    val sizeIdx =
+                        c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
                     val nameIdx = c.getColumnIndexOrThrow(
                         MediaStore.MediaColumns.BUCKET_DISPLAY_NAME
                     )
@@ -449,7 +471,8 @@ class MainActivity : FlutterActivity() {
                 MediaStore.MediaColumns.DISPLAY_NAME,
                 MediaStore.MediaColumns.DATE_MODIFIED,
                 MediaStore.MediaColumns.DATE_TAKEN,
-                MediaStore.MediaColumns.BUCKET_ID
+                MediaStore.MediaColumns.BUCKET_ID,
+                MediaStore.MediaColumns.SIZE
             )
             if (video) cols.add(MediaStore.Video.Media.DURATION)
             val placeholders = albumIds.joinToString(",") { "?" }
@@ -468,6 +491,8 @@ class MainActivity : FlutterActivity() {
                         c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
                     val bucketIdx =
                         c.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_ID)
+                    val sizeIdx =
+                        c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
                     val durationIdx = if (video) {
                         c.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
                     } else -1
@@ -486,6 +511,8 @@ class MainActivity : FlutterActivity() {
                                 "albumId" to
                                     if (c.isNull(bucketIdx)) ""
                                     else c.getLong(bucketIdx).toString(),
+                                "size" to
+                                    if (c.isNull(sizeIdx)) 0L else c.getLong(sizeIdx),
                                 "isVideo" to video,
                                 "duration" to
                                     if (durationIdx >= 0 && !c.isNull(durationIdx)) {
@@ -567,7 +594,13 @@ class MainActivity : FlutterActivity() {
             }
             if (needConsent.isEmpty() || Build.VERSION.SDK_INT < 29) {
                 runOnUiThread {
-                    result.success(mapOf("deleted" to done, "log" to log.toString()))
+                    result.success(
+                        mapOf(
+                            "deleted" to done,
+                            "log" to log.toString(),
+                            "consentRefused" to false
+                        )
+                    )
                 }
                 return@execute
             }
@@ -581,13 +614,20 @@ class MainActivity : FlutterActivity() {
                             ?: throw IllegalStateException("동의 인텐트 없음")
                     }
                     pendingDelete = result
+                    pendingDeleteRefused = false
                     pendingDeleteUris = needConsent
                     pendingDeleteDone = done
                     pendingDeleteLog = log
                     startIntentSenderForResult(sender, deleteRequestCode, null, 0, 0, 0)
                 } catch (e: Exception) {
                     log.append("\n동의 창 실패: ${e.javaClass.simpleName} ${e.message}")
-                    result.success(mapOf("deleted" to done, "log" to log.toString()))
+                    result.success(
+                        mapOf(
+                            "deleted" to done,
+                            "log" to log.toString(),
+                            "consentRefused" to false
+                        )
+                    )
                 }
             }
         }
@@ -845,7 +885,7 @@ class MainActivity : FlutterActivity() {
         return null
     }
 
-    private data class Child(val docId: String, val name: String, val mime: String, val modified: Long)
+    private data class Child(val docId: String, val name: String, val mime: String, val modified: Long, val size: Long = -1L)
 
     private fun children(treeUri: Uri, parentDocId: String): List<Child> {
         val out = mutableListOf<Child>()
@@ -853,7 +893,8 @@ class MainActivity : FlutterActivity() {
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE,
-            DocumentsContract.Document.COLUMN_LAST_MODIFIED
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            DocumentsContract.Document.COLUMN_SIZE
         )
         contentResolver.query(childrenUri(treeUri, parentDocId), cols, null, null, null)?.use { c ->
             while (c.moveToNext()) {
@@ -862,7 +903,8 @@ class MainActivity : FlutterActivity() {
                         c.getString(0) ?: continue,
                         c.getString(1) ?: "",
                         c.getString(2) ?: "",
-                        if (c.isNull(3)) 0L else c.getLong(3)
+                        if (c.isNull(3)) 0L else c.getLong(3),
+                        if (c.isNull(4)) -1L else c.getLong(4)
                     )
                 )
             }
@@ -1197,12 +1239,293 @@ class MainActivity : FlutterActivity() {
         else -> "image/jpeg"
     }
 
+
+    private fun openSource(src: String): java.io.InputStream? =
+        if (src.startsWith("content://")) {
+            contentResolver.openInputStream(Uri.parse(src))
+        } else {
+            try { File(src).inputStream() } catch (_: Exception) { null }
+        }
+
+    /** 스트림 전체를 읽어 (크기, SHA-256) 반환. */
+    private fun hashStream(input: java.io.InputStream): Pair<Long, String> {
+        val digest = MessageDigest.getInstance("SHA-256")
+        var size = 0L
+        input.use { ins ->
+            val buf = ByteArray(1024 * 1024)
+            while (true) {
+                val n = ins.read(buf)
+                if (n < 0) break
+                digest.update(buf, 0, n)
+                size += n
+            }
+        }
+        return size to sha256Hex(digest)
+    }
+
+    private fun hashSource(src: String): Pair<Long, String>? =
+        openSource(src)?.let { hashStream(it) }
+
+    private fun hashUri(uri: Uri): Pair<Long, String>? = try {
+        contentResolver.openInputStream(uri)?.let { hashStream(it) }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun sourceMime(src: String, name: String): String {
+        if (src.startsWith("content://")) {
+            try {
+                contentResolver.getType(Uri.parse(src))?.let { return it }
+            } catch (_: Exception) {
+            }
+        }
+        return mimeOf(name)
+    }
+
+    /**
+     * 기본 저장 위치(Pictures/PinPiece/...)로 MediaStore 검증 복사.
+     * 갤러리에 보이고 앱을 지워도 남는 위치다.
+     * 같은 폴더에 같은 이름+같은 내용(해시)이 이미 있으면 복사하지 않고
+     * alreadyExists=true로 돌려준다 (다시 정리해도 복사본이 늘지 않음).
+     * IS_PENDING으로 쓰는 동안 갤러리에 부분 파일이 보이지 않게 하고,
+     * 해시 검증이 끝난 뒤에만 공개한다. 실패하면 항목을 지운다.
+     */
+    private fun copyToMediaStore(
+        src: String,
+        relativePath: String,
+        name: String,
+        isVideo: Boolean,
+        takenMs: Long
+    ): Map<String, Any?> {
+        if (Build.VERSION.SDK_INT < 29) {
+            return copyToPublicPicturesLegacy(src, relativePath, name)
+        }
+        val collection = if (isVideo) {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        } else {
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
+        // 목적지 폴더의 기존 파일 (이름 → (uri, 크기))
+        val existing = mutableMapOf<String, Pair<Uri, Long>>()
+        try {
+            contentResolver.query(
+                collection,
+                arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.SIZE
+                ),
+                // MediaStore는 RELATIVE_PATH 끝에 '/'를 붙여 저장할 수 있다
+                "(${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ?)",
+                arrayOf(relativePath, "$relativePath/"),
+                null
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val n = c.getString(1) ?: continue
+                    existing[n] = ContentUris.withAppendedId(collection, c.getLong(0)) to
+                        (if (c.isNull(2)) -1L else c.getLong(2))
+                }
+            }
+        } catch (_: Exception) {
+        }
+        // 같은 이름 파일이 있으면 내용까지 대조해 중복인지 확정
+        existing[name]?.let { (uri, _) ->
+            val srcHash = hashSource(src)
+            val destHash = hashUri(uri)
+            if (srcHash != null && destHash != null &&
+                srcHash.first == destHash.first && srcHash.second == destHash.second
+            ) {
+                return mapOf(
+                    "uri" to uri.toString(),
+                    "name" to name,
+                    "size" to srcHash.first,
+                    "sha256" to srcHash.second,
+                    "alreadyExists" to true
+                )
+            }
+        }
+        var finalName = name
+        if (finalName in existing) {
+            val dot = name.lastIndexOf('.')
+            val stem = if (dot > 0) name.substring(0, dot) else name
+            val ext = if (dot > 0) name.substring(dot) else ""
+            var n = 1
+            while ("$stem ($n)$ext" in existing) n++
+            finalName = "$stem ($n)$ext"
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, finalName)
+            put(MediaStore.MediaColumns.MIME_TYPE, sourceMime(src, finalName))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+            if (takenMs > 0) put(MediaStore.MediaColumns.DATE_TAKEN, takenMs)
+        }
+        val dest = contentResolver.insert(collection, values)
+            ?: throw IllegalStateException("갤러리 폴더에 파일을 만들 수 없어요: $finalName")
+        try {
+            val input = openSource(src)
+                ?: throw IllegalStateException("원본을 열 수 없어요: $name")
+            val digest = MessageDigest.getInstance("SHA-256")
+            var size = 0L
+            input.use { ins ->
+                val out = contentResolver.openOutputStream(dest)
+                    ?: throw IllegalStateException("대상 파일에 쓸 수 없어요: $finalName")
+                out.use {
+                    val buf = ByteArray(1024 * 1024)
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n < 0) break
+                        digest.update(buf, 0, n)
+                        it.write(buf, 0, n)
+                        size += n
+                    }
+                    it.flush()
+                }
+            }
+            val sourceHash = sha256Hex(digest)
+            val verify = hashUri(dest)
+                ?: throw IllegalStateException("복사본을 다시 읽을 수 없어요: $finalName")
+            if (verify.second != sourceHash || verify.first != size) {
+                throw IllegalStateException("복사본 검증 실패 (해시 불일치): $finalName")
+            }
+            val publish = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            contentResolver.update(dest, publish, null, null)
+            return mapOf(
+                "uri" to dest.toString(),
+                "name" to finalName,
+                "size" to size,
+                "sha256" to sourceHash,
+                "alreadyExists" to false
+            )
+        } catch (e: Exception) {
+            try { contentResolver.delete(dest, null, null) } catch (_: Exception) {}
+            if (isNoSpace(e)) throw IllegalStateException("저장 공간이 부족해요")
+            throw e
+        }
+    }
+
+    /** Android 9 이하: 공용 Pictures 폴더에 파일로 쓰고 미디어 스캔으로 등록. */
+    private fun copyToPublicPicturesLegacy(
+        src: String,
+        relativePath: String,
+        name: String
+    ): Map<String, Any?> {
+        val base = Environment.getExternalStoragePublicDirectory(
+            Environment.DIRECTORY_PICTURES
+        )
+        val sub = relativePath.removePrefix("Pictures/").removePrefix("Pictures")
+        val dir = File(base, sub)
+        if (!dir.exists()) dir.mkdirs()
+        val existingFile = File(dir, name)
+        if (existingFile.exists()) {
+            val srcHash = hashSource(src)
+            val destHash = try {
+                hashStream(existingFile.inputStream())
+            } catch (_: Exception) {
+                null
+            }
+            if (srcHash != null && destHash != null &&
+                srcHash.first == destHash.first && srcHash.second == destHash.second
+            ) {
+                return mapOf(
+                    "uri" to Uri.fromFile(existingFile).toString(),
+                    "name" to name,
+                    "size" to srcHash.first,
+                    "sha256" to srcHash.second,
+                    "alreadyExists" to true
+                )
+            }
+        }
+        var finalName = name
+        if (File(dir, finalName).exists()) {
+            val dot = name.lastIndexOf('.')
+            val stem = if (dot > 0) name.substring(0, dot) else name
+            val ext = if (dot > 0) name.substring(dot) else ""
+            var n = 1
+            while (File(dir, "$stem ($n)$ext").exists()) n++
+            finalName = "$stem ($n)$ext"
+        }
+        val temp = File(dir, ".$finalName.pinpiece-tmp")
+        try {
+            val input = openSource(src)
+                ?: throw IllegalStateException("원본을 열 수 없어요: $name")
+            val digest = MessageDigest.getInstance("SHA-256")
+            var size = 0L
+            input.use { ins ->
+                FileOutputStream(temp).use { out ->
+                    val buf = ByteArray(1024 * 1024)
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n < 0) break
+                        digest.update(buf, 0, n)
+                        out.write(buf, 0, n)
+                        size += n
+                    }
+                    out.flush()
+                }
+            }
+            val sourceHash = sha256Hex(digest)
+            val verify = hashStream(temp.inputStream())
+            if (verify.second != sourceHash || verify.first != size) {
+                throw IllegalStateException("복사본 검증 실패 (해시 불일치): $finalName")
+            }
+            val dest = File(dir, finalName)
+            if (!temp.renameTo(dest)) {
+                throw IllegalStateException("파일을 확정할 수 없어요: $finalName")
+            }
+            MediaScannerConnection.scanFile(
+                this, arrayOf(dest.absolutePath), arrayOf(mimeOf(finalName)), null
+            )
+            return mapOf(
+                "uri" to Uri.fromFile(dest).toString(),
+                "name" to finalName,
+                "size" to size,
+                "sha256" to sourceHash,
+                "alreadyExists" to false
+            )
+        } catch (e: Exception) {
+            try { temp.delete() } catch (_: Exception) {}
+            if (isNoSpace(e)) throw IllegalStateException("저장 공간이 부족해요")
+            throw e
+        }
+    }
+
     /**
      * SAF 폴더로 검증 복사: 이름 충돌 시 자동 리네이밍(덮어쓰기 없음),
      * 복사하며 SHA-256 계산 후 대상을 다시 읽어 대조한다.
      * 실패/불일치면 부분 문서를 지우고 예외를 던진다 (원본은 그대로).
      */
     private fun copyTo(src: String, destDirUri: Uri, name: String): Map<String, Any?> {
+        // 같은 폴더에 같은 이름+같은 내용(해시)이 이미 있으면 건너뜀
+        val treeId = DocumentsContract.getTreeDocumentId(destDirUri)
+        val parentId = DocumentsContract.getDocumentId(destDirUri)
+        val siblings = children(
+            DocumentsContract.buildTreeDocumentUri(destDirUri.authority, treeId), parentId
+        )
+        siblings.firstOrNull { it.name == name }?.let { same ->
+            val srcHash = hashSource(src)
+            val destHash = hashUri(docUri(
+                DocumentsContract.buildTreeDocumentUri(destDirUri.authority, treeId),
+                same.docId
+            ))
+            if (srcHash != null && destHash != null &&
+                srcHash.first == destHash.first && srcHash.second == destHash.second
+            ) {
+                return mapOf(
+                    "uri" to docUri(
+                        DocumentsContract.buildTreeDocumentUri(destDirUri.authority, treeId),
+                        same.docId
+                    ).toString(),
+                    "name" to name,
+                    "size" to srcHash.first,
+                    "sha256" to srcHash.second,
+                    "alreadyExists" to true
+                )
+            }
+        }
         val finalName = uniqueName(destDirUri, name)
         val dest = DocumentsContract.createDocument(
             contentResolver, destDirUri, mimeOf(finalName), finalName
@@ -1252,7 +1575,8 @@ class MainActivity : FlutterActivity() {
                 "uri" to dest.toString(),
                 "name" to finalName,
                 "size" to size,
-                "sha256" to sourceHash
+                "sha256" to sourceHash,
+                "alreadyExists" to false
             )
         } catch (e: Exception) {
             try { DocumentsContract.deleteDocument(contentResolver, dest) } catch (_: Exception) {}

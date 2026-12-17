@@ -235,15 +235,64 @@ class AppStrings {
   String get previewTitle =>
       _t({'ko': '이대로 정리할까요?', 'en': 'Organize like this?'});
   String get organizeConfirm => _t({'ko': '이대로 정리', 'en': 'Organize'});
-  String get appFolder => _t({'ko': '앱 폴더', 'en': 'App folder'});
+  String get appFolder =>
+      _t({'ko': '갤러리 폴더', 'en': 'Gallery folder', 'ja': 'ギャラリーフォルダ'});
   String get pickedFolder =>
       _t({'ko': '지정 폴더', 'en': 'Chosen folder', 'ja': '指定フォルダ'});
   String get storageLocation =>
       _t({'ko': '사진 저장 위치', 'en': 'Photo storage location', 'ja': '写真の保存場所'});
   String get pickFolderAgain =>
       _t({'ko': '폴더 다시 고르기', 'en': 'Choose folder again', 'ja': 'フォルダを選び直す'});
-  String get useAppFolder =>
-      _t({'ko': '앱 폴더로 되돌리기', 'en': 'Use app folder', 'ja': 'アプリフォルダに戻す'});
+  String get useAppFolder => _t({
+    'ko': '갤러리 폴더로 되돌리기',
+    'en': 'Use gallery folder',
+    'ja': 'ギャラリーフォルダに戻す',
+  });
+  String get galleryFolderHint => _t({
+    'ko': '갤러리 앱 › 앨범 › PinPiece에서 보여요. 앱을 지워도 정리한 폴더는 남아요.',
+    'en':
+        'Find them in Gallery › Albums › PinPiece. '
+        'Organized folders stay even if you delete the app.',
+    'ja': 'ギャラリーアプリ › アルバム › PinPieceで見られます。アプリを消しても整理したフォルダは残ります。',
+  });
+  String alreadyOrganizedNote(int n) => _t({
+    'ko': '이미 정리돼 있어 건너뛴 사진 $n장',
+    'en': '$n photo(s) already organized, skipped',
+    'ja': 'すでに整理済みでスキップした写真$n枚',
+  });
+  String deleteRefusedNote(int n) => _t({
+    'ko': '원본 $n장이 그대로 있어요. 복사본은 정리 폴더에 있어요.',
+    'en': '$n original(s) are still there. Copies are in the organized folder.',
+    'ja': '原本$n枚がそのまま残っています。コピーは整理フォルダにあります。',
+  });
+  String get retryDelete => _t({
+    'ko': '원본 다시 지우기',
+    'en': 'Delete originals again',
+    'ja': '原本をもう一度消す',
+  });
+  String oldAppFolderNote(int n) => _t({
+    'ko':
+        '이전 버전에서 정리한 사진 $n장이 앱 전용 폴더에 있어요. '
+        '이 폴더는 앱을 지우면 함께 사라져요. '
+        '이제부터는 갤러리 폴더(Pictures/PinPiece)에 정리되니, '
+        '같은 사진을 다시 정리하면 새 위치에 복사본이 생겨요. '
+        '확인한 뒤에는 이전 폴더를 비워도 돼요.',
+    'en':
+        '$n photo(s) organized by an older version are in the app-only folder, '
+        'which is deleted with the app. New organizing goes to '
+        'Pictures/PinPiece; organizing the same photos again copies them there.',
+    'ja':
+        '旧バージョンで整理した写真$n枚がアプリ専用フォルダにあります。'
+        'このフォルダはアプリを消すと一緒に消えます。'
+        '今後はPictures/PinPieceに整理されます。',
+  });
+  String get originalsDeleted => _t({
+    'ko': '원본을 모두 지웠어요.',
+    'en': 'All originals deleted.',
+    'ja': '原本をすべて消しました。',
+  });
+  String get keepOriginals =>
+      _t({'ko': '그대로 두기', 'en': 'Keep them', 'ja': 'そのままにする'});
   String get doneTitle => _t({'ko': '정리 완료', 'en': 'Done'});
   String get resultTitle => _t({'ko': '정리 결과', 'en': 'Result'});
   String doneBody(int done, int failed) => _t({
@@ -261,10 +310,6 @@ class AppStrings {
     'ja':
         '保存容量が不足したため安全に停止しました。整理済みの写真と、'
         'まだの写真の原本はそのままです。容量を空けてから再度お試しください。',
-  });
-  String get fallbackNote => _t({
-    'ko': '지정 폴더에 쓸 수 없어 앱 폴더에 정리했어요.',
-    'en': 'Could not write to the chosen folder, used the app folder.',
   });
   String deleteFailedNote(int n) => _t({
     'ko': '$n장은 원본을 지우지 못해 복사만 됐어요.',
