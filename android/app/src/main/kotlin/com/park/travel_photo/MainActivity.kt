@@ -14,6 +14,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
 import android.provider.DocumentsContract
 import android.util.Size
 import io.flutter.embedding.android.FlutterActivity
@@ -138,7 +139,15 @@ class MainActivity : FlutterActivity() {
                     call.argument<String>("src")!!,
                     Uri.parse(call.argument<String>("destDirUri")),
                     call.argument<String>("name")!!
-                ).toString()
+                )
+            }
+            "availableBytes" -> async(result) {
+                val path = call.argument<String>("path") ?: filesDir.path
+                try {
+                    StatFs(path).availableBytes
+                } catch (_: Exception) {
+                    null
+                }
             }
             "moveTo" -> async(result) {
                 moveTo(
@@ -747,8 +756,27 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /** content URI 원본을 파일로 스트리밍 복사 (큰 영상도 메모리에 올리지 않음). */
-    private fun copyToFile(src: String, destPath: String): Boolean {
+    private fun sha256Hex(digest: MessageDigest): String =
+        digest.digest().joinToString("") { "%02x".format(it) }
+
+    private fun isNoSpace(e: Throwable): Boolean {
+        var cur: Throwable? = e
+        while (cur != null) {
+            val m = cur.message ?: ""
+            if (m.contains("No space", ignoreCase = true) ||
+                m.contains("ENOSPC", ignoreCase = true)
+            ) return true
+            cur = cur.cause
+        }
+        return false
+    }
+
+    /**
+     * content URI 원본을 파일로 스트리밍 복사 (큰 영상도 메모리에 올리지 않음).
+     * 복사하며 SHA-256을 계산해 반환한다. 실패하면 부분 파일을 지운다.
+     * 호출 측은 임시 경로에 받아 해시를 대조한 뒤 최종 이름으로 확정한다.
+     */
+    private fun copyToFile(src: String, destPath: String): Map<String, Any?> {
         val dest = File(destPath)
         dest.parentFile?.mkdirs()
         val input = if (src.startsWith("content://")) {
@@ -756,10 +784,28 @@ class MainActivity : FlutterActivity() {
         } else {
             File(src).inputStream()
         } ?: throw IllegalStateException("원본을 열 수 없어요")
-        input.use { ins ->
-            FileOutputStream(dest).use { out -> ins.copyTo(out, 1024 * 1024) }
+        val digest = MessageDigest.getInstance("SHA-256")
+        var size = 0L
+        try {
+            input.use { ins ->
+                FileOutputStream(dest).use { out ->
+                    val buf = ByteArray(1024 * 1024)
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n < 0) break
+                        digest.update(buf, 0, n)
+                        out.write(buf, 0, n)
+                        size += n
+                    }
+                    out.flush()
+                }
+            }
+        } catch (e: Exception) {
+            try { dest.delete() } catch (_: Exception) {}
+            if (isNoSpace(e)) throw IllegalStateException("저장 공간이 부족해요")
+            throw e
         }
-        return true
+        return mapOf("size" to size, "sha256" to sha256Hex(digest))
     }
 
     private fun savedFolderInfo(): Map<String, Any?>? =
@@ -1151,21 +1197,68 @@ class MainActivity : FlutterActivity() {
         else -> "image/jpeg"
     }
 
-    private fun copyTo(src: String, destDirUri: Uri, name: String): Uri {
+    /**
+     * SAF 폴더로 검증 복사: 이름 충돌 시 자동 리네이밍(덮어쓰기 없음),
+     * 복사하며 SHA-256 계산 후 대상을 다시 읽어 대조한다.
+     * 실패/불일치면 부분 문서를 지우고 예외를 던진다 (원본은 그대로).
+     */
+    private fun copyTo(src: String, destDirUri: Uri, name: String): Map<String, Any?> {
         val finalName = uniqueName(destDirUri, name)
         val dest = DocumentsContract.createDocument(
             contentResolver, destDirUri, mimeOf(finalName), finalName
         ) ?: throw IllegalStateException("파일을 만들 수 없어요: $finalName")
-        val input = if (src.startsWith("content://")) {
-            contentResolver.openInputStream(Uri.parse(src))
-        } else {
-            File(src).inputStream()
-        } ?: throw IllegalStateException("원본을 열 수 없어요: $name")
-        input.use { ins ->
-            contentResolver.openOutputStream(dest)?.use { out -> ins.copyTo(out) }
-                ?: throw IllegalStateException("대상 파일에 쓸 수 없어요: $finalName")
+        try {
+            val input = if (src.startsWith("content://")) {
+                contentResolver.openInputStream(Uri.parse(src))
+            } else {
+                File(src).inputStream()
+            } ?: throw IllegalStateException("원본을 열 수 없어요: $name")
+            val digest = MessageDigest.getInstance("SHA-256")
+            var size = 0L
+            input.use { ins ->
+                val out = contentResolver.openOutputStream(dest)
+                    ?: throw IllegalStateException("대상 파일에 쓸 수 없어요: $finalName")
+                out.use {
+                    val buf = ByteArray(1024 * 1024)
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n < 0) break
+                        digest.update(buf, 0, n)
+                        it.write(buf, 0, n)
+                        size += n
+                    }
+                    it.flush()
+                }
+            }
+            val sourceHash = sha256Hex(digest)
+            // 대상을 다시 읽어 검증
+            val verifyDigest = MessageDigest.getInstance("SHA-256")
+            var verifySize = 0L
+            val verifyIn = contentResolver.openInputStream(dest)
+                ?: throw IllegalStateException("복사본을 다시 읽을 수 없어요: $finalName")
+            verifyIn.use { ins ->
+                val buf = ByteArray(1024 * 1024)
+                while (true) {
+                    val n = ins.read(buf)
+                    if (n < 0) break
+                    verifyDigest.update(buf, 0, n)
+                    verifySize += n
+                }
+            }
+            if (sha256Hex(verifyDigest) != sourceHash || verifySize != size) {
+                throw IllegalStateException("복사본 검증 실패 (해시 불일치): $finalName")
+            }
+            return mapOf(
+                "uri" to dest.toString(),
+                "name" to finalName,
+                "size" to size,
+                "sha256" to sourceHash
+            )
+        } catch (e: Exception) {
+            try { DocumentsContract.deleteDocument(contentResolver, dest) } catch (_: Exception) {}
+            if (isNoSpace(e)) throw IllegalStateException("저장 공간이 부족해요")
+            throw e
         }
-        return dest
     }
 
     private fun moveTo(src: String, treeUri: Uri, destDirUri: Uri, name: String): Uri {
@@ -1190,13 +1283,13 @@ class MainActivity : FlutterActivity() {
                 DocumentsContract.deleteDocument(contentResolver, srcUri)
             } catch (_: Exception) {
             }
-            return copied
+            return Uri.parse(copied["uri"] as String)
         }
         val copied = copyTo(src, destDirUri, name)
         try {
             File(src).delete()
         } catch (_: Exception) {
         }
-        return copied
+        return Uri.parse(copied["uri"] as String)
     }
 }

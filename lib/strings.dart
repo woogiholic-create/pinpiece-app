@@ -250,6 +250,18 @@ class AppStrings {
     'ko': '$done장 정리했어요${failed > 0 ? ', $failed장은 못 했어요' : ''}',
     'en': 'Organized $done photos${failed > 0 ? ', $failed failed' : ''}',
   });
+  String get storageFullNote => _t({
+    'ko':
+        '저장 공간이 부족해서 안전하게 멈췄어요. 이미 정리한 사진은 그대로 있고, '
+        '아직 못 한 사진의 원본도 그대로예요. 공간을 비우고 다시 정리해주세요.',
+    'en':
+        'Stopped safely: not enough storage space. Photos already organized '
+        'stay as they are, and originals not yet organized are untouched. '
+        'Free up space and try again.',
+    'ja':
+        '保存容量が不足したため安全に停止しました。整理済みの写真と、'
+        'まだの写真の原本はそのままです。容量を空けてから再度お試しください。',
+  });
   String get fallbackNote => _t({
     'ko': '지정 폴더에 쓸 수 없어 앱 폴더에 정리했어요.',
     'en': 'Could not write to the chosen folder, used the app folder.',

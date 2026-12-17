@@ -11,6 +11,9 @@ import 'package:path_provider/path_provider.dart';
 import 'cities.dart';
 import 'flags.dart';
 import 'names.dart';
+import 'organize_tx.dart';
+
+export 'organize_tx.dart';
 import 'strings.dart';
 import 'tile_map.dart';
 import 'world_map.dart';
@@ -730,30 +733,6 @@ bool isVisiblePhoto(
 }) {
   if (dateOnly) return true;
   return includeDomestic || p.manualPick || !p.isDomestic;
-}
-
-/// 폴더 이름 한 조각 정제: 경로 구분자·예약 문자·'..' 같은 값이
-/// 실제 경로를 벗어나거나 하위 폴더를 만들지 않게 한다.
-/// (사용자가 직접 입력한 여행 폴더 이름, 특수문자 도시명 등)
-String sanitizeFolderSegment(String raw) {
-  var v = raw.replaceAll(RegExp(r'[/\\:*?"<>|\x00-\x1f]'), '_').trim();
-  v = v.replaceAll(RegExp(r'^[. ]+|[. ]+$'), '');
-  if (v.isEmpty) return '폴더';
-  final runes = v.runes.toList();
-  if (runes.length > 80) v = String.fromCharCodes(runes.take(80)).trim();
-  return v.isEmpty ? '폴더' : v;
-}
-
-/// 같은 이름 파일이 이미 있으면 '이름 (1).ext' 식으로 비켜 간다.
-String uniqueFileName(String name, bool Function(String) exists) {
-  final safe = sanitizeFolderSegment(name);
-  if (!exists(safe)) return safe;
-  final dot = safe.lastIndexOf('.');
-  final stem = dot > 0 ? safe.substring(0, dot) : safe;
-  final ext = dot > 0 ? safe.substring(dot) : '';
-  var n = 1;
-  while (exists('$stem (${n++})$ext')) {}
-  return '$stem (${n - 1})$ext';
 }
 
 /// 여행 기간을 설정했을 때 그 기간 사진을 폴더로 만드는 방식.
@@ -3262,6 +3241,9 @@ class _HomePageState extends State<HomePage> {
         _destChoice == DestChoice.pickedFolder && _destTreeUri != null;
     var usedFallback = false;
 
+    // 이전 실행이 강제 종료돼 남은 임시 파일 정리
+    await cleanupStaleTemps(Directory('$appBase/${_fs.rootFolder}'));
+
     Future<void> copyOne(PhotoItem p, {required bool toAppFolder}) async {
       final segments = _destSegments(p);
       if (!toAppFolder && toPicked) {
@@ -3270,64 +3252,132 @@ class _HomePageState extends State<HomePage> {
           'segments': segments,
         });
         final src = p.uri.isNotEmpty ? p.uri : p.path;
-        await _saf.invokeMethod<String>('copyTo', {
+        // 네이티브에서 해시 검증까지 끝낸 뒤에만 성공으로 본다.
+        final res = await _saf.invokeMapMethod<String, dynamic>('copyTo', {
           'src': src,
           'destDirUri': destDir,
           'name': sanitizeFolderSegment(p.name),
         });
+        if (res == null || res['sha256'] == null) {
+          throw Exception('복사본 검증 결과를 받지 못했어요');
+        }
         return;
       }
       final destDir = Directory('$appBase/${segments.join('/')}');
       await destDir.create(recursive: true);
-      final destName = uniqueFileName(
-        p.name,
-        (n) => File('${destDir.path}/$n').existsSync(),
-      );
-      final dest = '${destDir.path}/$destName';
       if (p.uri.isNotEmpty) {
-        // 큰 영상도 메모리에 올리지 않고 스트리밍 복사
-        final ok = await _saf.invokeMethod<bool>('copyToFile', {
-          'src': p.uri,
-          'destPath': dest,
-        });
-        if (ok != true) throw Exception('원본을 읽을 수 없어요');
+        // 임시 파일에 스트리밍 복사 → 해시 대조 → 최종 이름으로 확정.
+        // 중단돼도 최종 파일은 부분 파일로 남지 않는다.
+        final safeName = sanitizeFolderSegment(p.name);
+        final temp = File('${destDir.path}/.$safeName$kTempSuffix');
+        try {
+          final res = await _saf.invokeMapMethod<String, dynamic>(
+            'copyToFile',
+            {'src': p.uri, 'destPath': temp.path},
+          );
+          final expectedHash = res?['sha256']?.toString();
+          if (expectedHash == null) {
+            throw Exception('원본을 읽을 수 없어요');
+          }
+          final actualHash = await sha256OfFile(temp);
+          if (actualHash != expectedHash) {
+            throw const CopyVerifyException('복사본 검증 실패 (해시 불일치)');
+          }
+          final finalName = uniqueFileName(
+            safeName,
+            (n) => File('${destDir.path}/$n').existsSync(),
+          );
+          await temp.rename('${destDir.path}/$finalName');
+        } catch (e) {
+          try {
+            if (await temp.exists()) await temp.delete();
+          } catch (_) {}
+          if (isStorageFullError(e)) throw const StorageFullException();
+          rethrow;
+        }
       } else {
-        await File(p.path).copy(dest);
+        await copyFileVerified(
+          source: File(p.path),
+          destDir: destDir,
+          name: p.name,
+        );
       }
     }
 
-    var cancelled = false;
-    // 이동 모드: 복사된 원본을 모아 마지막에 한 번에 삭제한다.
+    // 시작 전 용량 확인 (앱 폴더 기준, 알 수 있을 때만).
+    // 지정 폴더는 복사 중 용량 부족 오류로 안전 중단한다.
+    if (!toPicked) {
+      var needed = 0;
+      for (final p in targets) {
+        if (p.uri.isEmpty && p.path.isNotEmpty) {
+          try {
+            needed += await File(p.path).length();
+          } catch (_) {}
+        }
+      }
+      int? available;
+      try {
+        available = await _saf.invokeMethod<int>('availableBytes', {
+          'path': appBase,
+        });
+      } catch (_) {}
+      if (needed > 0 &&
+          !hasEnoughSpace(availableBytes: available, neededBytes: needed)) {
+        if (mounted) {
+          setState(() {
+            _busy = false;
+            _organizing = false;
+          });
+          await showDialog<void>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(_s.resultTitle),
+              content: Text(_s.storageFullNote),
+              actions: [
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(_s.ok),
+                ),
+              ],
+            ),
+          );
+        }
+        return;
+      }
+    }
+
+    // 이동 모드: 복사·검증이 끝난 원본만 모아 마지막에 한 번에 삭제한다.
     // Android 11+는 다른 앱 소유 미디어 삭제에 시스템 동의 창이 필요해서,
     // 파일마다 지우려 하면 전부 실패한다 (createDeleteRequest 일괄 동의).
     final copiedForDelete = <PhotoItem>[];
-    for (final p in targets) {
-      if (_organizeCancelRequested) {
-        cancelled = true;
-        break;
-      }
-      var copied = false;
-      try {
-        await copyOne(p, toAppFolder: false);
-        copied = true;
-      } catch (e) {
-        firstError ??= e.toString();
+    final batch = await runOrganizeBatch<PhotoItem>(
+      targets,
+      isCancelled: () => _organizeCancelRequested,
+      onProgress: (doneCount, total) {
+        done = doneCount;
+        if (mounted) setState(() => _organizeDone = doneCount);
+      },
+      copyOne: (p) async {
         try {
+          await copyOne(p, toAppFolder: false);
+        } catch (e) {
+          // 용량 부족은 앱 폴더로 바꿔도 소용없으니 바로 중단 신호로 올린다.
+          if (isStorageFullError(e) || !toPicked) rethrow;
+          firstError ??= e.toString();
           await copyOne(p, toAppFolder: true);
-          copied = true;
           usedFallback = true;
-        } catch (e2) {
-          failed++;
-          firstError = e2.toString();
-          failures.add((p, '복사 실패: $e2'));
-          _log('정리 실패 ${p.name}: $e2');
         }
-      }
-      if (copied) {
-        done++;
-        if (mounted) setState(() => _organizeDone = done);
         if (_mode == OrganizeMode.move) copiedForDelete.add(p);
-      }
+      },
+    );
+    done = batch.done.length;
+    failed = batch.failures.length;
+    final cancelled = batch.cancelled;
+    final storageFull = batch.storageFull;
+    for (final (p, e) in batch.failures) {
+      firstError ??= e.toString();
+      failures.add((p, '복사 실패: $e'));
+      _log('정리 실패 ${p.name}: $e');
     }
     if (copiedForDelete.isNotEmpty) {
       final uriItems = copiedForDelete.where((p) => p.uri.isNotEmpty).toList();
@@ -3382,7 +3432,7 @@ class _HomePageState extends State<HomePage> {
             'treeUri': _destTreeUri,
             'segments': segments,
           });
-          await _saf.invokeMethod<String>('copyTo', {
+          await _saf.invokeMapMethod<String, dynamic>('copyTo', {
             'src': p.uri.isNotEmpty ? p.uri : p.path,
             'destDirUri': destDir,
             'name': '_표지$ext',
@@ -3437,6 +3487,7 @@ class _HomePageState extends State<HomePage> {
               children: [
                 Text(
                   '$cancelNote${_s.doneBody(done, failed)}\n\n$destDesc\n$_examplePath'
+                  '${storageFull ? '\n\n${_s.storageFullNote}' : ''}'
                   '${usedFallback ? '\n\n${_s.fallbackNote}' : ''}'
                   '${deleteFailed > 0 ? '\n\n${_s.deleteFailedNote(deleteFailed)}' : ''}',
                 ),
