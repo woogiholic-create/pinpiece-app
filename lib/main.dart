@@ -330,6 +330,274 @@ class _PostmarkTextPainter extends CustomPainter {
   bool shouldRepaint(_PostmarkTextPainter old) => old.ink != ink;
 }
 
+/// 여행 기간 설정 시 폴더 방식 선택 시트.
+/// 앱 카드 스타일(크림/파스텔, 둥근 모서리, 스킨 색상)을 그대로 쓴다.
+class PeriodFolderModeSheet extends StatelessWidget {
+  final AppStrings strings;
+  final PeriodFolderMode current;
+  final String folderName;
+  final ValueChanged<PeriodFolderMode> onPick;
+  const PeriodFolderModeSheet({
+    super.key,
+    required this.strings,
+    required this.current,
+    required this.folderName,
+    required this.onPick,
+  });
+
+  Widget _option({
+    required PeriodFolderMode mode,
+    required IconData icon,
+    required String title,
+    required String body,
+  }) {
+    final selected = current == mode;
+    return Material(
+      color: selected ? kMint : kCard,
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: () => onPick(mode),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: selected ? kTeal : kBorder,
+              width: selected ? 1.8 : 1.2,
+            ),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: kCard,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: kBorder),
+                ),
+                child: Icon(icon, color: kTealDark, size: 24),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontFamily: 'Pretendard',
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                        color: kInk,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      body,
+                      style: TextStyle(
+                        fontFamily: 'Pretendard',
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w500,
+                        height: 1.45,
+                        color: kMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (selected) Icon(Icons.check_circle, color: kTeal, size: 22),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              strings.periodFolderAskTitle,
+              style: TextStyle(
+                fontFamily: 'Pretendard',
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.4,
+                color: kInk,
+              ),
+            ),
+            const SizedBox(height: 16),
+            _option(
+              mode: PeriodFolderMode.dateOnly,
+              icon: Icons.calendar_month_outlined,
+              title: strings.periodFolderDateTitle,
+              body: strings.periodFolderDateBody(folderName),
+            ),
+            const SizedBox(height: 12),
+            _option(
+              mode: PeriodFolderMode.gps,
+              icon: Icons.place_outlined,
+              title: strings.periodFolderGpsTitle,
+              body: strings.periodFolderGpsBody,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// "사진 분류 중이에요" 진행 카드. 아이콘만 떠 보이지 않게
+/// 로고를 카드 안 민트 프레임에 넣고, 앱 테마(스킨·타이포·버튼)와 통일.
+class ClassifyProgressCard extends StatelessWidget {
+  final AppStrings strings;
+  final ValueNotifier<(int, int)> progress;
+  final VoidCallback onCancel;
+  const ClassifyProgressCard({
+    super.key,
+    required this.strings,
+    required this.progress,
+    required this.onCancel,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 340),
+      padding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
+      decoration: BoxDecoration(
+        color: kCard,
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(color: kBorder, width: 1.2),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x26000000),
+            blurRadius: 24,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 96,
+            height: 96,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: kMint,
+              borderRadius: BorderRadius.circular(26),
+              border: Border.all(color: kBorder),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: Image.asset('assets/logo.png', fit: BoxFit.cover),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Text(
+            strings.classifyingTitle,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'Pretendard',
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.4,
+              color: kInk,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            strings.classifyingBody,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'Pretendard',
+              fontSize: 13.5,
+              fontWeight: FontWeight.w500,
+              height: 1.45,
+              color: kMuted,
+            ),
+          ),
+          const SizedBox(height: 20),
+          ValueListenableBuilder<(int, int)>(
+            valueListenable: progress,
+            builder: (_, v, _) {
+              final ratio = v.$2 == 0 ? null : (v.$1 / v.$2).clamp(0.0, 1.0);
+              return Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        '${v.$1} / ${v.$2}',
+                        style: TextStyle(
+                          fontFamily: 'Pretendard',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: kMuted,
+                        ),
+                      ),
+                      Text(
+                        ratio == null ? '' : '${(ratio * 100).round()}%',
+                        style: TextStyle(
+                          fontFamily: 'Pretendard',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: kTealDark,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  LinearProgressIndicator(
+                    value: ratio,
+                    minHeight: 8,
+                    borderRadius: BorderRadius.circular(999),
+                    backgroundColor: kMint,
+                    valueColor: AlwaysStoppedAnimation<Color>(kTeal),
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton(
+              onPressed: onCancel,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: kTealDark,
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                side: BorderSide(color: kBorder, width: 1.4),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                textStyle: const TextStyle(
+                  fontFamily: 'Pretendard',
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.2,
+                ),
+              ),
+              child: Text(strings.cancel),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 const kHomeCountry = '한국';
 const kFreeLimit = 2000;
 
@@ -441,13 +709,44 @@ String durationLabel(int? ms) {
 /// 테스트용 공개 래퍼
 DateTime? dateFromFilename(String name) => _dateFromFilename(name);
 
+/// 여행 기간을 설정했을 때 그 기간 사진을 폴더로 만드는 방식.
+/// dateOnly: GPS 확인 없이 촬영날짜(기간) 폴더 하나로.
+/// gps: 기존 방식 — GPS 나라/도시 분류 + 무GPS 추정.
+enum PeriodFolderMode { gps, dateOnly }
+
+/// 날짜 방식 폴더 이름: 기간 범위를 기존 날짜 표기(yy.m.d)로.
+/// 예: 26.1.3-1.10 / 같은 날이면 26.1.3 / 해가 바뀌면 25.12.28-26.1.3
+String dateRangeFolderName(DateTime start, DateTime end) {
+  String ymd(DateTime d) => '${d.year % 100}.${d.month}.${d.day}';
+  final sameDay =
+      start.year == end.year &&
+      start.month == end.month &&
+      start.day == end.day;
+  if (sameDay) return ymd(start);
+  if (start.year == end.year) return '${ymd(start)}-${end.month}.${end.day}';
+  return '${ymd(start)}-${ymd(end)}';
+}
+
+/// 정리 대상인지. 날짜 방식에서는 위치(place)가 없어도 촬영날짜만 있으면 대상.
+bool isOrganizeTarget(PhotoItem p, {required bool dateOnly}) {
+  if (p.path.isEmpty && p.uri.isEmpty) return false;
+  if (dateOnly) return p.takenAt != null;
+  return p.place != null;
+}
+
 /// 정리에서 빠지는 이유 (없으면 null). 순수 함수라 단위 테스트 가능.
+/// 날짜 방식(dateOnly)에서는 국내·무GPS 사진도 빠지지 않는다
+/// (GPS를 확인하지 않기로 한 방식이라 국내 판정 자체를 하지 않음).
 String? excludedReason(
   PhotoItem p, {
   required bool inPeriod,
   required bool includeDomestic,
+  bool dateOnly = false,
 }) {
   if (!inPeriod) return '기간 밖이라 제외';
+  if (dateOnly) {
+    return (p.path.isEmpty && p.uri.isEmpty) ? '샘플이라 실제 파일 없음' : null;
+  }
   if (!includeDomestic && !p.manualPick && p.isDomestic) {
     return '국내 사진이라 제외 (설정에서 포함 가능)';
   }
@@ -1289,8 +1588,11 @@ class TravelPhotoApp extends StatelessWidget {
         dialogTheme: DialogThemeData(
           backgroundColor: kCard,
           surfaceTintColor: Colors.transparent,
+          elevation: 8,
+          shadowColor: const Color(0x26000000),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(24),
+            side: BorderSide(color: kBorder, width: 1.2),
           ),
           titleTextStyle: TextStyle(
             fontFamily: 'Pretendard',
@@ -1398,6 +1700,7 @@ class _HomePageState extends State<HomePage> {
   DepthMode _depth = DepthMode.countryOnly;
   PeriodMode _periodMode = PeriodMode.all;
   DateTimeRange? _customPeriod;
+  PeriodFolderMode _periodFolderMode = PeriodFolderMode.gps;
   bool _includeDomestic = false;
   InferredMode _inferredMode = InferredMode.askEach;
   bool _inferredModeChosen = false;
@@ -1454,42 +1757,15 @@ class _HomePageState extends State<HomePage> {
           _classifyDialogOpen = false;
           _classifyCancelRequested = true;
         },
-        child: AlertDialog(
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Image.asset('assets/logo.png', width: 72, height: 72),
-              const SizedBox(height: 14),
-              const Text(
-                '사진 분류 중이에요',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 6),
-              ValueListenableBuilder<(int, int)>(
-                valueListenable: _classifyProgress,
-                builder: (_, v, _) => Column(
-                  children: [
-                    Text(
-                      '${v.$1} / ${v.$2}',
-                      style: TextStyle(color: kMuted, fontSize: 13),
-                    ),
-                    const SizedBox(height: 10),
-                    LinearProgressIndicator(
-                      value: v.$2 == 0 ? null : v.$1 / v.$2,
-                      minHeight: 6,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+        child: Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 32),
+          child: ClassifyProgressCard(
+            strings: _s,
+            progress: _classifyProgress,
+            onCancel: () => _classifyCancelRequested = true,
           ),
-          actions: [
-            TextButton(
-              onPressed: () => _classifyCancelRequested = true,
-              child: Text(_s.cancel),
-            ),
-          ],
         ),
       ),
     );
@@ -1544,10 +1820,18 @@ class _HomePageState extends State<HomePage> {
         .toList();
   }
 
-  /// 국내 사진은 기본 제외 (직접 고른 사진·옵션 켠 경우 포함)
-  List<PhotoItem> get _visiblePhotos => _periodPhotos
-      .where((p) => _includeDomestic || p.manualPick || !p.isDomestic)
-      .toList();
+  /// 날짜 방식이 실제로 적용 중인지 (기간이 설정돼 있을 때만).
+  /// 앨범/사진 직접 선택 시 기간이 전체로 초기화되므로 자동으로 꺼진다.
+  bool get _dateOnlyActive =>
+      _period != null && _periodFolderMode == PeriodFolderMode.dateOnly;
+
+  /// 국내 사진은 기본 제외 (직접 고른 사진·옵션 켠 경우 포함).
+  /// 날짜 방식에서는 GPS를 확인하지 않으므로 국내·무GPS 사진도 모두 포함.
+  List<PhotoItem> get _visiblePhotos => _dateOnlyActive
+      ? _periodPhotos
+      : _periodPhotos
+            .where((p) => _includeDomestic || p.manualPick || !p.isDomestic)
+            .toList();
 
   int get _domesticExcluded => _periodPhotos.length - _visiblePhotos.length;
 
@@ -1616,6 +1900,10 @@ class _HomePageState extends State<HomePage> {
         _periodMode = PeriodMode.values.firstWhere(
           (e) => e.name == m['periodMode'],
           orElse: () => PeriodMode.all,
+        );
+        _periodFolderMode = PeriodFolderMode.values.firstWhere(
+          (e) => e.name == m['periodFolderMode'],
+          orElse: () => PeriodFolderMode.gps,
         );
         if (m['customStart'] != null && m['customEnd'] != null) {
           _customPeriod = DateTimeRange(
@@ -1686,6 +1974,7 @@ class _HomePageState extends State<HomePage> {
           'mode': _mode.name,
           'destChoice': _destChoice.name,
           'periodMode': _periodMode.name,
+          'periodFolderMode': _periodFolderMode.name,
           'customStart': _customPeriod?.start.toIso8601String(),
           'customEnd': _customPeriod?.end.toIso8601String(),
           'albumIds': _selectedAlbumIds,
@@ -2319,6 +2608,29 @@ class _HomePageState extends State<HomePage> {
         _periodMode = PeriodMode.custom;
       });
       _saveSettings();
+      await _askPeriodFolderMode();
+    }
+  }
+
+  /// 여행 기간을 설정하면 폴더 만드는 방식을 확인한다:
+  /// 촬영날짜로(GPS 확인 없음) vs GPS 일치·추정으로(기존 방식).
+  /// 기간을 다시 설정할 때마다 다시 묻고, 선택은 저장돼 미리보기·정리에 일관 적용.
+  Future<void> _askPeriodFolderMode() async {
+    final period = _period;
+    if (period == null || !mounted) return;
+    final picked = await showModalBottomSheet<PeriodFolderMode>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => PeriodFolderModeSheet(
+        strings: _s,
+        current: _periodFolderMode,
+        folderName: dateRangeFolderName(period.start, period.end),
+        onPick: (mode) => Navigator.pop(ctx, mode),
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() => _periodFolderMode = picked);
+      _saveSettings();
     }
   }
 
@@ -2379,6 +2691,11 @@ class _HomePageState extends State<HomePage> {
   }
 
   List<String> _destSegments(PhotoItem p) {
+    // 날짜 방식: 나라 구분 없이 기간 날짜 폴더 하나로
+    if (_dateOnlyActive) {
+      final period = _period!;
+      return [_fs.rootFolder, dateRangeFolderName(period.start, period.end)];
+    }
     if (_inTravelPeriod(p)) return [_fs.rootFolder, _travelFolderFor(p)];
     final country = p.countryOf(_folderLangCode, _fs);
     final city = p.cityOf(_folderLangCode, _fs);
@@ -2397,6 +2714,10 @@ class _HomePageState extends State<HomePage> {
   }
 
   String get _examplePath {
+    if (_dateOnlyActive) {
+      final period = _period!;
+      return '${_fs.rootFolder}/${dateRangeFolderName(period.start, period.end)}/';
+    }
     final sample = _visiblePhotos.where((p) => p.place != null).firstOrNull;
     if (sample != null) return '${_destSegments(sample).join('/')}/';
     final greece = countryNameIn('그리스', _folderLangCode);
@@ -2433,7 +2754,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   List<PhotoItem> get _targets => _visiblePhotos
-      .where((p) => (p.path.isNotEmpty || p.uri.isNotEmpty) && p.place != null)
+      .where((p) => isOrganizeTarget(p, dateOnly: _dateOnlyActive))
       .toList();
 
   String? get _organizeBlockReason {
@@ -2529,6 +2850,7 @@ class _HomePageState extends State<HomePage> {
         p,
         inPeriod: !periodSet || _periodPhotos.contains(p),
         includeDomestic: _includeDomestic,
+        dateOnly: _dateOnlyActive,
       );
       if (reason != null) out.add((p, reason));
     }
@@ -3119,7 +3441,9 @@ class _HomePageState extends State<HomePage> {
                   final sample = e.value.first;
                   final segs = _destSegments(sample);
                   final parent = segs.length > 2 ? segs[segs.length - 2] : null;
-                  final flag = sample.place == null
+                  final flag = _dateOnlyActive
+                      ? '📅'
+                      : sample.place == null
                       ? '📁'
                       : flagEmoji(sample.place!.country);
                   return SizedBox(
@@ -3989,7 +4313,7 @@ class _HomePageState extends State<HomePage> {
                       Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          'PinPiece 0.5.14\n'
+                          'PinPiece 0.5.15\n'
                           'organized=$_organizedCount lifetime=$_lifetimeOwned\n'
                           '${_logs.isEmpty ? '(로그 없음)' : _logs.reversed.take(30).join('\n')}',
                           style: TextStyle(fontSize: 11, color: kMuted),
@@ -4289,17 +4613,19 @@ class _HomePageState extends State<HomePage> {
                 ChoiceChip(
                   label: Text(_s.period7),
                   selected: _periodMode == PeriodMode.last7,
-                  onSelected: (_) {
+                  onSelected: (_) async {
                     setState(() => _periodMode = PeriodMode.last7);
                     _saveSettings();
+                    await _askPeriodFolderMode();
                   },
                 ),
                 ChoiceChip(
                   label: Text(_s.period30),
                   selected: _periodMode == PeriodMode.last30,
-                  onSelected: (_) {
+                  onSelected: (_) async {
                     setState(() => _periodMode = PeriodMode.last30);
                     _saveSettings();
+                    await _askPeriodFolderMode();
                   },
                 ),
                 ActionChip(
@@ -4313,6 +4639,33 @@ class _HomePageState extends State<HomePage> {
                 ),
               ],
             ),
+            if (_period != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Row(
+                  children: [
+                    Icon(
+                      _dateOnlyActive
+                          ? Icons.calendar_month_outlined
+                          : Icons.place_outlined,
+                      size: 16,
+                      color: kTealDark,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '${_s.periodFolderCurrent}: '
+                        '${_dateOnlyActive ? _s.periodFolderDateTitle : _s.periodFolderGpsTitle}',
+                        style: TextStyle(fontSize: 13, color: kMuted),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _askPeriodFolderMode,
+                      child: Text(_s.periodFolderChange),
+                    ),
+                  ],
+                ),
+              ),
           ],
         ),
       ),

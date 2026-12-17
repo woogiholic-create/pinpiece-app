@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:travel_photo/main.dart';
+import 'package:travel_photo/strings.dart';
 
 PhotoItem gps(
   String name,
@@ -403,6 +404,123 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('홈'), findsWidgets);
       expect(tester.takeException(), isNull);
+    });
+  });
+  group('여행 기간 폴더 방식 (0.5.15)', () {
+    test('날짜 폴더 이름: 기간 범위 yy.m.d 표기', () {
+      expect(
+        dateRangeFolderName(DateTime(2026, 1, 3), DateTime(2026, 1, 10)),
+        '26.1.3-1.10',
+      );
+      expect(
+        dateRangeFolderName(DateTime(2026, 1, 3), DateTime(2026, 1, 3)),
+        '26.1.3',
+      );
+      expect(
+        dateRangeFolderName(DateTime(2025, 12, 28), DateTime(2026, 1, 3)),
+        '25.12.28-26.1.3',
+      );
+    });
+
+    test('날짜 방식: 무GPS·국내 사진도 정리 대상, 빠지지 않음', () {
+      final noGps = PhotoItem(
+        path: '/tmp/a.jpg',
+        name: 'a.jpg',
+        takenAt: DateTime(2026, 1, 5),
+      );
+      final domestic = gps('b.jpg', 37.56, 126.97, DateTime(2026, 1, 5));
+      expect(domestic.isDomestic, isTrue);
+      for (final p in [noGps, domestic]) {
+        expect(isOrganizeTarget(p, dateOnly: true), isTrue);
+        expect(
+          excludedReason(
+            p,
+            inPeriod: true,
+            includeDomestic: false,
+            dateOnly: true,
+          ),
+          isNull,
+        );
+      }
+      // 기간 밖은 날짜 방식에서도 제외
+      expect(
+        excludedReason(
+          noGps,
+          inPeriod: false,
+          includeDomestic: false,
+          dateOnly: true,
+        ),
+        isNotNull,
+      );
+    });
+
+    test('GPS 방식: 기존 동작 유지 (무GPS 제외, 국내 제외)', () {
+      final noGps = PhotoItem(
+        path: '/tmp/a.jpg',
+        name: 'a.jpg',
+        takenAt: DateTime(2026, 1, 5),
+      );
+      final domestic = gps('b.jpg', 37.56, 126.97, DateTime(2026, 1, 5));
+      final foreign = gps('c.jpg', 52.52, 13.405, DateTime(2026, 1, 5));
+      expect(isOrganizeTarget(noGps, dateOnly: false), isFalse);
+      expect(isOrganizeTarget(foreign, dateOnly: false), isTrue);
+      expect(
+        excludedReason(noGps, inPeriod: true, includeDomestic: false),
+        contains('위치 없음'),
+      );
+      expect(
+        excludedReason(domestic, inPeriod: true, includeDomestic: false),
+        contains('국내'),
+      );
+      expect(
+        excludedReason(foreign, inPeriod: true, includeDomestic: false),
+        isNull,
+      );
+    });
+
+    testWidgets('기간 설정 선택 시트: 두 선택지 표시·탭 전달', (tester) async {
+      PeriodFolderMode? picked;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PeriodFolderModeSheet(
+              strings: const AppStrings('ko'),
+              current: PeriodFolderMode.gps,
+              folderName: '26.1.3-1.10',
+              onPick: (m) => picked = m,
+            ),
+          ),
+        ),
+      );
+      expect(find.text('이 기간 사진, 어떻게 폴더로 만들까요?'), findsOneWidget);
+      expect(find.text('촬영날짜로 만들기'), findsOneWidget);
+      expect(find.text('GPS 일치·추정으로 만들기'), findsOneWidget);
+      expect(find.textContaining('26.1.3-1.10'), findsOneWidget);
+      await tester.tap(find.text('촬영날짜로 만들기'));
+      expect(picked, PeriodFolderMode.dateOnly);
+      await tester.tap(find.text('GPS 일치·추정으로 만들기'));
+      expect(picked, PeriodFolderMode.gps);
+    });
+
+    testWidgets('분류 진행 카드: 제목·진행률·취소 버튼', (tester) async {
+      var cancelled = false;
+      final progress = ValueNotifier<(int, int)>((30, 120));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ClassifyProgressCard(
+              strings: const AppStrings('ko'),
+              progress: progress,
+              onCancel: () => cancelled = true,
+            ),
+          ),
+        ),
+      );
+      expect(find.text('사진 분류 중이에요'), findsOneWidget);
+      expect(find.text('30 / 120'), findsOneWidget);
+      expect(find.text('25%'), findsOneWidget);
+      await tester.tap(find.text('취소'));
+      expect(cancelled, isTrue);
     });
   });
 }

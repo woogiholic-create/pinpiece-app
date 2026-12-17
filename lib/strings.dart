@@ -134,6 +134,41 @@ class AppStrings {
       _t({'ko': '여행 기간 지정', 'en': 'Trip dates', 'ja': '旅行期間を指定'});
   String get pickPeriod =>
       _t({'ko': '여행 기간 선택', 'en': 'Pick trip dates', 'ja': '旅行期間を選択'});
+  String get periodFolderAskTitle => _t({
+    'ko': '이 기간 사진, 어떻게 폴더로 만들까요?',
+    'en': 'How should photos from these dates be foldered?',
+    'ja': 'この期間の写真、どうフォルダにしますか？',
+  });
+  String get periodFolderDateTitle =>
+      _t({'ko': '촬영날짜로 만들기', 'en': 'By capture date', 'ja': '撮影日で作る'});
+  String periodFolderDateBody(String folder) => _t({
+    'ko': 'GPS 확인 없이 $folder 폴더 하나로 모아요. 위치 없는 사진과 국내 사진도 포함돼요.',
+    'en':
+        'One folder, $folder, with no GPS check. Photos without location and domestic photos are included.',
+    'ja': 'GPS確認なしで $folder フォルダにまとめます。位置のない写真も含まれます。',
+  });
+  String get periodFolderGpsTitle => _t({
+    'ko': 'GPS 일치·추정으로 만들기',
+    'en': 'By GPS match & estimate',
+    'ja': 'GPS一致・推定で作る',
+  });
+  String get periodFolderGpsBody => _t({
+    'ko': '나라·도시로 나누고, GPS 없는 사진은 앞뒤 사진으로 위치를 추정해요.',
+    'en':
+        'Split by country and city; photos without GPS are placed by nearby photos.',
+    'ja': '国・都市で分け、GPSのない写真は前後の写真から推定します。',
+  });
+  String get periodFolderCurrent =>
+      _t({'ko': '폴더 방식', 'en': 'Folder style', 'ja': 'フォルダ方式'});
+  String get periodFolderChange =>
+      _t({'ko': '바꾸기', 'en': 'Change', 'ja': '変更'});
+  String get classifyingTitle =>
+      _t({'ko': '사진 분류 중이에요', 'en': 'Sorting your photos', 'ja': '写真を分類中です'});
+  String get classifyingBody => _t({
+    'ko': '촬영 날짜와 위치를 확인하고 있어요. 잠시만 기다려주세요.',
+    'en': 'Checking capture dates and locations. One moment.',
+    'ja': '撮影日と位置を確認しています。少々お待ちください。',
+  });
   String get countriesUnit => _t({'ko': '개 나라', 'en': 'countries'});
   String get showRoute => _t({'ko': '이동 경로', 'en': 'Route'});
   String get tapHint =>
