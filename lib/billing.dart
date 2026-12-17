@@ -175,7 +175,9 @@ const kBlockStoreChunkChars = 6000;
 /// 카운트만큼은 재설치 후 복원된다.
 Map<String, String> encodeCounterEntries(FreeCounterSnapshot snap) {
   final entries = <String, String>{kBlockStoreCountKey: '${snap.count}'};
-  final sorted = snap.keys.toList()..sort();
+  // Block Store는 항목 최대 16개까지라, 키가 아주 많으면(평생 이용권 등)
+  // 카운트 항목을 우선하고 키는 앞부분만 저장한다.
+  final sorted = (snap.keys.toList()..sort()).take(4200);
   var chunk = StringBuffer();
   var index = 0;
   void flush() {
@@ -211,7 +213,7 @@ FreeCounterSnapshot decodeCounterEntries(Map<String, String> entries) {
 
 /// 읽어올 Block Store 항목 키 목록 (카운트 + 키 청크 최대 개수).
 /// 청크 수는 한도 2,000장 기준 여유 있게 잡는다.
-List<String> counterEntryKeysToRead({int maxChunks = 16}) => [
+List<String> counterEntryKeysToRead({int maxChunks = 12}) => [
   kBlockStoreCountKey,
   for (var i = 0; i < maxChunks; i++) '$kBlockStoreKeysPrefix$i',
 ];

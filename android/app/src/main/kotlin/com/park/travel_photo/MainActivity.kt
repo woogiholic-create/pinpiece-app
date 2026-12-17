@@ -120,7 +120,7 @@ class MainActivity : FlutterActivity() {
                     client.retrieveBytes(request)
                         .addOnSuccessListener { response ->
                             val out = mutableMapOf<String, String>()
-                            for ((key, data) in response.blockstoreData) {
+                            for ((key, data) in response.blockstoreDataMap) {
                                 out[key] = String(data.bytes, Charsets.UTF_8)
                             }
                             result.success(out)
