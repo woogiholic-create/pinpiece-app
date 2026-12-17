@@ -1,6 +1,9 @@
 name: Tests
 on:
   workflow_dispatch:
+  schedule:
+    # 에뮬레이터 통합 테스트는 주 1회 (월요일 03:00 UTC) + 수동 실행
+    - cron: '0 3 * * 1'
   push:
     branches: [main]
     paths:
@@ -9,6 +12,8 @@ on:
       - 'test/**'
       - 'integration_test/**'
       - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - 'analysis_options.yaml'
       - '.github/workflows/test.yml'
 concurrency:
   group: tests-${{ github.ref }}
@@ -16,6 +21,7 @@ concurrency:
 jobs:
   unit-widget:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -33,7 +39,10 @@ jobs:
           name: unit-test-log
           path: test-log.txt
   emulator:
+    # 비싼 에뮬레이터 테스트는 푸시마다 돌리지 않는다 (수동/주간만)
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

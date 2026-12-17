@@ -709,6 +709,53 @@ String durationLabel(int? ms) {
 /// 테스트용 공개 래퍼
 DateTime? dateFromFilename(String name) => _dateFromFilename(name);
 
+/// 테스트용 공개 래퍼
+DateTime? parseExifDate(String? s) => _parseExifDate(s);
+
+/// 기간 포함 판정: 시작일 00:00부터 종료일 다음 날 00:00 직전까지.
+/// 종료일 23:59:59.500 같은 사진이 빠지지 않게 날짜 단위로 본다.
+bool isInPeriod(DateTime? takenAt, DateTime start, DateTime end) {
+  if (takenAt == null) return false;
+  final from = DateTime(start.year, start.month, start.day);
+  final until = DateTime(end.year, end.month, end.day + 1);
+  return !takenAt.isBefore(from) && takenAt.isBefore(until);
+}
+
+/// 목록 표시 여부: 국내 사진은 기본 제외 (직접 고른 사진·옵션 켠 경우 포함).
+/// 날짜 방식에서는 GPS를 확인하지 않으므로 국내·무GPS 사진도 모두 포함.
+bool isVisiblePhoto(
+  PhotoItem p, {
+  required bool includeDomestic,
+  required bool dateOnly,
+}) {
+  if (dateOnly) return true;
+  return includeDomestic || p.manualPick || !p.isDomestic;
+}
+
+/// 폴더 이름 한 조각 정제: 경로 구분자·예약 문자·'..' 같은 값이
+/// 실제 경로를 벗어나거나 하위 폴더를 만들지 않게 한다.
+/// (사용자가 직접 입력한 여행 폴더 이름, 특수문자 도시명 등)
+String sanitizeFolderSegment(String raw) {
+  var v = raw.replaceAll(RegExp(r'[/\\:*?"<>|\x00-\x1f]'), '_').trim();
+  v = v.replaceAll(RegExp(r'^[. ]+|[. ]+$'), '');
+  if (v.isEmpty) return '폴더';
+  final runes = v.runes.toList();
+  if (runes.length > 80) v = String.fromCharCodes(runes.take(80)).trim();
+  return v.isEmpty ? '폴더' : v;
+}
+
+/// 같은 이름 파일이 이미 있으면 '이름 (1).ext' 식으로 비켜 간다.
+String uniqueFileName(String name, bool Function(String) exists) {
+  final safe = sanitizeFolderSegment(name);
+  if (!exists(safe)) return safe;
+  final dot = safe.lastIndexOf('.');
+  final stem = dot > 0 ? safe.substring(0, dot) : safe;
+  final ext = dot > 0 ? safe.substring(dot) : '';
+  var n = 1;
+  while (exists('$stem (${n++})$ext')) {}
+  return '$stem (${n - 1})$ext';
+}
+
 /// 여행 기간을 설정했을 때 그 기간 사진을 폴더로 만드는 방식.
 /// dateOnly: GPS 확인 없이 촬영날짜(기간) 폴더 하나로.
 /// gps: 기존 방식 — GPS 나라/도시 분류 + 무GPS 추정.
@@ -745,7 +792,9 @@ String? excludedReason(
 }) {
   if (!inPeriod) return '기간 밖이라 제외';
   if (dateOnly) {
-    return (p.path.isEmpty && p.uri.isEmpty) ? '샘플이라 실제 파일 없음' : null;
+    if (p.path.isEmpty && p.uri.isEmpty) return '샘플이라 실제 파일 없음';
+    if (p.takenAt == null) return '촬영날짜 없음 (날짜 폴더에 넣을 수 없음)';
+    return null;
   }
   if (!includeDomestic && !p.manualPick && p.isDomestic) {
     return '국내 사진이라 제외 (설정에서 포함 가능)';
@@ -821,23 +870,51 @@ DateTime? _parseExifDate(String? s) {
   if (s == null || s.length < 19) return null;
   final normalized =
       '${s.substring(0, 10).replaceAll(':', '-')}T${s.substring(11, 19)}';
-  return DateTime.tryParse(normalized);
+  final dt = DateTime.tryParse(normalized);
+  if (dt == null) return null;
+  // DateTime은 2026-02-30을 3월 2일로 넘겨버리므로 원본과 대조한다.
+  final parts = normalized.split(RegExp(r'[-T:]'));
+  if (parts.length < 6) return null;
+  final nums = parts.take(6).map(int.tryParse).toList();
+  if (nums.any((n) => n == null)) return null;
+  if (dt.year != nums[0] ||
+      dt.month != nums[1] ||
+      dt.day != nums[2] ||
+      dt.hour != nums[3] ||
+      dt.minute != nums[4] ||
+      dt.second != nums[5]) {
+    return null;
+  }
+  if (dt.year < 1990) return null; // 카메라 시계 미설정(1970 등)은 날짜 없음 취급
+  return dt;
 }
 
 /// 파일 이름 속 날짜 (예: IMG_20261127_..., 2026-11-27, PXL_20261127,
 /// 카톡 수신 사진의 에포크 ms 파일명 1793017967079.jpg)
 DateTime? _dateFromFilename(String name) {
-  // 에포크 파일명을 먼저 본다. 숫자열 안에 20xx가 우연히 들어 있으면
-  // 아래 정규식이 엉뚱한 날짜를 만들 수 있다.
-  final epoch = RegExp(r'^(\d{13}|\d{10})(?=\D|$)').firstMatch(name);
-  if (epoch != null) {
-    final v = int.parse(epoch.group(1)!);
-    final ms = epoch.group(1)!.length == 13 ? v : v * 1000;
-    final dt = DateTime.fromMillisecondsSinceEpoch(ms);
-    if (dt.year >= 2000 && dt.year <= 2100) return dt;
-    return null;
+  // 숫자 덩어리를 먼저 본다. 에포크 파일명(카톡 수신 사진)은 접두사가
+  // 붙어 있어도(예: KakaoTalk_1793017967079.jpg) 인식하고, 숫자열 안에
+  // 20xx가 우연히 들어 있어 엉뚱한 날짜를 만들지 않게 한다.
+  for (final run in RegExp(r'\d+').allMatches(name)) {
+    final digits = run.group(0)!;
+    if (digits.length == 13 || digits.length == 10) {
+      final v = int.parse(digits);
+      final ms = digits.length == 13 ? v : v * 1000;
+      final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+      if (dt.year >= 2000 && dt.year <= 2100) return dt;
+      continue;
+    }
+    // YYYYMMDD로 시작하는 덩어리 (IMG_20261127, 20261127101530 등)
+    if (digits.length >= 8 && digits.startsWith('20')) {
+      final y = int.parse(digits.substring(0, 4));
+      final mo = int.parse(digits.substring(4, 6));
+      final d = int.parse(digits.substring(6, 8));
+      final dt = DateTime(y, mo, d);
+      if (mo >= 1 && mo <= 12 && dt.month == mo && dt.day == d) return dt;
+    }
   }
-  final m = RegExp(r'(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})').firstMatch(name);
+  // 구분자 있는 날짜 (2026-11-27, 2026.11.27 등)
+  final m = RegExp(r'(20\d{2})[-_.](\d{2})[-_.](\d{2})').firstMatch(name);
   if (m == null) return null;
   final y = int.parse(m.group(1)!);
   final mo = int.parse(m.group(2)!);
@@ -903,7 +980,14 @@ Future<PhotoItem> _photoFromBytes(
       );
     } catch (_) {}
   }
-  if (lat == 0 && lng == 0) {
+  // 깨진 GPS 값(범위 밖·NaN·한쪽만 있음)은 위치 없음으로 취급한다.
+  if (lat == null ||
+      lng == null ||
+      !lat.isFinite ||
+      !lng.isFinite ||
+      lat.abs() > 90 ||
+      lng.abs() > 180 ||
+      (lat == 0 && lng == 0)) {
     lat = null;
     lng = null;
   }
@@ -939,6 +1023,35 @@ Future<PhotoItem> _photoFromBytes(
     durationMs: durationMs,
   );
 }
+
+/// 테스트용 공개 래퍼: 합성 바이트/메타데이터로 PhotoItem 만들기
+Future<PhotoItem> photoItemFromBytes(
+  List<int> bytes,
+  String name, {
+  String path = '/tmp/synthetic',
+  String uri = '',
+  DateTime? fallbackDate,
+  double? nativeLat,
+  double? nativeLng,
+  String? nativeDate,
+  bool manualPick = false,
+  String? albumId,
+  bool isVideo = false,
+  int? durationMs,
+}) => _photoFromBytes(
+  bytes,
+  name,
+  path: path,
+  uri: uri,
+  fallbackDate: fallbackDate,
+  nativeLat: nativeLat,
+  nativeLng: nativeLng,
+  nativeDate: nativeDate,
+  manualPick: manualPick,
+  albumId: albumId,
+  isVideo: isVideo,
+  durationMs: durationMs,
+);
 
 /// 촬영시간 기준 위치 추정 결과
 typedef _TimeInference = ({
@@ -1049,7 +1162,23 @@ _TimeInference? _inferByTime(DateTime takenAt, List<PhotoItem> gpsSorted) {
 ///    여러 나라·긴 기간이 섞이면 일괄 추정하지 않는다)
 /// 1) 촬영시간 앞뒤 GPS 사진 추정 (_inferByTime)
 /// 2) 파일명 도시명
+int _byTakenAtThenName(PhotoItem a, PhotoItem b) {
+  final byTime = a.takenAt!.compareTo(b.takenAt!);
+  if (byTime != 0) return byTime;
+  final byName = a.name.compareTo(b.name);
+  return byName != 0 ? byName : a.path.compareTo(b.path);
+}
+
 void computeRecommendations(List<PhotoItem> photos) {
+  // 재계산 시 옛 추정이 남지 않게 먼저 지운다.
+  for (final p in photos) {
+    if (p.place == null) {
+      p.recommended = null;
+      p.recommendReason = null;
+      p.inferenceConfidence = null;
+      p.recommendedFromAlbum = false;
+    }
+  }
   // 0) 앨범 단위 추정: 앨범을 직접 골랐다는 건 같은 여행이라는 뜻이다.
   final byAlbum = <String, List<PhotoItem>>{};
   for (final p in photos) {
@@ -1060,20 +1189,24 @@ void computeRecommendations(List<PhotoItem> photos) {
         albumPhotos
             .where((p) => p.hasGps && p.place != null && p.takenAt != null)
             .toList()
-          ..sort((a, b) => a.takenAt!.compareTo(b.takenAt!));
+          ..sort(_byTakenAtThenName);
     if (gpsInAlbum.isEmpty) return;
     final countryCount = <String, int>{};
     for (final g in gpsInAlbum) {
       countryCount[g.place!.country] =
           (countryCount[g.place!.country] ?? 0) + 1;
     }
-    final dominant = countryCount.entries.reduce(
-      (a, b) => a.value >= b.value ? a : b,
-    );
-    final spanDays = gpsInAlbum.last.takenAt!
-        .difference(gpsInAlbum.first.takenAt!)
-        .inDays;
-    if (dominant.value / gpsInAlbum.length < 0.8 || spanDays > 90) return;
+    final sortedCountries = countryCount.entries.toList()
+      ..sort((a, b) {
+        final byCount = b.value.compareTo(a.value);
+        return byCount != 0 ? byCount : a.key.compareTo(b.key);
+      });
+    final dominant = sortedCountries.first;
+    final span = gpsInAlbum.last.takenAt!.difference(gpsInAlbum.first.takenAt!);
+    if (dominant.value / gpsInAlbum.length < 0.8 ||
+        span > const Duration(days: 90)) {
+      return;
+    }
     final dominantGps = gpsInAlbum
         .where((g) => g.place!.country == dominant.key)
         .toList();
@@ -1113,7 +1246,7 @@ void computeRecommendations(List<PhotoItem> photos) {
       photos
           .where((p) => p.hasGps && p.place != null && p.takenAt != null)
           .toList()
-        ..sort((a, b) => a.takenAt!.compareTo(b.takenAt!));
+        ..sort(_byTakenAtThenName);
   for (final p in photos) {
     if (p.place != null || p.recommendedFromAlbum) continue;
     // 1) 촬영시간 앞뒤 GPS 사진 추정
@@ -1146,12 +1279,15 @@ void assignTrips(List<PhotoItem> items) {
   // 스스로 만들지 않고, 아래에서 같은 앨범/도시 GPS 사진의 구간을 따른다.
   final dated =
       placed.where((p) => p.takenAt != null && !p.inferredPlace).toList()
-        ..sort((a, b) => a.takenAt!.compareTo(b.takenAt!));
+        ..sort(_byTakenAtThenName);
   final tripOf = <PhotoItem, int>{};
   var tripId = -1;
   DateTime? prev;
   for (final p in dated) {
-    if (prev == null || p.takenAt!.difference(prev).inDays > 21) tripId++;
+    if (prev == null ||
+        p.takenAt!.difference(prev) > const Duration(days: 21)) {
+      tripId++;
+    }
     tripOf[p] = tripId;
     prev = p.takenAt;
   }
@@ -1208,6 +1344,82 @@ void assignTrips(List<PhotoItem> items) {
     p.tripLabel = ref?.tripLabel;
     p.segmentDate = ref?.segmentDate;
   }
+}
+
+String _partValueFor(
+  NamePart part,
+  PhotoItem p,
+  String folderLang,
+  AppStrings fs,
+) => switch (part) {
+  NamePart.date => p.segmentDate ?? fs.unknownDate,
+  NamePart.flag => p.place == null ? '' : flagEmoji(p.place!.country),
+  NamePart.country => p.countryOf(folderLang, fs),
+  NamePart.city => p.cityOf(folderLang, fs),
+};
+
+String composedFolderName(
+  PhotoItem p, {
+  required List<NamePart> nameParts,
+  required String folderLang,
+  required AppStrings fs,
+  bool excludeCountry = false,
+}) {
+  final parts = nameParts
+      .where((part) => !(excludeCountry && part == NamePart.country))
+      .map((part) => _partValueFor(part, p, folderLang, fs))
+      .where((v) => v.isNotEmpty)
+      .toList();
+  if (parts.isEmpty) return p.countryOf(folderLang, fs);
+  return parts.join('_');
+}
+
+/// 정리 목적지 폴더 조각들 (순수 함수 — 미리보기와 실행이 같은 값을 쓴다).
+/// 모든 조각은 정제돼 경로를 벗어나지 않는다.
+List<String> destSegmentsFor(
+  PhotoItem p, {
+  required bool dateOnly,
+  DateTime? periodStart,
+  DateTime? periodEnd,
+  bool inTravelPeriod = false,
+  String travelFolderName = '',
+  required List<NamePart> nameParts,
+  required DepthMode depth,
+  bool nestInCountry = false,
+  required String folderLang,
+  required AppStrings fs,
+}) {
+  List<String> clean(List<String> segs) =>
+      segs.map(sanitizeFolderSegment).toList();
+  // 날짜 방식: 나라 구분 없이 기간 날짜 폴더 하나로
+  if (dateOnly && periodStart != null && periodEnd != null) {
+    return clean([fs.rootFolder, dateRangeFolderName(periodStart, periodEnd)]);
+  }
+  if (inTravelPeriod) return clean([fs.rootFolder, travelFolderName]);
+  final country = p.countryOf(folderLang, fs);
+  final city = p.cityOf(folderLang, fs);
+  final needCityFolder =
+      depth == DepthMode.countryCity && !nameParts.contains(NamePart.city);
+  if (nestInCountry) {
+    final inner = composedFolderName(
+      p,
+      nameParts: nameParts,
+      folderLang: folderLang,
+      fs: fs,
+      excludeCountry: true,
+    );
+    return clean([
+      fs.rootFolder,
+      country,
+      if (inner != country) inner,
+      if (needCityFolder) city,
+    ]);
+  }
+  return clean([
+    fs.rootFolder,
+    composedFolderName(p, nameParts: nameParts, folderLang: folderLang, fs: fs),
+    if (needCityFolder) city,
+  ]);
 }
 
 List<PhotoItem> _samplePhotos() {
@@ -1797,26 +2009,8 @@ class _HomePageState extends State<HomePage> {
   List<PhotoItem> get _periodPhotos {
     final period = _period;
     if (period == null) return _photos;
-    final start = DateTime(
-      period.start.year,
-      period.start.month,
-      period.start.day,
-    );
-    final end = DateTime(
-      period.end.year,
-      period.end.month,
-      period.end.day,
-      23,
-      59,
-      59,
-    );
     return _photos
-        .where(
-          (p) =>
-              p.takenAt != null &&
-              !p.takenAt!.isBefore(start) &&
-              !p.takenAt!.isAfter(end),
-        )
+        .where((p) => isInPeriod(p.takenAt, period.start, period.end))
         .toList();
   }
 
@@ -1827,11 +2021,15 @@ class _HomePageState extends State<HomePage> {
 
   /// 국내 사진은 기본 제외 (직접 고른 사진·옵션 켠 경우 포함).
   /// 날짜 방식에서는 GPS를 확인하지 않으므로 국내·무GPS 사진도 모두 포함.
-  List<PhotoItem> get _visiblePhotos => _dateOnlyActive
-      ? _periodPhotos
-      : _periodPhotos
-            .where((p) => _includeDomestic || p.manualPick || !p.isDomestic)
-            .toList();
+  List<PhotoItem> get _visiblePhotos => _periodPhotos
+      .where(
+        (p) => isVisiblePhoto(
+          p,
+          includeDomestic: _includeDomestic,
+          dateOnly: _dateOnlyActive,
+        ),
+      )
+      .toList();
 
   int get _domesticExcluded => _periodPhotos.length - _visiblePhotos.length;
 
@@ -2635,48 +2833,22 @@ class _HomePageState extends State<HomePage> {
   }
 
   // ---------- 폴더 이름 조합 ----------
-  String _partValue(NamePart part, PhotoItem p) => switch (part) {
-    NamePart.date => p.segmentDate ?? _fs.unknownDate,
-    NamePart.flag => p.place == null ? '' : flagEmoji(p.place!.country),
-    NamePart.country => p.countryOf(_folderLangCode, _fs),
-    NamePart.city => p.cityOf(_folderLangCode, _fs),
-  };
-
-  String _composedName(PhotoItem p, {bool excludeCountry = false}) {
-    final parts = _nameParts
-        .where((part) => !(excludeCountry && part == NamePart.country))
-        .map((part) => _partValue(part, p))
-        .where((v) => v.isNotEmpty)
-        .toList();
-    if (parts.isEmpty) return p.countryOf(_folderLangCode, _fs);
-    return parts.join('_');
-  }
+  String _partValue(NamePart part, PhotoItem p) =>
+      _partValueFor(part, p, _folderLangCode, _fs);
 
   bool _inTravelPeriod(PhotoItem p) {
     if (_travelPeriod == null) return false;
     if (_travelNameTemplate == 'custom' && _travelFolderName.trim().isEmpty) {
       return false;
     }
-    if (p.takenAt == null) return false;
-    final start = DateTime(
-      _travelPeriod!.start.year,
-      _travelPeriod!.start.month,
-      _travelPeriod!.start.day,
-    );
-    final end = DateTime(
-      _travelPeriod!.end.year,
-      _travelPeriod!.end.month,
-      _travelPeriod!.end.day,
-      23,
-      59,
-      59,
-    );
-    return !p.takenAt!.isBefore(start) && !p.takenAt!.isAfter(end);
+    return isInPeriod(p.takenAt, _travelPeriod!.start, _travelPeriod!.end);
   }
 
   /// 여행모드 폴더 이름: 직접 입력 또는 선택한 틀대로 자동 조합
   String _travelFolderFor(PhotoItem p) {
-    if (_travelNameTemplate == 'custom') return _travelFolderName.trim();
+    if (_travelNameTemplate == 'custom') {
+      return sanitizeFolderSegment(_travelFolderName);
+    }
     final parts = switch (_travelNameTemplate) {
       'dateFlagCountry' => [NamePart.date, NamePart.flag, NamePart.country],
       'dateCountry' => [NamePart.date, NamePart.country],
@@ -2687,31 +2859,24 @@ class _HomePageState extends State<HomePage> {
         .map((part) => _partValue(part, p))
         .where((v) => v.isNotEmpty)
         .join('_');
-    return name.isEmpty ? _travelFolderName.trim() : name;
+    return name.isEmpty
+        ? sanitizeFolderSegment(_travelFolderName)
+        : sanitizeFolderSegment(name);
   }
 
-  List<String> _destSegments(PhotoItem p) {
-    // 날짜 방식: 나라 구분 없이 기간 날짜 폴더 하나로
-    if (_dateOnlyActive) {
-      final period = _period!;
-      return [_fs.rootFolder, dateRangeFolderName(period.start, period.end)];
-    }
-    if (_inTravelPeriod(p)) return [_fs.rootFolder, _travelFolderFor(p)];
-    final country = p.countryOf(_folderLangCode, _fs);
-    final city = p.cityOf(_folderLangCode, _fs);
-    final needCityFolder =
-        _depth == DepthMode.countryCity && !_nameParts.contains(NamePart.city);
-    if (_nestInCountry) {
-      final inner = _composedName(p, excludeCountry: true);
-      return [
-        _fs.rootFolder,
-        country,
-        if (inner != country) inner,
-        if (needCityFolder) city,
-      ];
-    }
-    return [_fs.rootFolder, _composedName(p), if (needCityFolder) city];
-  }
+  List<String> _destSegments(PhotoItem p) => destSegmentsFor(
+    p,
+    dateOnly: _dateOnlyActive,
+    periodStart: _period?.start,
+    periodEnd: _period?.end,
+    inTravelPeriod: _inTravelPeriod(p),
+    travelFolderName: _travelFolderFor(p),
+    nameParts: _nameParts,
+    depth: _depth,
+    nestInCountry: _nestInCountry,
+    folderLang: _folderLangCode,
+    fs: _fs,
+  );
 
   String get _examplePath {
     if (_dateOnlyActive) {
@@ -3108,20 +3273,17 @@ class _HomePageState extends State<HomePage> {
         await _saf.invokeMethod<String>('copyTo', {
           'src': src,
           'destDirUri': destDir,
-          'name': p.name,
+          'name': sanitizeFolderSegment(p.name),
         });
         return;
       }
       final destDir = Directory('$appBase/${segments.join('/')}');
       await destDir.create(recursive: true);
-      var dest = '${destDir.path}/${p.name}';
-      var n = 1;
-      while (await File(dest).exists()) {
-        final dot = p.name.lastIndexOf('.');
-        final stem = dot > 0 ? p.name.substring(0, dot) : p.name;
-        final ext = dot > 0 ? p.name.substring(dot) : '';
-        dest = '${destDir.path}/$stem (${n++})$ext';
-      }
+      final destName = uniqueFileName(
+        p.name,
+        (n) => File('${destDir.path}/$n').existsSync(),
+      );
+      final dest = '${destDir.path}/$destName';
       if (p.uri.isNotEmpty) {
         // 큰 영상도 메모리에 올리지 않고 스트리밍 복사
         final ok = await _saf.invokeMethod<bool>('copyToFile', {
