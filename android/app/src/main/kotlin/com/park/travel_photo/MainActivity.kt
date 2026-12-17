@@ -20,6 +20,10 @@ import android.os.Build
 import android.os.StatFs
 import android.provider.DocumentsContract
 import android.util.Size
+import com.google.android.gms.auth.blockstore.Blockstore
+import com.google.android.gms.auth.blockstore.DeleteBytesRequest
+import com.google.android.gms.auth.blockstore.RetrieveBytesRequest
+import com.google.android.gms.auth.blockstore.StoreBytesData
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -60,6 +64,87 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result -> handle(call, result) }
+        // 무료 카운터를 앱 삭제/재설치 후에도 유지하기 위한 Block Store 채널.
+        // Play 서비스가 없거나 백업이 꺼져 있으면 실패를 돌려주고
+        // Dart 쪽이 로컬 저장으로 폴백한다.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pinpiece/blockstore")
+            .setMethodCallHandler { call, result -> handleBlockStore(call, result) }
+    }
+
+    private fun handleBlockStore(call: MethodCall, result: MethodChannel.Result) {
+        try {
+            val client = Blockstore.getClient(this)
+            when (call.method) {
+                "store" -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val entries = call.argument<Map<String, String>>("entries")
+                        ?: emptyMap()
+                    if (entries.isEmpty()) {
+                        result.success(null)
+                        return
+                    }
+                    var remaining = entries.size
+                    var firstError: Exception? = null
+                    for ((key, value) in entries) {
+                        val data = StoreBytesData.Builder()
+                            .setBytes(value.toByteArray(Charsets.UTF_8))
+                            .setKey(key)
+                            .setShouldBackupToCloud(true)
+                            .build()
+                        client.storeBytes(data)
+                            .addOnCompleteListener { task ->
+                                if (!task.isSuccessful && firstError == null) {
+                                    firstError = task.exception
+                                }
+                                remaining--
+                                if (remaining == 0) {
+                                    val e = firstError
+                                    if (e == null) {
+                                        result.success(null)
+                                    } else {
+                                        result.error("blockstore", e.message, null)
+                                    }
+                                }
+                            }
+                    }
+                }
+                "retrieve" -> {
+                    val keys = call.argument<List<String>>("keys") ?: emptyList()
+                    if (keys.isEmpty()) {
+                        result.success(emptyMap<String, String>())
+                        return
+                    }
+                    val request = RetrieveBytesRequest.Builder()
+                        .setKeys(keys)
+                        .build()
+                    client.retrieveBytes(request)
+                        .addOnSuccessListener { response ->
+                            val out = mutableMapOf<String, String>()
+                            for ((key, data) in response.blockstoreData) {
+                                out[key] = String(data.bytes, Charsets.UTF_8)
+                            }
+                            result.success(out)
+                        }
+                        .addOnFailureListener { e ->
+                            result.error("blockstore", e.message, null)
+                        }
+                }
+                "delete" -> {
+                    val keys = call.argument<List<String>>("keys") ?: emptyList()
+                    val request = DeleteBytesRequest.Builder()
+                        .setKeys(keys)
+                        .build()
+                    client.deleteBytes(request)
+                        .addOnSuccessListener { result.success(null) }
+                        .addOnFailureListener { e ->
+                            result.error("blockstore", e.message, null)
+                        }
+                }
+                else -> result.notImplemented()
+            }
+        } catch (e: Exception) {
+            result.error("blockstore", e.message, null)
+        }
     }
 
     private fun prefs() = getSharedPreferences("pinpiece", MODE_PRIVATE)

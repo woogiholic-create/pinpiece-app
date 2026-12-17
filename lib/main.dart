@@ -8,11 +8,13 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'billing.dart';
 import 'cities.dart';
 import 'flags.dart';
 import 'names.dart';
 import 'organize_tx.dart';
 
+export 'billing.dart';
 export 'organize_tx.dart';
 import 'strings.dart';
 import 'tile_map.dart';
@@ -602,7 +604,7 @@ class ClassifyProgressCard extends StatelessWidget {
 }
 
 const kHomeCountry = '한국';
-const kFreeLimit = 2000;
+// 무료 한도 kFreeLimit(2,000장)과 평생 이용권 상품 ID는 billing.dart 참고.
 
 /// GPS 없는 사진 위치 추정 신뢰도. 낮음은 타일에 '추정 낮음'으로 표시한다.
 enum InferenceConfidence { high, medium, low }
@@ -1909,7 +1911,45 @@ class _HomePageState extends State<HomePage> {
   // 이미 정리한 사진 고유 키 — 같은 사진 재실행 시 무료 장수 중복 차감 방지
   final Set<String> _organizedKeys = {};
   bool _oldFolderNoticeShown = false;
+  // 평생 이용권: 스토어 재조회 결과가 기준, 로컬 값은 캐시.
   bool _lifetimeOwned = false;
+  EntitlementPhase _entitlementPhase = EntitlementPhase.unknown;
+  String? _lifetimePrice; // 스토어에서 받아온 가격 표시 문자열
+  final BlockStoreCounter _blockStore = BlockStoreCounter();
+  late final LifetimeBilling _billing = LifetimeBilling(
+    onPhase: (phase) {
+      if (!mounted) return;
+      setState(() {
+        _entitlementPhase = phase;
+        _lifetimeOwned = phase == EntitlementPhase.owned;
+      });
+      _saveSettings();
+    },
+    onNotice: (notice) {
+      switch (notice) {
+        case BillingNotice.purchased:
+          _toast(_s.purchaseSuccess);
+        case BillingNotice.restored:
+          _toast(_s.restoreSuccess);
+        case BillingNotice.restoreNone:
+          _toast(_s.restoreNone);
+        case BillingNotice.pending:
+          _toast(_s.purchasePending);
+        case BillingNotice.canceled:
+          _toast(_s.purchaseCanceled);
+        case BillingNotice.failed:
+          _toast(_s.purchaseFailed);
+        case BillingNotice.storeUnavailable:
+          _toast(_s.storeUnavailable);
+        case BillingNotice.productNotFound:
+          _toast(_s.productNotReady);
+      }
+    },
+    onPrice: (price) {
+      if (mounted) setState(() => _lifetimePrice = price);
+    },
+    log: _log,
+  );
   // 여행 모드 (기본 숨김, 설정 > 개발자 메뉴에서 켜면 메인에 표시)
   bool _travelModeEnabled = false;
   DateTimeRange? _travelPeriod;
@@ -2019,8 +2059,63 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
-    _loadSettings();
+    _loadSettings().then((_) async {
+      // 로컬 캐시로 먼저 표시하고, 스토어 재조회로 이용권을 확정한다.
+      _billing.seedCachedOwned(_lifetimeOwned);
+      if (_lifetimeOwned) _entitlementPhase = EntitlementPhase.owned;
+      await _mergeBlockStoreCounter();
+      await _billing.init();
+    });
     _loadDestFolder();
+  }
+
+  @override
+  void dispose() {
+    _billing.dispose();
+    super.dispose();
+  }
+
+  /// Block Store에 저장된 무료 카운터와 로컬 값을 병합한다.
+  /// 재설치 후에는 로컬이 비어 있어 Block Store 값이 복원되고,
+  /// 병합 결과가 달라졌으면 양쪽에 다시 저장한다.
+  Future<void> _mergeBlockStoreCounter() async {
+    final remote = await _blockStore.load();
+    if (_blockStore.available == false) {
+      _log('Block Store 사용 불가 — 무료 카운터 로컬 저장으로 폴백: ${_blockStore.lastError}');
+    }
+    if (remote == null) {
+      // 저장된 값이 없으면 현재 로컬 값을 올려둔다.
+      await _persistCounterToBlockStore();
+      return;
+    }
+    final local = FreeCounterSnapshot(_organizedCount, {..._organizedKeys});
+    final merged = local.merge(remote);
+    if (merged.count != _organizedCount ||
+        merged.keys.length != _organizedKeys.length) {
+      if (!mounted) return;
+      setState(() {
+        _organizedCount = merged.count;
+        _organizedKeys
+          ..clear()
+          ..addAll(merged.keys);
+      });
+      _log(
+        '무료 카운터 병합: 로컬 ${local.count}장/키 ${local.keys.length}개, '
+        'Block Store ${remote.count}장/키 ${remote.keys.length}개 '
+        '→ ${merged.count}장',
+      );
+      _saveSettings();
+    }
+    await _persistCounterToBlockStore();
+  }
+
+  Future<void> _persistCounterToBlockStore() async {
+    final ok = await _blockStore.save(
+      FreeCounterSnapshot(_organizedCount, {..._organizedKeys}),
+    );
+    if (!ok) {
+      _log('Block Store 저장 실패 — 로컬에만 유지: ${_blockStore.lastError}');
+    }
   }
 
   Future<File> _settingsFile() async =>
@@ -2124,7 +2219,11 @@ class _HomePageState extends State<HomePage> {
         _organizedKeys
           ..clear()
           ..addAll(
-            (m['organizedKeys'] as List?)?.map((e) => e.toString()) ?? [],
+            // 옛 버전의 긴 고유 키는 짧은 해시 키로 마이그레이션
+            (m['organizedKeys'] as List?)?.map(
+                  (e) => shortOrganizedKey(e.toString()),
+                ) ??
+                [],
           );
         _lifetimeOwned = m['lifetimeOwned'] == true;
         _oldFolderNoticeShown = m['oldFolderNoticeShown'] == true;
@@ -3007,24 +3106,44 @@ class _HomePageState extends State<HomePage> {
               Text(_s.lifetimeBody, textAlign: TextAlign.center),
               SizedBox(height: 8),
               Text(
-                _s.freeRemaining(kFreeLimit - _organizedCount),
+                _lifetimeOwned
+                    ? _s.lifetimeOwned
+                    : _s.freeRemainingWithLifetime(
+                        freeRemainingCount(_organizedCount),
+                        _lifetimePrice,
+                      ),
                 style: TextStyle(color: kMuted),
               ),
-              const SizedBox(height: 18),
-              FilledButton(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _toast(_s.storeComingSoon);
-                },
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(50),
+              if (_entitlementPhase == EntitlementPhase.pending) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _s.purchasePending,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: kMuted, fontSize: 13),
                 ),
-                child: Text(_s.buyLifetime),
-              ),
+              ],
+              const SizedBox(height: 18),
+              if (!_lifetimeOwned)
+                FilledButton(
+                  onPressed: _entitlementPhase == EntitlementPhase.pending
+                      ? null
+                      : () {
+                          Navigator.pop(ctx);
+                          _billing.buy();
+                        },
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(50),
+                  ),
+                  child: Text(
+                    _lifetimePrice != null
+                        ? _s.buyLifetimePrice(_lifetimePrice!)
+                        : _s.buyLifetime,
+                  ),
+                ),
               TextButton(
                 onPressed: () {
                   Navigator.pop(ctx);
-                  _toast(_s.storeComingSoon);
+                  _billing.restore();
                 },
                 child: Text(_s.restorePurchase),
               ),
@@ -3123,7 +3242,29 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     final targets = _targets;
-    if (!_lifetimeOwned && _organizedCount + targets.length > kFreeLimit) {
+    // 무료 한도 게이트: 남은 장수가 0일 때만 막고, 남은 장수가 있으면
+    // 이번 실행이 한도를 넘더라도 여행 중간에서 자르지 않고 끝까지 허용한다.
+    // 이미 정리한 사진만 다시 실행하는 경우는 차감이 없어 항상 허용.
+    final newUniqueCount = targets
+        .map(
+          (p) => shortOrganizedKey(
+            organizedIdentityKey(
+              uri: p.uri,
+              name: p.name,
+              takenAt: p.takenAt,
+              size: p.sizeBytes,
+            ),
+          ),
+        )
+        .where((k) => !_organizedKeys.contains(k))
+        .toSet()
+        .length;
+    final gate = decideOrganizeGate(
+      lifetimeOwned: _lifetimeOwned,
+      organizedCount: _organizedCount,
+      newUniqueCount: newUniqueCount,
+    );
+    if (gate == OrganizeGate.blockedPaywall) {
       _showPaywall();
       return;
     }
@@ -3486,11 +3627,13 @@ class _HomePageState extends State<HomePage> {
     final counted = countNewOrganizedKeys(
       _organizedKeys,
       [...batch.done, ...batch.skipped].map(
-        (p) => organizedIdentityKey(
-          uri: p.uri,
-          name: p.name,
-          takenAt: p.takenAt,
-          size: p.sizeBytes,
+        (p) => shortOrganizedKey(
+          organizedIdentityKey(
+            uri: p.uri,
+            name: p.name,
+            takenAt: p.takenAt,
+            size: p.sizeBytes,
+          ),
         ),
       ),
     );
@@ -3499,6 +3642,8 @@ class _HomePageState extends State<HomePage> {
       ..addAll(counted.keys);
     _organizedCount += counted.newlyCounted;
     _saveSettings();
+    // 재설치 후에도 무료 카운터가 이어지도록 Block Store에도 저장.
+    _persistCounterToBlockStore();
     if (mounted) {
       setState(() {
         _busy = false;
@@ -3556,7 +3701,8 @@ class _HomePageState extends State<HomePage> {
                       ? '\n\n${_s.deleteRefusedNote(retryableDelete.length)}'
                       : deleteFailed > 0
                       ? '\n\n${_s.deleteFailedNote(deleteFailed)}'
-                      : ''}',
+                      : ''}'
+                  '\n\n${_lifetimeOwned ? _s.lifetimeOwned : _s.freeRemainingWithLifetime(freeRemainingCount(_organizedCount), _lifetimePrice)}',
                 ),
                 if (failures.isNotEmpty) ...[
                   const SizedBox(height: 12),
@@ -4567,9 +4713,16 @@ class _HomePageState extends State<HomePage> {
                     title: Text(
                       _lifetimeOwned
                           ? _s.lifetimeOwned
-                          : _s.freeRemaining(kFreeLimit - _organizedCount),
+                          : _s.freeRemainingWithLifetime(
+                              freeRemainingCount(_organizedCount),
+                              _lifetimePrice,
+                            ),
                     ),
-                    subtitle: Text(_s.lifetimeTitle),
+                    subtitle: Text(
+                      _entitlementPhase == EntitlementPhase.pending
+                          ? _s.purchasePending
+                          : _s.lifetimeTitle,
+                    ),
                     onTap: () {
                       Navigator.pop(ctx);
                       _showPaywall();
@@ -4632,8 +4785,11 @@ class _HomePageState extends State<HomePage> {
                       Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          'PinPiece 0.5.15\n'
-                          'organized=$_organizedCount lifetime=$_lifetimeOwned\n'
+                          'PinPiece 0.5.18\n'
+                          'organized=$_organizedCount lifetime=$_lifetimeOwned '
+                          'phase=${_entitlementPhase.name} '
+                          'price=${_lifetimePrice ?? '-'} '
+                          'blockStore=${_blockStore.available ?? '?'}\n'
                           '${_logs.isEmpty ? '(로그 없음)' : _logs.reversed.take(30).join('\n')}',
                           style: TextStyle(fontSize: 11, color: kMuted),
                         ),

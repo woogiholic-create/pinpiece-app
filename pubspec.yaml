@@ -1,7 +1,7 @@
 name: travel_photo
 description: "PinPiece - 여행 사진 자동 정리"
 publish_to: 'none'
-version: 0.5.17+36
+version: 0.5.18+37
 
 environment:
   sdk: ^3.9.0
@@ -15,6 +15,8 @@ dependencies:
   file_picker: ^8.1.2
   path_provider: ^2.1.5
   maplibre_gl: 0.22.0
+  in_app_purchase: ^3.2.3
+  in_app_purchase_android: ^0.4.0
 
 dev_dependencies:
   flutter_test:

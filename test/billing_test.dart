@@ -1,0 +1,286 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:travel_photo/billing.dart';
+import 'package:travel_photo/organize_tx.dart';
+
+void main() {
+  group('무료 한도 게이트 (2,000장)', () {
+    test('한도 안이면 허용', () {
+      expect(
+        decideOrganizeGate(
+          lifetimeOwned: false,
+          organizedCount: 0,
+          newUniqueCount: 500,
+        ),
+        OrganizeGate.allowed,
+      );
+      expect(
+        decideOrganizeGate(
+          lifetimeOwned: false,
+          organizedCount: 1999,
+          newUniqueCount: 1,
+        ),
+        OrganizeGate.allowed,
+      );
+      expect(
+        decideOrganizeGate(
+          lifetimeOwned: false,
+          organizedCount: 1500,
+          newUniqueCount: 500,
+        ),
+        OrganizeGate.allowed,
+      );
+    });
+
+    test('여행 중간에서 자르지 않기: 남은 장수가 있으면 넘겨도 끝까지 허용', () {
+      // 1,999장 사용, 새 여행 300장 → 이번 실행은 허용
+      expect(
+        decideOrganizeGate(
+          lifetimeOwned: false,
+          organizedCount: 1999,
+          newUniqueCount: 300,
+        ),
+        OrganizeGate.allowedOverLimit,
+      );
+      // 첫 실행이 2,500장이어도 허용 (한 번의 여행을 자르지 않음)
+      expect(
+        decideOrganizeGate(
+          lifetimeOwned: false,
+          organizedCount: 0,
+          newUniqueCount: 2500,
+        ),
+        OrganizeGate.allowedOverLimit,
+      );
+    });
+
+    test('남은 장수 0이면 다음 실행부터 차단', () {
+      expect(
+        decideOrganizeGate(
+          lifetimeOwned: false,
+          organizedCount: 2000,
+          newUniqueCount: 1,
+        ),
+        OrganizeGate.blockedPaywall,
+      );
+      // 한도를 넘겨 쓴 뒤(2,299장)도 차단
+      expect(
+        decideOrganizeGate(
+          lifetimeOwned: false,
+          organizedCount: 2299,
+          newUniqueCount: 10,
+        ),
+        OrganizeGate.blockedPaywall,
+      );
+    });
+
+    test('이미 정리한 사진만 재실행하면 차감 없이 허용', () {
+      expect(
+        decideOrganizeGate(
+          lifetimeOwned: false,
+          organizedCount: 2000,
+          newUniqueCount: 0,
+        ),
+        OrganizeGate.allowed,
+      );
+    });
+
+    test('이용권 보유 시 무제한', () {
+      expect(
+        decideOrganizeGate(
+          lifetimeOwned: true,
+          organizedCount: 99999,
+          newUniqueCount: 99999,
+        ),
+        OrganizeGate.allowed,
+      );
+    });
+
+    test('남은 장수 계산은 음수가 되지 않음', () {
+      expect(freeRemainingCount(0), 2000);
+      expect(freeRemainingCount(1999), 1);
+      expect(freeRemainingCount(2000), 0);
+      expect(freeRemainingCount(2500), 0);
+    });
+
+    test('재실행 미차감: 같은 키는 새로 세지 않음', () {
+      final first = countNewOrganizedKeys({}, ['a', 'b', 'c']);
+      expect(first.newlyCounted, 3);
+      final second = countNewOrganizedKeys(first.keys, ['a', 'b', 'c']);
+      expect(second.newlyCounted, 0);
+      final third = countNewOrganizedKeys(second.keys, ['c', 'd']);
+      expect(third.newlyCounted, 1);
+    });
+  });
+
+  group('이용권 상태 전이', () {
+    test('구매/복원 확인 시 보유', () {
+      expect(
+        applyEntitlementEvent(
+          EntitlementPhase.unknown,
+          EntitlementEvent.purchased,
+        ),
+        EntitlementPhase.owned,
+      );
+      expect(
+        applyEntitlementEvent(
+          EntitlementPhase.notOwned,
+          EntitlementEvent.restoredOwned,
+        ),
+        EntitlementPhase.owned,
+      );
+    });
+
+    test('재조회 성공 + 내역 없음이면 해제 (환불)', () {
+      expect(
+        applyEntitlementEvent(
+          EntitlementPhase.owned,
+          EntitlementEvent.restoredNone,
+        ),
+        EntitlementPhase.notOwned,
+      );
+    });
+
+    test('오류/스토어 불가 시 기존 상태 유지 (오프라인 잠금 방지)', () {
+      for (final e in [
+        EntitlementEvent.error,
+        EntitlementEvent.storeUnavailable,
+        EntitlementEvent.canceled,
+      ]) {
+        expect(
+          applyEntitlementEvent(EntitlementPhase.owned, e),
+          EntitlementPhase.owned,
+        );
+        expect(
+          applyEntitlementEvent(EntitlementPhase.unknown, e),
+          EntitlementPhase.unknown,
+        );
+      }
+    });
+
+    test('보류 → 승인/취소 전이', () {
+      expect(
+        applyEntitlementEvent(
+          EntitlementPhase.notOwned,
+          EntitlementEvent.pendingStarted,
+        ),
+        EntitlementPhase.pending,
+      );
+      expect(
+        applyEntitlementEvent(
+          EntitlementPhase.pending,
+          EntitlementEvent.purchased,
+        ),
+        EntitlementPhase.owned,
+      );
+      expect(
+        applyEntitlementEvent(
+          EntitlementPhase.pending,
+          EntitlementEvent.canceled,
+        ),
+        EntitlementPhase.notOwned,
+      );
+      // 보유 중 보류 이벤트가 이용권을 내리지 않음
+      expect(
+        applyEntitlementEvent(
+          EntitlementPhase.owned,
+          EntitlementEvent.pendingStarted,
+        ),
+        EntitlementPhase.owned,
+      );
+    });
+  });
+
+  group('짧은 고유 키', () {
+    test('13자 base36, 결정적, 서로 다른 키는 다름', () {
+      final a = shortOrganizedKey('uri:content://media/external/images/123');
+      final b = shortOrganizedKey('uri:content://media/external/images/124');
+      expect(a, hasLength(13));
+      expect(RegExp(r'^[0-9a-z]{13}$').hasMatch(a), isTrue);
+      expect(shortOrganizedKey('uri:content://media/external/images/123'), a);
+      expect(b, isNot(a));
+    });
+
+    test('이미 짧은 키는 그대로 (마이그레이션 멱등)', () {
+      final a = shortOrganizedKey('file:IMG_0001.jpg|123|456');
+      expect(shortOrganizedKey(a), a);
+    });
+
+    test('대량 키 충돌 없음 (2,000개)', () {
+      final keys = {
+        for (var i = 0; i < 2000; i++)
+          shortOrganizedKey('uri:content://media/external/images/$i'),
+      };
+      expect(keys, hasLength(2000));
+    });
+  });
+
+  group('무료 카운터 Block Store 인코딩/병합', () {
+    test('인코딩 → 디코딩 왕복', () {
+      final snap = FreeCounterSnapshot(3, {
+        shortOrganizedKey('a'),
+        shortOrganizedKey('b'),
+        shortOrganizedKey('c'),
+      });
+      final back = decodeCounterEntries(encodeCounterEntries(snap));
+      expect(back.count, 3);
+      expect(back.keys, snap.keys);
+    });
+
+    test('2,000개 키도 청크로 나뉘어 왕복', () {
+      final keys = {for (var i = 0; i < 2000; i++) shortOrganizedKey('uri:$i')};
+      final entries = encodeCounterEntries(FreeCounterSnapshot(2000, keys));
+      expect(entries.length, greaterThan(2)); // 카운트 + 청크 여러 개
+      for (final v in entries.values) {
+        expect(v.length, lessThanOrEqualTo(kBlockStoreChunkChars));
+      }
+      final back = decodeCounterEntries(entries);
+      expect(back.count, 2000);
+      expect(back.keys, keys);
+    });
+
+    test('깨진 값은 무시', () {
+      final back = decodeCounterEntries({
+        kBlockStoreCountKey: '숫자아님',
+        '${kBlockStoreKeysPrefix}0': 'abc,, def ,',
+        'other': '무시',
+      });
+      expect(back.count, 0);
+      expect(back.keys, {'abc', 'def'});
+    });
+
+    test('병합: 키 합집합, 카운트는 줄지 않음', () {
+      final local = FreeCounterSnapshot(100, {'a', 'b'});
+      final remote = FreeCounterSnapshot(2500, {'b', 'c'});
+      final merged = local.merge(remote);
+      expect(merged.keys, {'a', 'b', 'c'});
+      expect(merged.count, 2500);
+      // 키가 카운트보다 많으면 키 수 기준
+      final merged2 = FreeCounterSnapshot(1, {
+        'a',
+        'b',
+        'c',
+      }).merge(FreeCounterSnapshot.empty);
+      expect(merged2.count, 3);
+    });
+
+    test('재설치 시나리오: 로컬 비어 있어도 Block Store 값 복원', () {
+      final before = FreeCounterSnapshot(2000, {
+        for (var i = 0; i < 2000; i++) shortOrganizedKey('uri:$i'),
+      });
+      final stored = encodeCounterEntries(before);
+      final restored = FreeCounterSnapshot.empty.merge(
+        decodeCounterEntries(stored),
+      );
+      expect(restored.count, 2000);
+      expect(restored.keys, before.keys);
+      // 복원 후에는 남은 장수 0이라 새 정리 차단, 재실행은 허용
+      expect(
+        decideOrganizeGate(
+          lifetimeOwned: false,
+          organizedCount: restored.count,
+          newUniqueCount: 1,
+        ),
+        OrganizeGate.blockedPaywall,
+      );
+    });
+  });
+}

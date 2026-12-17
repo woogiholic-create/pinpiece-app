@@ -1,0 +1,494 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:in_app_purchase/in_app_purchase.dart';
+import 'package:in_app_purchase_android/in_app_purchase_android.dart';
+
+/// 평생 이용권 상품 ID (Play Console에 같은 ID로 비소모성 상품 등록 필요).
+const kLifetimeProductId = 'pinpiece_lifetime';
+
+/// 무료 체험 한도: 처음 정리하는 고유 사진 2,000장 (Park 결정 2026-12-18).
+const kFreeLimit = 2000;
+
+// ---------------------------------------------------------------------------
+// 순수 로직 (테스트 대상)
+// ---------------------------------------------------------------------------
+
+/// 정리 실행 게이트 판정 결과.
+enum OrganizeGate {
+  /// 실행 가능 (한도 안이거나 이용권 보유, 또는 새로 셀 사진이 없음).
+  allowed,
+
+  /// 실행 가능하지만 이번 실행으로 한도를 넘는다.
+  /// 여행 하나를 중간에서 자르지 않기 위해 끝까지 허용하고,
+  /// 다음 실행부터 결제 안내를 띄운다.
+  allowedOverLimit,
+
+  /// 남은 무료 장수가 0이라 실행을 막고 결제 창을 띄운다.
+  blockedPaywall,
+}
+
+/// 정리 실행 가능 여부 판정.
+///
+/// - 이용권 보유 시 항상 허용.
+/// - 새로 셀 고유 사진이 0장(전부 이미 정리됨)이면 한도와 무관하게 허용.
+/// - 남은 장수가 0이면 차단.
+/// - 남은 장수가 조금이라도 있으면 이번 실행은 끝까지 허용
+///   (한도를 넘겨도 여행 중간에서 자르지 않음).
+OrganizeGate decideOrganizeGate({
+  required bool lifetimeOwned,
+  required int organizedCount,
+  required int newUniqueCount,
+  int freeLimit = kFreeLimit,
+}) {
+  if (lifetimeOwned) return OrganizeGate.allowed;
+  if (newUniqueCount <= 0) return OrganizeGate.allowed;
+  final remaining = freeLimit - organizedCount;
+  if (remaining <= 0) return OrganizeGate.blockedPaywall;
+  if (newUniqueCount > remaining) return OrganizeGate.allowedOverLimit;
+  return OrganizeGate.allowed;
+}
+
+/// 남은 무료 장수 (음수면 0).
+int freeRemainingCount(int organizedCount, {int freeLimit = kFreeLimit}) {
+  final r = freeLimit - organizedCount;
+  return r < 0 ? 0 : r;
+}
+
+/// 이용권 상태.
+enum EntitlementPhase {
+  /// 아직 스토어 조회 전 (로컬 캐시만 있는 상태).
+  unknown,
+
+  /// 스토어 조회 결과 이용권 없음.
+  notOwned,
+
+  /// 이용권 보유 (구매/복원 확인됨).
+  owned,
+
+  /// 결제 보류 중 (현금 결제 등 승인 대기). 아직 이용권 아님.
+  pending,
+}
+
+/// 이용권 상태 전이 이벤트.
+enum EntitlementEvent {
+  /// 구매 완료.
+  purchased,
+
+  /// 복원/재조회에서 구매 내역 확인됨.
+  restoredOwned,
+
+  /// 복원/재조회가 성공했지만 구매 내역 없음 (환불·미구매).
+  restoredNone,
+
+  /// 결제 보류 시작.
+  pendingStarted,
+
+  /// 사용자가 결제 취소.
+  canceled,
+
+  /// 결제/조회 오류.
+  error,
+
+  /// 스토어 사용 불가 (오프라인, Play 없음 등).
+  storeUnavailable,
+}
+
+/// 이용권 상태 전이.
+///
+/// 원칙: 스토어 조회가 "성공"한 결과만 이용권을 확정/해제한다.
+/// 오류·스토어 불가 시에는 기존 상태(로컬 캐시 포함)를 유지해
+/// 오프라인에서 결제 사용자를 잠그지 않는다.
+/// 환불은 재조회 성공 + 내역 없음(restoredNone)으로 해제된다.
+EntitlementPhase applyEntitlementEvent(
+  EntitlementPhase current,
+  EntitlementEvent event,
+) {
+  switch (event) {
+    case EntitlementEvent.purchased:
+    case EntitlementEvent.restoredOwned:
+      return EntitlementPhase.owned;
+    case EntitlementEvent.restoredNone:
+      return EntitlementPhase.notOwned;
+    case EntitlementEvent.pendingStarted:
+      // 이미 보유 중이면 보류 이벤트가 이용권을 내리지 않는다.
+      return current == EntitlementPhase.owned
+          ? EntitlementPhase.owned
+          : EntitlementPhase.pending;
+    case EntitlementEvent.canceled:
+    case EntitlementEvent.error:
+    case EntitlementEvent.storeUnavailable:
+      // 보류 중 취소/오류면 미보유로 돌아가고, 그 외에는 유지.
+      return current == EntitlementPhase.pending
+          ? EntitlementPhase.notOwned
+          : current;
+  }
+}
+
+/// 사진 고유 키를 짧은 해시 키로 줄인다 (Block Store 저장 용량 절약).
+/// FNV-1a 64비트 → base36 13자. 충돌 확률은 사실상 무시 가능.
+String shortOrganizedKey(String key) {
+  // 이미 짧은 해시 키면 그대로 (마이그레이션 중복 방지).
+  if (RegExp(r'^[0-9a-z]{13}$').hasMatch(key)) return key;
+  var hash = 0xcbf29ce484222325;
+  for (final byte in utf8.encode(key)) {
+    hash ^= byte;
+    hash *= 0x100000001b3; // 64비트 오버플로 래핑이 FNV 정의와 같음
+  }
+  // Dart int는 부호 있는 64비트라 toUnsigned(64)도 음수가 될 수 있어
+  // 상위/하위 32비트로 나눠 BigInt로 무부호 값을 만든다.
+  final unsigned =
+      (BigInt.from((hash >> 32) & 0xFFFFFFFF) << 32) |
+      BigInt.from(hash & 0xFFFFFFFF);
+  return unsigned.toRadixString(36).padLeft(13, '0');
+}
+
+/// 무료 카운터 스냅샷 (카운트 + 고유 키 집합).
+class FreeCounterSnapshot {
+  final int count;
+  final Set<String> keys;
+  const FreeCounterSnapshot(this.count, this.keys);
+
+  static const empty = FreeCounterSnapshot(0, {});
+
+  /// 두 스냅샷 병합: 키는 합집합, 카운트는 큰 쪽과 합집합 크기 중 큰 값.
+  /// (옛 버전이 키 없이 카운트만 올린 경우에도 카운트가 줄지 않게.)
+  FreeCounterSnapshot merge(FreeCounterSnapshot other) {
+    final union = {...keys, ...other.keys};
+    var c = count > other.count ? count : other.count;
+    if (union.length > c) c = union.length;
+    return FreeCounterSnapshot(c, union);
+  }
+}
+
+/// Block Store 항목 키 접두사.
+const kBlockStoreCountKey = 'pinpiece_free_count';
+const kBlockStoreKeysPrefix = 'pinpiece_free_keys_';
+
+/// Block Store 항목 하나에 담을 최대 문자 수.
+/// (Block Store 항목 크기 제한보다 충분히 작게 잡는다.)
+const kBlockStoreChunkChars = 6000;
+
+/// 스냅샷을 Block Store 항목 맵으로 인코딩한다.
+/// 카운트는 별도 항목으로 먼저 저장돼, 키 항목이 일부 실패해도
+/// 카운트만큼은 재설치 후 복원된다.
+Map<String, String> encodeCounterEntries(FreeCounterSnapshot snap) {
+  final entries = <String, String>{kBlockStoreCountKey: '${snap.count}'};
+  final sorted = snap.keys.toList()..sort();
+  var chunk = StringBuffer();
+  var index = 0;
+  void flush() {
+    if (chunk.isEmpty) return;
+    entries['$kBlockStoreKeysPrefix$index'] = chunk.toString();
+    index++;
+    chunk = StringBuffer();
+  }
+
+  for (final k in sorted) {
+    if (chunk.length + k.length + 1 > kBlockStoreChunkChars) flush();
+    if (chunk.isNotEmpty) chunk.write(',');
+    chunk.write(k);
+  }
+  flush();
+  return entries;
+}
+
+/// Block Store에서 읽은 항목 맵을 스냅샷으로 디코딩한다.
+/// 깨진 값은 무시한다.
+FreeCounterSnapshot decodeCounterEntries(Map<String, String> entries) {
+  final count = int.tryParse(entries[kBlockStoreCountKey] ?? '') ?? 0;
+  final keys = <String>{};
+  for (final e in entries.entries) {
+    if (!e.key.startsWith(kBlockStoreKeysPrefix)) continue;
+    for (final k in e.value.split(',')) {
+      final t = k.trim();
+      if (t.isNotEmpty) keys.add(t);
+    }
+  }
+  return FreeCounterSnapshot(count < 0 ? 0 : count, keys);
+}
+
+/// 읽어올 Block Store 항목 키 목록 (카운트 + 키 청크 최대 개수).
+/// 청크 수는 한도 2,000장 기준 여유 있게 잡는다.
+List<String> counterEntryKeysToRead({int maxChunks = 16}) => [
+  kBlockStoreCountKey,
+  for (var i = 0; i < maxChunks; i++) '$kBlockStoreKeysPrefix$i',
+];
+
+// ---------------------------------------------------------------------------
+// Block Store 연동 (Android 네이티브 채널)
+// ---------------------------------------------------------------------------
+
+/// Android Block Store로 무료 카운터를 저장/복원한다.
+/// 불가 환경(Play 서비스 없음 등)에서는 available=false로 폴백한다.
+class BlockStoreCounter {
+  static const _channel = MethodChannel('pinpiece/blockstore');
+
+  /// 마지막 작업 기준 사용 가능 여부 (null=아직 모름).
+  bool? available;
+  String? lastError;
+
+  Future<FreeCounterSnapshot?> load() async {
+    try {
+      final res = await _channel.invokeMapMethod<String, String>('retrieve', {
+        'keys': counterEntryKeysToRead(),
+      });
+      available = true;
+      lastError = null;
+      if (res == null || res.isEmpty) return null;
+      return decodeCounterEntries(res);
+    } catch (e) {
+      available = false;
+      lastError = '$e';
+      return null;
+    }
+  }
+
+  Future<bool> save(FreeCounterSnapshot snap) async {
+    try {
+      await _channel.invokeMethod<void>('store', {
+        'entries': encodeCounterEntries(snap),
+      });
+      available = true;
+      lastError = null;
+      return true;
+    } catch (e) {
+      available = false;
+      lastError = '$e';
+      return false;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Play Billing 연동
+// ---------------------------------------------------------------------------
+
+/// 결제 UI에 전달할 알림 종류.
+enum BillingNotice {
+  purchased,
+  restored,
+  restoreNone,
+  pending,
+  canceled,
+  failed,
+  storeUnavailable,
+  productNotFound,
+}
+
+/// Google Play Billing 평생 이용권 서비스.
+///
+/// - 앱 시작 시 [init]으로 구매 내역을 재조회해 이용권을 확정한다.
+/// - 구매/복원 결과는 [onPhase] 콜백으로, 사용자 알림은 [onNotice]로 전한다.
+/// - 상품이 Play Console에 등록되지 않았으면 가격은 null이고
+///   구매 시 productNotFound 알림이 간다 (실결제 테스트 불가 상태).
+class LifetimeBilling {
+  LifetimeBilling({
+    required this.onPhase,
+    required this.onNotice,
+    required this.onPrice,
+    required this.log,
+  });
+
+  final void Function(EntitlementPhase phase) onPhase;
+  final void Function(BillingNotice notice) onNotice;
+  final void Function(String? price) onPrice;
+  final void Function(String msg) log;
+
+  final InAppPurchase _iap = InAppPurchase.instance;
+  StreamSubscription<List<PurchaseDetails>>? _sub;
+  ProductDetails? _product;
+  EntitlementPhase _phase = EntitlementPhase.unknown;
+  bool _storeAvailable = false;
+
+  EntitlementPhase get phase => _phase;
+  bool get storeAvailable => _storeAvailable;
+  String? get price => _product?.price;
+
+  void _setPhase(EntitlementEvent event) {
+    final next = applyEntitlementEvent(_phase, event);
+    if (next != _phase) {
+      _phase = next;
+      onPhase(next);
+    }
+  }
+
+  /// 로컬 캐시로 초기 상태를 잡는다 (스토어 조회 전 표시용).
+  void seedCachedOwned(bool owned) {
+    if (_phase == EntitlementPhase.unknown && owned) {
+      _phase = EntitlementPhase.owned;
+    }
+  }
+
+  Future<void> init() async {
+    _sub ??= _iap.purchaseStream.listen(
+      _onPurchaseUpdates,
+      onError: (Object e) => log('결제 스트림 오류: $e'),
+    );
+    try {
+      _storeAvailable = await _iap.isAvailable();
+    } catch (e) {
+      _storeAvailable = false;
+      log('스토어 사용 가능 여부 확인 실패: $e');
+    }
+    if (!_storeAvailable) {
+      _setPhase(EntitlementEvent.storeUnavailable);
+      log('스토어 사용 불가 — 로컬 캐시 이용권 상태 유지');
+      return;
+    }
+    await _loadProduct();
+    await refreshEntitlement(notifyNone: false);
+  }
+
+  Future<void> _loadProduct() async {
+    try {
+      final res = await _iap.queryProductDetails({kLifetimeProductId});
+      if (res.productDetails.isNotEmpty) {
+        _product = res.productDetails.first;
+        onPrice(_product!.price);
+        log('평생 이용권 상품 조회 성공: ${_product!.price}');
+      } else {
+        _product = null;
+        onPrice(null);
+        log(
+          '평생 이용권 상품 없음 (Play Console 등록 전일 수 있음): '
+          'notFound=${res.notFoundIDs} error=${res.error}',
+        );
+      }
+    } catch (e) {
+      log('상품 조회 실패: $e');
+    }
+  }
+
+  /// 구매 내역 재조회로 이용권 확정.
+  /// 조회 성공 시 내역이 없으면 환불/미구매로 보고 이용권을 해제한다.
+  /// 조회 실패 시에는 기존 상태를 유지한다.
+  /// 반환: 조회 성공 여부.
+  Future<bool> refreshEntitlement({bool notifyNone = true}) async {
+    if (!_storeAvailable) {
+      try {
+        _storeAvailable = await _iap.isAvailable();
+      } catch (_) {}
+      if (!_storeAvailable) {
+        onNotice(BillingNotice.storeUnavailable);
+        return false;
+      }
+      await _loadProduct();
+    }
+    try {
+      final addition = _iap
+          .getPlatformAddition<InAppPurchaseAndroidPlatformAddition>();
+      final res = await addition.queryPastPurchases();
+      if (res.error != null) {
+        log('구매 내역 조회 오류: ${res.error}');
+        _setPhase(EntitlementEvent.error);
+        return false;
+      }
+      final mine = res.pastPurchases
+          .where((p) => p.productID == kLifetimeProductId)
+          .toList();
+      final owned = mine.any((p) => p.status == PurchaseStatus.purchased);
+      final pending = mine.any((p) => p.status == PurchaseStatus.pending);
+      for (final p in mine) {
+        if (p.pendingCompletePurchase) {
+          await _iap.completePurchase(p);
+        }
+      }
+      if (owned) {
+        _setPhase(EntitlementEvent.restoredOwned);
+      } else if (pending) {
+        _setPhase(EntitlementEvent.pendingStarted);
+      } else {
+        _setPhase(EntitlementEvent.restoredNone);
+        if (notifyNone) onNotice(BillingNotice.restoreNone);
+      }
+      log('구매 내역 재조회: owned=$owned pending=$pending');
+      return true;
+    } catch (e) {
+      log('구매 내역 조회 실패: $e');
+      _setPhase(EntitlementEvent.error);
+      return false;
+    }
+  }
+
+  /// 구매 복원 버튼.
+  Future<void> restore() async {
+    final ok = await refreshEntitlement(notifyNone: false);
+    if (!ok) {
+      onNotice(
+        _storeAvailable ? BillingNotice.failed : BillingNotice.storeUnavailable,
+      );
+      return;
+    }
+    onNotice(
+      _phase == EntitlementPhase.owned
+          ? BillingNotice.restored
+          : BillingNotice.restoreNone,
+    );
+  }
+
+  /// 평생 이용권 구매 시작. 결과는 purchaseStream으로 온다.
+  Future<void> buy() async {
+    if (_phase == EntitlementPhase.owned) return;
+    if (!_storeAvailable) {
+      // 한 번 더 확인해본다 (오프라인에서 돌아온 경우).
+      await init();
+      if (!_storeAvailable) {
+        onNotice(BillingNotice.storeUnavailable);
+        return;
+      }
+    }
+    if (_product == null) await _loadProduct();
+    final product = _product;
+    if (product == null) {
+      onNotice(BillingNotice.productNotFound);
+      return;
+    }
+    try {
+      final started = await _iap.buyNonConsumable(
+        purchaseParam: PurchaseParam(productDetails: product),
+      );
+      if (!started) onNotice(BillingNotice.failed);
+    } catch (e) {
+      log('구매 시작 실패: $e');
+      onNotice(BillingNotice.failed);
+    }
+  }
+
+  Future<void> _onPurchaseUpdates(List<PurchaseDetails> purchases) async {
+    for (final p in purchases) {
+      if (p.productID != kLifetimeProductId) continue;
+      switch (p.status) {
+        case PurchaseStatus.pending:
+          _setPhase(EntitlementEvent.pendingStarted);
+          onNotice(BillingNotice.pending);
+        case PurchaseStatus.purchased:
+          _setPhase(EntitlementEvent.purchased);
+          onNotice(BillingNotice.purchased);
+        case PurchaseStatus.restored:
+          _setPhase(EntitlementEvent.restoredOwned);
+          onNotice(BillingNotice.restored);
+        case PurchaseStatus.canceled:
+          _setPhase(EntitlementEvent.canceled);
+          onNotice(BillingNotice.canceled);
+        case PurchaseStatus.error:
+          log('결제 오류: ${p.error}');
+          _setPhase(EntitlementEvent.error);
+          onNotice(BillingNotice.failed);
+      }
+      if (p.pendingCompletePurchase) {
+        try {
+          await _iap.completePurchase(p);
+        } catch (e) {
+          log('구매 완료 처리 실패: $e');
+        }
+      }
+    }
+  }
+
+  void dispose() {
+    _sub?.cancel();
+    _sub = null;
+  }
+}

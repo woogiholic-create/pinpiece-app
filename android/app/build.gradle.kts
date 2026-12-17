@@ -58,3 +58,8 @@ android {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // 무료 카운터를 재설치 후에도 유지 (Block Store).
+    implementation("com.google.android.gms:play-services-auth-blockstore:16.4.0")
+}

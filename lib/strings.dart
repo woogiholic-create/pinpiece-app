@@ -226,11 +226,65 @@ class AppStrings {
     'ko': '무료로 ${n < 0 ? 0 : n}장 더 정리할 수 있어요',
     'en': '${n < 0 ? 0 : n} free photos left',
   });
-  String get buyLifetime => _t({'ko': '평생 이용권 구매', 'en': 'Buy lifetime pass'});
-  String get restorePurchase => _t({'ko': '구매 복원', 'en': 'Restore purchase'});
+  String get buyLifetime =>
+      _t({'ko': '평생 이용권 구매', 'en': 'Buy lifetime pass', 'ja': '生涯パスを購入'});
+  String buyLifetimePrice(String price) => _t({
+    'ko': '평생 이용권 구매 · $price',
+    'en': 'Buy lifetime pass · $price',
+    'ja': '生涯パスを購入 · $price',
+  });
+  String get restorePurchase =>
+      _t({'ko': '구매 복원', 'en': 'Restore purchase', 'ja': '購入を復元'});
   String get storeComingSoon => _t({
     'ko': '스토어 결제는 출시 준비 중이에요.',
     'en': 'Store payment is coming with the release.',
+    'ja': 'ストア決済はリリース準備中です。',
+  });
+  String get purchasePending => _t({
+    'ko': '결제 승인을 기다리고 있어요. 승인되면 이용권이 자동으로 켜져요.',
+    'en': 'Payment is pending approval. The pass turns on automatically.',
+    'ja': '決済の承認待ちです。承認されると自動で有効になります。',
+  });
+  String get purchaseCanceled => _t({
+    'ko': '결제를 취소했어요.',
+    'en': 'Purchase canceled.',
+    'ja': '購入をキャンセルしました。',
+  });
+  String get purchaseFailed => _t({
+    'ko': '결제에 실패했어요. 잠시 뒤 다시 시도해주세요.',
+    'en': 'Purchase failed. Please try again in a moment.',
+    'ja': '購入に失敗しました。しばらくしてから再試行してください。',
+  });
+  String get purchaseSuccess => _t({
+    'ko': '평생 이용권이 켜졌어요. 이제 장수 제한 없이 정리할 수 있어요.',
+    'en': 'Lifetime pass is on. Organize without limits.',
+    'ja': '生涯パスが有効になりました。枚数制限なく整理できます。',
+  });
+  String get restoreSuccess => _t({
+    'ko': '구매를 복원했어요. 평생 이용권이 켜졌어요.',
+    'en': 'Purchase restored. Lifetime pass is on.',
+    'ja': '購入を復元しました。生涯パスが有効です。',
+  });
+  String get restoreNone => _t({
+    'ko': '복원할 구매 내역이 없어요.',
+    'en': 'No purchase to restore.',
+    'ja': '復元できる購入がありません。',
+  });
+  String get storeUnavailable => _t({
+    'ko': '지금은 스토어에 연결할 수 없어요. 인터넷 연결을 확인해주세요.',
+    'en': 'Cannot reach the store right now. Check your connection.',
+    'ja': 'ストアに接続できません。接続を確認してください。',
+  });
+  String get productNotReady => _t({
+    'ko': '아직 스토어에 상품이 준비되지 않았어요.',
+    'en': 'This item is not available in the store yet.',
+    'ja': 'この商品はまだストアで利用できません。',
+  });
+  String freeRemainingWithLifetime(int n, String? price) => _t({
+    'ko': '남은 무료 ${n < 0 ? 0 : n}장 · 평생 이용권${price != null ? ' $price' : ''}',
+    'en':
+        '${n < 0 ? 0 : n} free photos left · Lifetime pass${price != null ? ' $price' : ''}',
+    'ja': '無料残り${n < 0 ? 0 : n}枚 · 生涯パス${price != null ? ' $price' : ''}',
   });
   String get previewTitle =>
       _t({'ko': '이대로 정리할까요?', 'en': 'Organize like this?'});
