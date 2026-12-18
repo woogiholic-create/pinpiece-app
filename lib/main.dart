@@ -15,11 +15,13 @@ import 'airports.dart';
 import 'billing.dart';
 import 'cities.dart';
 import 'flags.dart';
+import 'library.dart';
 import 'names.dart';
 import 'organize_tx.dart';
 
 export 'airports.dart';
 export 'billing.dart';
+export 'library.dart';
 export 'organize_tx.dart';
 import 'strings.dart';
 import 'tile_map.dart';
@@ -29,7 +31,7 @@ import 'world_map.dart';
 void main() => runApp(const TravelPhotoApp());
 
 /// 앱 내 버전 표기. pubspec.yaml version과 함께 올린다.
-const kAppVersion = '0.5.28';
+const kAppVersion = '0.5.29';
 
 /// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
 /// 비어 있으면 설정 화면에서 "준비 중" 안내만 띄운다.
@@ -3020,6 +3022,254 @@ class _HomePageState extends State<HomePage> {
     installTimeMs: _installTimeMs,
   );
 
+  /// 정리 결과 누적 라이브러리. 뷰모드(지도 앨범·나라 스탬프)는 현재
+  /// 선택이 아니라 이 누적 결과를 보여 준다. 정리할 때마다 쌓이고,
+  /// 앱 시작 시 정리 폴더 스캔으로 기존 정리분까지 복원한다.
+  List<LibraryEntry> _library = [];
+  List<PhotoItem> _libraryPhotos = [];
+
+  /// 뷰모드 표시 대상: 누적 정리 결과가 있으면 그것, 없으면 현재 선택
+  /// 미리보기(샘플 포함)를 그대로 보여 준다.
+  List<PhotoItem> get _viewPhotos =>
+      _libraryPhotos.isNotEmpty ? _libraryPhotos : _visiblePhotos;
+
+  void _setLibrary(List<LibraryEntry> entries) {
+    _library = entries;
+    _libraryPhotos = entries.map(_photoItemOfLibraryEntry).toList();
+    if (_libraryPhotos.isNotEmpty) _assignTrips(_libraryPhotos);
+  }
+
+  PhotoItem _photoItemOfLibraryEntry(LibraryEntry e) {
+    final item = PhotoItem(
+      path: '',
+      uri: e.uri,
+      name: e.name,
+      lat: e.lat,
+      lng: e.lng,
+      takenAt: e.takenMs > 0
+          ? DateTime.fromMillisecondsSinceEpoch(e.takenMs)
+          : null,
+      place: CityInfo(e.city, e.country, e.lat, e.lng),
+      isVideo: e.isVideo,
+    );
+    return item;
+  }
+
+  Future<File> _libraryFile() async {
+    final docs = await getApplicationDocumentsDirectory();
+    return File('${docs.path}/library.json');
+  }
+
+  Future<void> _saveLibrary() async {
+    try {
+      final f = await _libraryFile();
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(
+        jsonEncode(_library.map((e) => e.toJson()).toList()),
+        flush: true,
+      );
+      await tmp.rename(f.path);
+    } catch (e) {
+      _log('라이브러리 저장 실패: $e');
+    }
+  }
+
+  Future<void> _loadLibrary() async {
+    try {
+      final f = await _libraryFile();
+      if (await f.exists()) {
+        final decoded = jsonDecode(await f.readAsString());
+        if (decoded is List) {
+          final entries = decoded
+              .whereType<Map>()
+              .map(
+                (m) => LibraryEntry.fromJson(
+                  Map<String, dynamic>.from(m),
+                ),
+              )
+              .whereType<LibraryEntry>()
+              .toList();
+          if (mounted && entries.isNotEmpty) {
+            setState(() => _setLibrary(mergeLibrary(const [], entries)));
+          }
+        }
+      }
+    } catch (e) {
+      _log('라이브러리 불러오기 실패: $e');
+    }
+    await _scanOrganizedFolders();
+  }
+
+  /// 정리 폴더를 스캔해 기존 정리 결과를 라이브러리에 복원한다.
+  /// 폴더마다 대표 파일 몇 장의 GPS로 나라·도시를 정하고, 폴더 안
+  /// 나머지 사진은 같은 장소로 본다 (추정 분류 사진 포함).
+  /// 전체 사진 접근일 때만 스캔 대조로 사라진 항목을 지운다.
+  Future<void> _scanOrganizedFolders() async {
+    try {
+      final level = await _saf.invokeMethod<String>('photoAccessLevel');
+      final raw = await _saf.invokeListMethod<dynamic>('listOrganizedMedia');
+      if (raw != null) {
+        final scanned = await _libraryEntriesFromScan(
+          raw.whereType<Map>().toList(),
+          source: 'mediastore',
+        );
+        if (!mounted) return;
+        setState(() {
+          _setLibrary(
+            level == 'full'
+                ? reconcileLibraryWithScan(
+                    _library,
+                    scanned,
+                    source: 'mediastore',
+                  )
+                : mergeLibrary(_library, scanned),
+          );
+        });
+        await _saveLibrary();
+      }
+    } catch (e) {
+      _log('정리 폴더 스캔 실패: $e');
+    }
+    // SAF 지정 폴더도 같은 방식으로 복원한다.
+    final treeUri = _destTreeUri;
+    if (treeUri == null || treeUri.isEmpty) return;
+    try {
+      final raw = await _saf.invokeListMethod<dynamic>('listAllFiles', {
+        'treeUri': treeUri,
+      });
+      if (raw == null) return;
+      final files = raw
+          .whereType<Map>()
+          .where((m) {
+            final rel = m['relPath']?.toString() ?? '';
+            // 정리 루트 폴더(여행사진 등) 아래 파일만 대상.
+            return _organizedRootNames.any((r) => rel.startsWith('$r/'));
+          })
+          .map(
+            (m) => <String, dynamic>{
+              'uri': m['uri'],
+              'name': m['name'],
+              'rel': (m['relPath']?.toString() ?? '').substring(
+                0,
+                (m['relPath']?.toString() ?? '').lastIndexOf('/'),
+              ),
+              'taken': 0,
+              'modified': m['modified'],
+              'isVideo': (m['mime']?.toString() ?? '').startsWith('video/'),
+            },
+          )
+          .toList();
+      final scanned = await _libraryEntriesFromScan(files, source: 'saf');
+      if (!mounted) return;
+      setState(() {
+        _setLibrary(
+          reconcileLibraryWithScan(_library, scanned, source: 'saf'),
+        );
+      });
+      await _saveLibrary();
+    } catch (e) {
+      _log('지정 폴더 스캔 실패: $e');
+    }
+  }
+
+  /// 스캔 파일 목록을 폴더별로 묶어 라이브러리 항목으로 바꾼다.
+  /// 표지 파일(_표지)은 제외한다. 폴더 장소는 대표 파일 GPS 우선,
+  /// 없으면 폴더 이름의 나라·도시 표기로 추정한다.
+  Future<List<LibraryEntry>> _libraryEntriesFromScan(
+    List<Map<dynamic, dynamic>> files, {
+    required String source,
+  }) async {
+    final byFolder = <String, List<Map<dynamic, dynamic>>>{};
+    for (final m in files) {
+      final name = m['name']?.toString() ?? '';
+      if (name.startsWith('_표지')) continue;
+      final rel = m['rel']?.toString() ?? '';
+      byFolder.putIfAbsent(rel, () => []).add(m);
+    }
+    final out = <LibraryEntry>[];
+    for (final folder in byFolder.entries) {
+      CityInfo? place;
+      // 대표 파일 몇 장만 GPS를 읽어 폴더 장소를 정한다 (전부 읽으면 느림).
+      var tried = 0;
+      for (final m in folder.value) {
+        if (place != null || tried >= 3) break;
+        if (m['isVideo'] == true) continue;
+        tried++;
+        try {
+          final exif = await _saf.invokeMapMethod<String, dynamic>(
+            'readExif',
+            {'uri': m['uri']?.toString() ?? '', 'isVideo': false},
+          );
+          final lat = (exif?['lat'] as num?)?.toDouble();
+          final lng = (exif?['lng'] as num?)?.toDouble();
+          if (lat != null && lng != null) {
+            place = nearestCity(lat, lng).city;
+          }
+        } catch (_) {}
+      }
+      place ??= _placeFromFolderName(folder.key);
+      if (place == null) continue; // 날짜 폴더 등 나라를 모르면 지도 제외
+      for (final m in folder.value) {
+        final taken = (m['taken'] as num?)?.toInt() ?? 0;
+        final modified = (m['modified'] as num?)?.toInt() ?? 0;
+        out.add(
+          LibraryEntry(
+            uri: m['uri']?.toString() ?? '',
+            name: m['name']?.toString() ?? '',
+            country: place.country,
+            city: place.city,
+            lat: place.lat,
+            lng: place.lng,
+            takenMs: taken > 0 ? taken : modified,
+            isVideo: m['isVideo'] == true,
+            folderRel: folder.key,
+            source: source,
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  /// 폴더 이름(예: 26.01_🇨🇭_스위스, 스위스/26.01_취리히)에서
+  /// 나라·도시를 찾는다. GPS를 못 읽은 폴더의 폴백.
+  CityInfo? _placeFromFolderName(String rel) {
+    final tokens = rel
+        .split(RegExp(r'[/_]'))
+        .map((t) => t.trim())
+        .where((t) => t.isNotEmpty)
+        .toList();
+    CityInfo? byCity;
+    String? country;
+    for (final token in tokens) {
+      for (final c in kCities) {
+        if (token == c.city ||
+            token == cityNameIn(c.city, 'en') ||
+            token == cityNameIn(c.city, 'ja')) {
+          byCity = c;
+        }
+        if (token == c.country ||
+            token == countryNameIn(c.country, 'en') ||
+            token == countryNameIn(c.country, 'ja')) {
+          country = c.country;
+        }
+      }
+    }
+    if (byCity != null && (country == null || byCity.country == country)) {
+      return byCity;
+    }
+    if (country != null) {
+      final cities = kCities.where((c) => c.country == country).toList();
+      if (cities.isEmpty) return null;
+      final lat =
+          cities.map((c) => c.lat).reduce((a, b) => a + b) / cities.length;
+      final lng =
+          cities.map((c) => c.lng).reduce((a, b) => a + b) / cities.length;
+      return CityInfo('', country, lat, lng);
+    }
+    return byCity;
+  }
+
   /// 이번 선택에서 정리 완료된 대상 키. 현재 대상이 전부 여기 있으면
   /// 정리 버튼을 '정리 완료'로 비활성화한다. 새 선택을 불러오면 비운다.
   final Set<String> _completedOrganizeKeys = {};
@@ -3228,7 +3478,6 @@ class _HomePageState extends State<HomePage> {
       await _mergeBlockStoreCounter();
       await _billing.init();
     });
-    _loadDestFolder();
     _saf
         .invokeMethod<int>('sdkInt')
         .then((v) {
@@ -3236,6 +3485,7 @@ class _HomePageState extends State<HomePage> {
         })
         .catchError((_) {});
     _loadJournals();
+    _loadDestFolder().then((_) => _loadLibrary());
   }
 
   // ---------- 되돌리기 기록(저널) ----------
@@ -4806,9 +5056,18 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// 나라 → 여행(날짜) → 도시(''이면 나라까지만)
-  Map<String, Map<String, Map<String, List<PhotoItem>>>> get _grouped {
+  Map<String, Map<String, Map<String, List<PhotoItem>>>> get _grouped =>
+      _groupedFor(_visiblePhotos);
+
+  /// 뷰모드용 그룹: 누적 정리 결과 기준.
+  Map<String, Map<String, Map<String, List<PhotoItem>>>> get _viewGrouped =>
+      _groupedFor(_viewPhotos);
+
+  Map<String, Map<String, Map<String, List<PhotoItem>>>> _groupedFor(
+    List<PhotoItem> photos,
+  ) {
     final result = <String, Map<String, Map<String, List<PhotoItem>>>>{};
-    for (final p in _visiblePhotos) {
+    for (final p in photos) {
       final cityKey = _depth == DepthMode.countryCity
           ? p.cityOf(_folderLangCode, _fs)
           : '';
@@ -5905,6 +6164,34 @@ class _HomePageState extends State<HomePage> {
     journal.counted = counted.newlyCounted;
     journal.state = cancelled ? JournalState.partial : JournalState.done;
     await _saveJournal(journal);
+    // 누적 라이브러리에 이번 정리 결과를 쌓는다. 다음 정리가 이전
+    // 나라를 지도에서 지우지 않게 하는 핵심 기록이다.
+    final libraryAdded = <LibraryEntry>[];
+    for (final p in [...batch.done, ...batch.skipped]) {
+      final place = p.tripEdgePlace ?? p.place;
+      final destUri = destUriOf[p] ?? '';
+      if (place == null || destUri.isEmpty) continue;
+      libraryAdded.add(
+        LibraryEntry(
+          uri: destUri,
+          name: p.name,
+          country: place.country,
+          city: place.city,
+          lat: place.lat,
+          lng: place.lng,
+          takenMs: p.takenAt?.millisecondsSinceEpoch ?? 0,
+          isVideo: p.isVideo,
+          folderRel: toPicked
+              ? _destSegments(p).join('/')
+              : 'Pictures/PinPiece/${_destSegments(p).join('/')}',
+          source: toPicked ? 'saf' : 'mediastore',
+        ),
+      );
+    }
+    if (libraryAdded.isNotEmpty) {
+      _setLibrary(mergeLibrary(_library, libraryAdded));
+      await _saveLibrary();
+    }
     _saveSettings();
     // 재설치 후에도 무료 카운터가 이어지도록 Block Store에도 저장.
     _persistCounterToBlockStore();
@@ -6448,6 +6735,20 @@ class _HomePageState extends State<HomePage> {
           ? JournalState.partial
           : JournalState.undone;
       await _saveJournal(journal);
+      // 되돌리기로 지워진(또는 이미 없는) 복사본은 지도에서도 뺀다.
+      // 편집돼 남긴 복사본(skippedEdited)은 그대로 표시한다.
+      final removedUris = journal.items
+          .where(
+            (e) =>
+                e.undo == UndoItemState.done ||
+                e.undo == UndoItemState.skippedMissing,
+          )
+          .map((e) => e.copyUri)
+          .toSet();
+      if (removedUris.isNotEmpty) {
+        _setLibrary(removeFromLibrary(_library, removedUris));
+        await _saveLibrary();
+      }
       await _setKeepScreenOn(false);
       _undoing = false;
       if (mounted) {
@@ -8419,7 +8720,7 @@ class _HomePageState extends State<HomePage> {
     List<MapPin> cityLabels,
     List<MapPin> countryLabels,
   ) {
-    if (_photos.isEmpty) {
+    if (_viewPhotos.isEmpty) {
       return [
         SizedBox(height: 48),
         Icon(Icons.map_outlined, size: 72, color: kTeal),
@@ -8475,7 +8776,7 @@ class _HomePageState extends State<HomePage> {
     }
 
     final filtered = sortedPhotos(
-      _visiblePhotos.where((p) {
+      _viewPhotos.where((p) {
         if (_selectedCountry == null) return true;
         return p.countryOf(_folderLangCode, _fs) == _selectedCountry;
       }).toList(),
@@ -8488,7 +8789,7 @@ class _HomePageState extends State<HomePage> {
         _focusLat = null;
         _focusLng = null;
       } else {
-        final list = _visiblePhotos
+        final list = _viewPhotos
             .where(
               (p) => p.place != null && p.countryOf(_folderLangCode, _fs) == c,
             )
@@ -9174,11 +9475,13 @@ class _HomePageState extends State<HomePage> {
           '${d.year}.${d.month.toString().padLeft(2, '0')}.${d.day.toString().padLeft(2, '0')}';
       Widget stampCard(int i) {
         final c = shown[i];
-        final photos = _visiblePhotos
+        final photos = _viewPhotos
             .where((p) => p.countryOf(_folderLangCode, _fs) == c)
             .toList();
         final cities = <String>[];
-        for (final p in photos.where((p) => p.place != null)) {
+        for (final p in photos.where(
+          (p) => p.place != null && p.place!.city.isNotEmpty,
+        )) {
           final n = cityNameIn(p.place!.city, _s.lang);
           if (!cities.contains(n)) cities.add(n);
         }
@@ -10020,6 +10323,8 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final grouped = _grouped;
     final countries = grouped.keys.toList();
+    final viewGrouped = _viewGrouped;
+    final viewCountries = viewGrouped.keys.toList();
     final recommendCount = _visiblePhotos
         .where((p) => p.recommended != null)
         .length;
@@ -10032,7 +10337,7 @@ class _HomePageState extends State<HomePage> {
     final cityLabels = <MapPin>[];
     final seenCity = <String>{};
     final countryCoords = <String, List<PhotoItem>>{};
-    for (final p in _visiblePhotos.where((p) => p.place != null)) {
+    for (final p in _viewPhotos.where((p) => p.place != null)) {
       countryCoords.putIfAbsent(p.place!.country, () => []).add(p);
       final iso = kCountryIso[p.place!.country];
       if (iso != null) visitedIso.add(iso);
@@ -10260,8 +10565,8 @@ class _HomePageState extends State<HomePage> {
               ),
               children: switch (_appMode) {
                 AppMode.view => _viewModeBody(
-                  grouped,
-                  countries,
+                  viewGrouped,
+                  viewCountries,
                   visitedIso,
                   pins,
                   cityLabels,

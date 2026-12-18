@@ -257,6 +257,8 @@ class MainActivity : FlutterActivity() {
                 deleteCoverInDir(Uri.parse(call.argument<String>("destDirUri")))
             }
             "listAlbums" -> async(result) { listAlbums() }
+            // 정리 폴더(Pictures/PinPiece/...) 스캔: 지도 앨범 누적 복원용.
+            "listOrganizedMedia" -> async(result) { listOrganizedMedia() }
             "nativeLogs" -> result.success(
                 synchronized(nativeLogs) { nativeLogs.toList() }
             )
@@ -829,6 +831,107 @@ class MainActivity : FlutterActivity() {
                     "relativePath" to album.relativePath
                 )
             }
+    }
+
+    /**
+     * 정리 폴더(Pictures/PinPiece/...) 안 사진+영상 전체 목록.
+     * 지도 앨범이 마지막 정리분만 보여 주던 문제를 고치기 위해, 앱 시작
+     * 시 기존 정리 결과를 스캔해 누적 라이브러리로 복원한다.
+     * 반환 항목: uri, name, rel(RELATIVE_PATH), taken(ms), modified(ms),
+     * size, isVideo, duration(영상).
+     */
+    private fun listOrganizedMedia(): List<Map<String, Any?>> {
+        val out = mutableListOf<Map<String, Any?>>()
+        fun scan(video: Boolean) {
+            if (!hasMediaAccess(video)) return
+            val base = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val cols = mutableListOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.DATE_TAKEN,
+                MediaStore.MediaColumns.DATE_MODIFIED,
+                MediaStore.MediaColumns.SIZE
+            )
+            if (video) cols.add(MediaStore.Video.Media.DURATION)
+            // RELATIVE_PATH는 API 29+ 컬럼. 구형은 DATA 경로로 거른다.
+            val selection: String
+            val args: Array<String>
+            if (Build.VERSION.SDK_INT >= 29) {
+                cols.add(MediaStore.MediaColumns.RELATIVE_PATH)
+                selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+                args = arrayOf("Pictures/PinPiece/%")
+            } else {
+                @Suppress("DEPRECATION")
+                cols.add(MediaStore.MediaColumns.DATA)
+                selection = "${MediaStore.MediaColumns.DATA} LIKE ?"
+                args = arrayOf("%/Pictures/PinPiece/%")
+            }
+            try {
+                contentResolver.query(
+                    base, cols.toTypedArray(), selection, args, null
+                )?.use { c ->
+                    val idIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                    val nameIdx =
+                        c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                    val takenIdx =
+                        c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
+                    val modifiedIdx =
+                        c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+                    val sizeIdx =
+                        c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                    val relIdx =
+                        c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                    @Suppress("DEPRECATION")
+                    val dataIdx = c.getColumnIndex(MediaStore.MediaColumns.DATA)
+                    val durationIdx =
+                        if (video) c.getColumnIndex(MediaStore.Video.Media.DURATION)
+                        else -1
+                    while (c.moveToNext()) {
+                        val name = c.getString(nameIdx) ?: continue
+                        var rel = if (relIdx >= 0 && !c.isNull(relIdx)) {
+                            c.getString(relIdx) ?: ""
+                        } else ""
+                        if (rel.isEmpty() && dataIdx >= 0 && !c.isNull(dataIdx)) {
+                            val data = c.getString(dataIdx) ?: ""
+                            val marker = "/Pictures/PinPiece/"
+                            val at = data.indexOf(marker)
+                            if (at >= 0) {
+                                rel = data.substring(at + 1)
+                                    .substringBeforeLast('/', "")
+                            }
+                        }
+                        out.add(
+                            mapOf<String, Any?>(
+                                "uri" to ContentUris.withAppendedId(
+                                    base, c.getLong(idIdx)
+                                ).toString(),
+                                "name" to name,
+                                "rel" to rel.trimEnd('/'),
+                                "taken" to if (c.isNull(takenIdx)) 0L
+                                else c.getLong(takenIdx),
+                                "modified" to if (c.isNull(modifiedIdx)) 0L
+                                else c.getLong(modifiedIdx) * 1000L,
+                                "size" to if (c.isNull(sizeIdx)) 0L
+                                else c.getLong(sizeIdx),
+                                "isVideo" to video,
+                                "duration" to if (durationIdx >= 0 &&
+                                    !c.isNull(durationIdx)
+                                ) c.getLong(durationIdx) else 0L
+                            )
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                nativeLog(
+                    "listOrganizedMedia ${if (video) "영상" else "사진"} 조회 실패: " +
+                        "${e.javaClass.simpleName} ${e.message}"
+                )
+            }
+        }
+        scan(false)
+        scan(true)
+        return out
     }
 
     /**
