@@ -224,9 +224,9 @@ void main() {
       expect(kt, contains('"nativeLogs"'));
       expect(readMain(), contains('_pullNativeLogs'));
       // 에뮬레이터 CI 권한 부여 + 앨범 1개 이상 확인
-      final wf = File('.github/workflows/test.yml').readAsStringSync();
-      expect(wf, contains('pm grant'));
-      expect(wf, contains('EXPECT_ALBUMS=true'));
+      final script = File('.github/scripts/emulator-test.sh').readAsStringSync();
+      expect(script, contains('pm grant'));
+      expect(script, contains('EXPECT_ALBUMS=true'));
     });
 
     test('N-6: 표지 교체는 임시 이름 복사 후 기존 삭제·이름 변경 순서', () {
