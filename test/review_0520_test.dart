@@ -2,9 +2,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:travel_photo/billing.dart';
 import 'package:travel_photo/main.dart';
-import 'package:travel_photo/organize_tx.dart';
 
 String readMain() => File('lib/main.dart').readAsStringSync();
 String readKt() => File(
