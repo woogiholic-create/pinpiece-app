@@ -54,7 +54,7 @@ jobs:
       # info 린트는 실패로 치지 않는다 (0.5.19에서 info 1건으로 테스트 미실행)
       - run: flutter analyze --no-fatal-infos lib test integration_test
       - name: Unit + widget tests (폰/태블릿/폴더블 크기 포함)
-        run: flutter test --reporter expanded 2>&1 | tee test-log.txt
+        run: set -o pipefail; flutter test --reporter expanded 2>&1 | tee test-log.txt
       - name: Upload test log on failure
         if: failure()
         uses: actions/upload-artifact@v4
