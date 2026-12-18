@@ -105,8 +105,8 @@ void main() {
     });
   });
 
-  group('#29 먼 도시 사진은 국내로 숨기지 않음', () {
-    test('거주국 미국: 하와이 먼 도시는 확인 필요로 보이고 정리 대상', () async {
+  group('#29/#35 먼 도시 국내 사진은 자동 포함하지 않음', () {
+    test('거주국 미국: 하와이 먼 도시는 빠지는 목록 확인 필요, 포함 버튼으로 대상', () async {
       homeCountry = '미국';
       final item = await photoItemFromBytes(
         const [],
@@ -118,6 +118,18 @@ void main() {
       expect(item.place?.country, '미국');
       expect(item.borderFarFromCity, isTrue);
       expect(item.borderNeedsReview, isTrue);
+      // #35: 자동 포함하면 목록 도시 없는 거주자의 집 사진까지
+      // 여행 폴더로 가고 무료 장수가 차감되므로, 빠지는 목록에
+      // 확인 필요로 보여 주고 포함 버튼(manualPick)으로 넣는다.
+      expect(
+        isVisiblePhoto(item, includeDomestic: false, dateOnly: false),
+        isFalse,
+      );
+      expect(
+        excludedReasonFor(item, inPeriod: true, includeDomestic: false)?.code,
+        ExcludedReasonCode.domesticFarCity,
+      );
+      item.manualPick = true; // "여행 사진으로 포함" 버튼
       expect(
         isVisiblePhoto(item, includeDomestic: false, dateOnly: false),
         isTrue,

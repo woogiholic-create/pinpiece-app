@@ -957,6 +957,25 @@ class AppStrings {
     'en': 'Skipped: home-country photo (can include in Settings)',
     'ja': '国内写真のため除外（設定で含められます）',
   });
+  String get excludedDomesticFarCity => _t({
+    'ko': '국내 사진이라 제외 · 확인 필요 (가장 가까운 도시가 멀어요)',
+    'en':
+        'Skipped: home-country photo · needs review '
+        '(nearest city is far away)',
+    'ja': '国内写真のため除外・確認が必要（最も近い都市が遠いです）',
+  });
+  String farCityExcludedGroup(int n) => _t({
+    'ko': '확인이 필요한 사진 $n장 — 여행 사진이면 포함해 주세요',
+    'en': '$n photos need review — include them if they are trip photos',
+    'ja': '確認が必要な写真$n枚 — 旅行写真なら含めてください',
+  });
+  String get includeAsTripPhoto => _t({
+    'ko': '여행 사진으로 포함',
+    'en': 'Include as trip photo',
+    'ja': '旅行写真として含める',
+  });
+  String get includeAllAsTripPhotos =>
+      _t({'ko': '모두 포함', 'en': 'Include all', 'ja': 'すべて含める'});
   String get excludedNoLocation => _t({
     'ko': '위치 없음 (GPS 없음, 추정도 안 됨)',
     'en': 'No location (no GPS and no suggestion)',

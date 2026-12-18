@@ -873,6 +873,7 @@ enum ExcludedReasonCode {
   sampleNoFile,
   noTakenDate,
   domestic,
+  domesticFarCity,
   noLocationInferred,
   noLocation,
 }
@@ -894,6 +895,7 @@ String excludedReasonLabel(ExcludedReason reason, AppStrings strings) =>
       ExcludedReasonCode.sampleNoFile => strings.excludedSample,
       ExcludedReasonCode.noTakenDate => strings.excludedNoTakenDate,
       ExcludedReasonCode.domestic => strings.excludedDomestic,
+      ExcludedReasonCode.domesticFarCity => strings.excludedDomesticFarCity,
       ExcludedReasonCode.noLocationInferred =>
         strings.excludedNoLocationInferred(
           reason.inferredCity == null
@@ -1044,8 +1046,11 @@ bool isInPeriod(DateTime? takenAt, DateTime start, DateTime end) {
 }
 
 /// 목록 표시 여부: 국내 사진은 기본 제외 (직접 고른 사진·옵션 켠 경우 포함).
-/// 가장 가까운 도시가 100km 넘게 먼 사진은 거주국 판정이어도 숨기지
-/// 않는다 — 국경·섬 사진이 조용히 사라지지 않게 확인 필요로 보인다 (#29).
+/// 가장 가까운 도시가 100km 넘게 먼 국내 사진도 자동 포함하지 않는다
+/// (#35) — 목록 도시가 없는 대도시 거주자의 집 사진이 여행 폴더로
+/// 정리되고 무료 장수가 차감되는 것을 막기 위해서다. 대신 빠지는
+/// 사진 목록에 확인 필요로 묶어 보여 주고 "여행 사진으로 포함"
+/// 버튼으로 사용자가 넣을 수 있다 (manualPick).
 /// 출국·귀국일 국내 사진(tripEdge)은 여행 사진으로 포함한다.
 /// 날짜 방식에서는 GPS를 확인하지 않으므로 국내·무GPS 사진도 모두 포함.
 bool isVisiblePhoto(
@@ -1058,7 +1063,6 @@ bool isVisiblePhoto(
       p.manualPick ||
       p.tripEdge != null ||
       p.farDomesticTrip ||
-      p.borderFarFromCity ||
       !p.isDomestic;
 }
 
@@ -1098,8 +1102,9 @@ bool isOrganizeTarget(PhotoItem p, {required bool dateOnly}) {
 /// 정리에서 빠지는 이유 (없으면 null). 순수 함수라 단위 테스트 가능.
 /// 날짜 방식(dateOnly)에서는 국내·무GPS 사진도 빠지지 않는다
 /// (GPS를 확인하지 않기로 한 방식이라 국내 판정 자체를 하지 않음).
-/// 먼 도시 사진(borderFarFromCity)은 거주국 판정이어도 국내로 빼지
-/// 않는다 (#29).
+/// 먼 도시 국내 사진(borderFarFromCity)은 자동 포함하지 않고
+/// domesticFarCity 사유로 빠지는 목록에 확인 필요로 보인다 (#35).
+/// 사용자가 포함 버튼을 누르면 manualPick이 켜져 정리 대상이 된다.
 ExcludedReason? excludedReasonFor(
   PhotoItem p, {
   required bool inPeriod,
@@ -1120,9 +1125,12 @@ ExcludedReason? excludedReasonFor(
       !p.manualPick &&
       p.tripEdge == null &&
       !p.farDomesticTrip &&
-      !p.borderFarFromCity &&
       p.isDomestic) {
-    return const ExcludedReason(ExcludedReasonCode.domestic);
+    return ExcludedReason(
+      p.borderFarFromCity
+          ? ExcludedReasonCode.domesticFarCity
+          : ExcludedReasonCode.domestic,
+    );
   }
   if (p.place == null) {
     return p.recommended != null
@@ -1820,7 +1828,18 @@ const kFarDomesticRegionCities = <String>{
 /// 거주지 기준 도시 추정: 국내 GPS 사진이 가장 많은 촬영일 수로
 /// 찍힌 도시. 촬영일이 8일 이상이거나 기간이 90일 이상 벌어져
 /// 있어야 거주지로 인정한다 (여행 앨범만 고르면 거주지 없음).
-CityInfo? inferHomeCity(List<PhotoItem> items) {
+CityInfo? inferHomeCity(List<PhotoItem> items) => inferHomeBase(items)?.city;
+
+/// 거주지 추정 결과: 기준 도시와 실제 집 좌표.
+///
+/// 집 좌표는 기준 도시로 분류된 사진들의 GPS 중앙값(위도·경도 각각
+/// 중앙값)이다 (#35). 도시 중심 좌표에서 거리를 재면 목록에 없는
+/// 도시 거주자(예: 캔자스시티→미니애폴리스 라벨)는 집에서 50km
+/// 나들이도 "집 도시 중심에서 300km 초과"가 되어 여행으로 셌다.
+/// 실제 촬영 위치 중앙값에서 재면 그 오판이 사라진다.
+({CityInfo city, double lat, double lng})? inferHomeBase(
+  List<PhotoItem> items,
+) {
   final days = <String, Set<String>>{};
   final first = <String, DateTime>{};
   final last = <String, DateTime>{};
@@ -1846,14 +1865,34 @@ CityInfo? inferHomeCity(List<PhotoItem> items) {
   if (bestKey == null) return null;
   final span = last[bestKey]!.difference(first[bestKey]!);
   if (bestDays < 8 && span < const Duration(days: 90)) return null;
-  return cityOf[bestKey];
+  final city = cityOf[bestKey]!;
+  final lats = <double>[];
+  final lngs = <double>[];
+  for (final p in items) {
+    if (p.place == null || !p.isDomestic || p.inferredPlace || !p.hasGps) {
+      continue;
+    }
+    if ('${p.place!.country}/${p.place!.city}' != bestKey) continue;
+    lats.add(p.lat!);
+    lngs.add(p.lng!);
+  }
+  if (lats.isEmpty) return (city: city, lat: city.lat, lng: city.lng);
+  double median(List<double> v) {
+    final sorted = [...v]..sort();
+    final mid = sorted.length ~/ 2;
+    return sorted.length.isOdd
+        ? sorted[mid]
+        : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+
+  return (city: city, lat: median(lats), lng: median(lngs));
 }
 
 /// 먼 국내 여행 사진에 farDomesticTrip 표시를 붙인다 (#33).
 ///
-/// - 거주지(위 [inferHomeCity])에서 [kFarDomesticKm] 넘게 떨어진
-///   국내 GPS 사진은 여행으로 분류한다. 일상 국내 사진은 기존대로
-///   제외된다.
+/// - 거주지 실제 좌표([inferHomeBase]의 GPS 중앙값)에서
+///   [kFarDomesticKm] 넘게 떨어진 국내 GPS 사진은 여행으로
+///   분류한다. 일상 국내 사진은 기존대로 제외된다.
 /// - 거주지를 추정할 수 없으면 [kFarDomesticRegionCities]의 섬·먼
 ///   지역 사진만, 촬영일이 21일 이내·기간 45일 이내인 묶음일 때
 ///   여행으로 본다 (그 지역에 사는 사람의 일상 사진 방지).
@@ -1894,15 +1933,13 @@ void markFarDomesticTrips(List<PhotoItem> items) {
   bool residenceLike(String key) =>
       (cityDays[key]?.length ?? 0) >= 30 &&
       cityLast[key]!.difference(cityFirst[key]!) >= const Duration(days: 90);
-  final home = inferHomeCity(items);
+  final home = inferHomeBase(items);
   for (final p in domestic) {
     final key = '${p.place!.country}/${p.place!.city}';
     if (residenceLike(key)) continue;
     if (home != null) {
-      if (p.place!.city == home.city &&
-          sameSovereignCountry(p.place!.country, home.country)) {
-        continue;
-      }
+      // 도시 이름이 같아도 실제 좌표가 멀면 여행이다 (집 라벨이
+      // 먼 도시로 잡힌 사용자가 그 도시로 실제 여행한 경우).
       final km = _haversineKm(p.lat!, p.lng!, home.lat, home.lng);
       if (km > kFarDomesticKm) p.farDomesticTrip = true;
     } else if (kFarDomesticRegionCities.contains(p.place!.city) &&
@@ -4497,9 +4534,11 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// 정리에서 빠지는 항목과 이유 (위치 없음/국내 제외/기간 밖/샘플)
-  List<(PhotoItem, String)> _excludedItems() {
-    final out = <(PhotoItem, String)>[];
+  /// 정리에서 빠지는 항목과 이유 (위치 없음/국내 제외/기간 밖/샘플).
+  /// 먼 도시 국내 사진(domesticFarCity)은 확인 필요 묶음으로 따로
+  /// 보여 주고 포함 버튼을 단다 (#35).
+  List<(PhotoItem, ExcludedReason)> _excludedItems() {
+    final out = <(PhotoItem, ExcludedReason)>[];
     final periodSet = _period != null;
     for (final p in _photos) {
       final reason = excludedReasonFor(
@@ -4508,13 +4547,17 @@ class _HomePageState extends State<HomePage> {
         includeDomestic: _includeDomestic,
         dateOnly: _dateOnlyActive,
       );
-      if (reason != null) out.add((p, excludedReasonLabel(reason, _s)));
+      if (reason != null) out.add((p, reason));
     }
     return out;
   }
 
   /// 빠지는/실패 항목 행: 파일명 대신 사진 이미지로 보여준다.
-  Widget _photoReasonRow(PhotoItem photo, String reason) {
+  Widget _photoReasonRow(
+    PhotoItem photo,
+    String reason, {
+    VoidCallback? onInclude,
+  }) {
     final date = photo.takenAt;
     final dateLabel = date == null
         ? ''
@@ -4551,29 +4594,90 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
           ),
+          if (onInclude != null)
+            TextButton(
+              onPressed: onInclude,
+              child: Text(_s.includeAsTripPhoto),
+            ),
         ],
       ),
     );
   }
 
   Future<void> _showExcludedDetail() async {
-    final items = _excludedItems();
-    if (items.isEmpty) return;
+    if (_excludedItems().isEmpty) return;
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(_s.excludedTitle(items.length)),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: ListView.builder(
-            shrinkWrap: true,
-            itemCount: items.length,
-            itemBuilder: (_, i) => _photoReasonRow(items[i].$1, items[i].$2),
-          ),
-        ),
-        actions: [
-          FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(_s.ok)),
-        ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) {
+          final items = _excludedItems();
+          final farCity = [
+            for (final e in items)
+              if (e.$2.code == ExcludedReasonCode.domesticFarCity) e,
+          ];
+          final rest = [
+            for (final e in items)
+              if (e.$2.code != ExcludedReasonCode.domesticFarCity) e,
+          ];
+          void include(PhotoItem photo) {
+            // 포함 버튼: 직접 고른 사진과 같은 취급으로 정리 대상에 넣는다.
+            setState(() => photo.manualPick = true);
+            setDialog(() {});
+          }
+
+          return AlertDialog(
+            title: Text(_s.excludedTitle(items.length)),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  if (farCity.isNotEmpty) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _s.farCityExcludedGroup(farCity.length),
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            setState(() {
+                              for (final e in farCity) {
+                                e.$1.manualPick = true;
+                              }
+                            });
+                            setDialog(() {});
+                          },
+                          child: Text(_s.includeAllAsTripPhotos),
+                        ),
+                      ],
+                    ),
+                    for (final e in farCity)
+                      _photoReasonRow(
+                        e.$1,
+                        excludedReasonLabel(e.$2, _s),
+                        onInclude: () => include(e.$1),
+                      ),
+                    const Divider(),
+                  ],
+                  for (final e in rest)
+                    _photoReasonRow(e.$1, excludedReasonLabel(e.$2, _s)),
+                ],
+              ),
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(_s.ok),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -5299,7 +5403,7 @@ class _HomePageState extends State<HomePage> {
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                   for (final e in excluded.take(50))
-                    _photoReasonRow(e.$1, e.$2),
+                    _photoReasonRow(e.$1, excludedReasonLabel(e.$2, _s)),
                   if (excluded.length > 50)
                     Text(
                       _s.moreItems(excluded.length - 50),
