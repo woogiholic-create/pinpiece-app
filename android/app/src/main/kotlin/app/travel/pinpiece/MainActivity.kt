@@ -2148,6 +2148,11 @@ class MainActivity : FlutterActivity() {
             }
             val publish = ContentValues().apply {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)
+                // 공개 시점에 MediaProvider가 파일 메타데이터로 DATE_TAKEN을
+                // 다시 계산해, EXIF가 없는 사진(메신저 사본 등)은 삽입 때
+                // 넣은 촬영일이 0으로 덮일 수 있다. 공개와 함께 다시 넣어
+                // 정리본이 갤러리에서 촬영일 순으로 보이게 한다.
+                if (takenMs > 0) put(MediaStore.MediaColumns.DATE_TAKEN, takenMs)
             }
             contentResolver.update(dest, publish, null, null)
             // 방금 넣은 파일을 캐시에 반영해 같은 배치의 다음 파일이
