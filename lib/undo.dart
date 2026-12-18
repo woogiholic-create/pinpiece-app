@@ -353,3 +353,48 @@ class UndoSummary {
   int get total =>
       removedCopies + skippedEdited + skippedMissing + failed;
 }
+
+/// 앱 재시작 후에도 보여 줄 기록 목록 (최신순).
+/// 저널 파일은 noBackupFilesDir에 저장되고 앱 시작 시 다시 읽으므로,
+/// 앱을 껐다 켜도 최근 5회·30일 기록이 그대로 남는다.
+List<OrganizeJournal> visibleJournals(
+  List<OrganizeJournal> journals, {
+  required String pkg,
+  required int installTimeMs,
+}) {
+  final sorted = [...journals]..sort((a, b) => b.atMs.compareTo(a.atMs));
+  return sorted
+      .where((j) => j.visibleFor(pkg: pkg, installTimeMs: installTimeMs))
+      .toList();
+}
+
+/// 이 기록을 지금 되돌릴 수 있는지. 스택 규칙상 가장 최근의
+/// 미완료 정리만 가능하다. 오래된 기록은 최신 기록을 먼저
+/// 되돌린 뒤에야 대상이 된다 (같은 파일이 여러 기록에 겹칠 때
+/// 순서가 꼬이는 것을 막는다).
+bool isUndoableNow(
+  List<OrganizeJournal> journals,
+  OrganizeJournal journal, {
+  required String pkg,
+  required int installTimeMs,
+}) =>
+    latestUndoable(journals, pkg: pkg, installTimeMs: installTimeMs)?.runId ==
+    journal.runId;
+
+/// 되돌릴 수 있는 항목을 폴더(copyRel)별로 센다. 폴더 선택 복구용.
+Map<String, int> undoableFolderCounts(OrganizeJournal journal) {
+  final counts = <String, int>{};
+  for (final item in journal.items.where((e) => e.undoable)) {
+    counts[item.copyRel] = (counts[item.copyRel] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/// 선택한 폴더들의 되돌릴 항목만 고른다. [folders]가 null이면 전체.
+/// 선택만으로는 기록 상태를 바꾸지 않는다 (확인 창 취소 시 무변경).
+List<UndoItem> undoableItemsInFolders(
+  OrganizeJournal journal,
+  Set<String>? folders,
+) => journal.items
+    .where((e) => e.undoable && (folders == null || folders.contains(e.copyRel)))
+    .toList();

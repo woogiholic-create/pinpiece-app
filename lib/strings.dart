@@ -1264,6 +1264,46 @@ class AppStrings {
         'Free up space and try again.',
     'ja': '容量不足で原本をコピーし直せません。空き容量を作って再試行してください。',
   });
+  String get undoHistory => _t({
+    'ko': '정리 기록 · 폴더 골라 복구',
+    'en': 'Organize history · restore by folder',
+    'ja': '整理履歴・フォルダを選んで復元',
+  });
+  String get undoHistoryHint => _t({
+    'ko': '앱을 껐다 켜도 최근 5회·30일 기록이 남아요',
+    'en': 'History stays after restarting the app (last 5 runs, 30 days)',
+    'ja': 'アプリを再起動しても直近5回・30日の履歴が残ります',
+  });
+  String get undoPickFolders => _t({
+    'ko': '복구할 폴더 고르기',
+    'en': 'Choose folders to restore',
+    'ja': '復元するフォルダを選ぶ',
+  });
+  String get undoRestore => _t({
+    'ko': '복구하기',
+    'en': 'Restore',
+    'ja': '復元する',
+  });
+  String get undoLatestOnlyNote => _t({
+    'ko': '최신 정리부터 차례로 복구할 수 있어요. 위 기록을 먼저 복구해 주세요.',
+    'en': 'Restore the newest organize first, then this one becomes available.',
+    'ja': '最新の整理から順に復元できます。上の履歴を先に復元してください。',
+  });
+  String get undoDoneLabel => _t({
+    'ko': '복구 완료',
+    'en': 'Restored',
+    'ja': '復元済み',
+  });
+  String undoRecordSummary(String when, int n, bool move) => _t({
+    'ko': '$when · ${move ? '이동' : '복사'} · 복구할 사진 $n장',
+    'en': '$when · ${move ? 'move' : 'copy'} · $n photos to restore',
+    'ja': '$when・${move ? '移動' : 'コピー'}・復元対象$n枚',
+  });
+  String undoSelectedFolders(String names) => _t({
+    'ko': '선택한 폴더: $names',
+    'en': 'Selected folders: $names',
+    'ja': '選択したフォルダ: $names',
+  });
   String get interruptedOrganizeNote => _t({
     'ko': '중단된 정리가 있어요. 설정에서 되돌릴 수 있어요.',
     'en': 'An organize run was interrupted. You can undo it in settings.',

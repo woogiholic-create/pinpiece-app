@@ -31,7 +31,7 @@ import 'world_map.dart';
 void main() => runApp(const TravelPhotoApp());
 
 /// 앱 내 버전 표기. pubspec.yaml version과 함께 올린다.
-const kAppVersion = '0.5.29';
+const kAppVersion = '0.5.30';
 
 /// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
 /// 비어 있으면 설정 화면에서 "준비 중" 안내만 띄운다.
@@ -6368,16 +6368,196 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  /// 폴더 경로 표시 이름. Pictures/PinPiece 접두사는 떼고 보여 준다.
+  String _undoFolderLabel(String rel) {
+    var label = rel.trim();
+    for (final prefix in ['Pictures/PinPiece/', 'Pictures/PinPiece']) {
+      if (label.startsWith(prefix)) {
+        label = label.substring(prefix.length);
+        break;
+      }
+    }
+    return label.isEmpty ? rel : label;
+  }
+
+  /// 정리 기록 목록. 앱을 껐다 켜도 저널 파일에서 다시 읽어 남는다.
+  /// 최신 미완료 기록만 폴더를 골라 복구할 수 있고, 오래된 기록은
+  /// 차례가 올 때까지 이유와 함께 비활성으로 보여 준다.
+  Future<void> _showUndoHistory() async {
+    final journals = visibleJournals(
+      _journals,
+      pkg: _pkgName,
+      installTimeMs: _installTimeMs,
+    );
+    if (journals.isEmpty) {
+      _toast(_s.undoNone);
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _s.undoHistory,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(_s.undoHistoryHint, style: TextStyle(color: kMuted)),
+              const SizedBox(height: 12),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final j in journals)
+                      Builder(
+                        builder: (_) {
+                          final canUndo =
+                              !_undoing &&
+                              isUndoableNow(
+                                _journals,
+                                j,
+                                pkg: _pkgName,
+                                installTimeMs: _installTimeMs,
+                              );
+                          final folderNames = undoableFolderCounts(j).keys
+                              .map(_undoFolderLabel)
+                              .join(', ');
+                          return ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(
+                              j.hasPending
+                                  ? Icons.folder_outlined
+                                  : Icons.check_circle_outline,
+                            ),
+                            title: Text(
+                              _s.undoRecordSummary(
+                                DateTime.fromMillisecondsSinceEpoch(
+                                  j.atMs,
+                                ).toString().substring(0, 16),
+                                j.pendingCount,
+                                j.isMove,
+                              ),
+                            ),
+                            subtitle: Text(
+                              !j.hasPending
+                                  ? _s.undoDoneLabel
+                                  : canUndo
+                                  ? folderNames
+                                  : '$folderNames\n${_s.undoLatestOnlyNote}',
+                            ),
+                            trailing: canUndo
+                                ? FilledButton(
+                                    onPressed: () {
+                                      Navigator.pop(ctx);
+                                      _showUndoFolderPicker(j);
+                                    },
+                                    child: Text(_s.undoPickFolders),
+                                  )
+                                : null,
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 복구할 폴더 고르기. 취소하면 아무것도 바꾸지 않는다.
+  /// 고른 뒤에는 _undoOrganize의 확인 창에서 한 번 더 확인한다.
+  Future<void> _showUndoFolderPicker(OrganizeJournal journal) async {
+    final counts = undoableFolderCounts(journal);
+    if (counts.isEmpty) {
+      _toast(_s.undoNone);
+      return;
+    }
+    final selected = counts.keys.toSet();
+    final picked = await showDialog<Set<String>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text(_s.undoPickFolders),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final entry in counts.entries)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(_undoFolderLabel(entry.key)),
+                    subtitle: Text('${entry.value}'),
+                    value: selected.contains(entry.key),
+                    onChanged: (v) => setDlg(() {
+                      if (v == true) {
+                        selected.add(entry.key);
+                      } else {
+                        selected.remove(entry.key);
+                      }
+                    }),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(_s.cancel),
+            ),
+            FilledButton(
+              onPressed: selected.isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, {...selected}),
+              child: Text(_s.undoRestore),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+    await _undoOrganize(target: journal, folders: picked);
+  }
+
   /// 마지막 정리 되돌리기 (#40). 최신 정리부터 차례로만 가능하다.
   /// - 복사: 이번 정리가 만든 복사본만 지운다 (원본 무접촉).
   /// - 이동: 휴지통 원본을 복원하고, 없을 때만 다시 복사한다.
   ///   원본 복원이 확인된 뒤에만 복사본을 지운다.
   /// - 편집·이동된 복사본은 건너뛰고, 중간에 끊겨도 남은 것만 재시도.
   /// - 무료 장수는 돌려주지 않는다 (정리 키 유지로 재정리 시 차감 없음).
-  Future<void> _undoLastOrganize() async {
-    final journal = _latestUndoable;
+  Future<void> _undoLastOrganize() => _undoOrganize();
+
+  /// 정리 되돌리기 실행. [target]이 없으면 최신 정리 전체,
+  /// [folders]가 있으면 그 폴더들의 항목만 복구한다.
+  /// 스택 규칙: 최신 미완료 정리만 대상이라 오래된 기록을 골라도
+  /// 여기서 막고 이유를 안내한다.
+  Future<void> _undoOrganize({
+    OrganizeJournal? target,
+    Set<String>? folders,
+  }) async {
+    final journal = target ?? _latestUndoable;
     if (journal == null || _undoing) {
       if (journal == null) _toast(_s.undoNone);
+      return;
+    }
+    if (!isUndoableNow(
+      _journals,
+      journal,
+      pkg: _pkgName,
+      installTimeMs: _installTimeMs,
+    )) {
+      _toast(_s.undoLatestOnlyNote);
       return;
     }
     if (journal.destKind == 'saf' &&
@@ -6398,7 +6578,7 @@ class _HomePageState extends State<HomePage> {
       );
       return;
     }
-    final pending = journal.items.where((e) => e.undoable).toList();
+    final pending = undoableItemsInFolders(journal, folders);
     final restoreCount = pending
         .where((e) => e.origResult != OrigResult.kept)
         .length;
@@ -6407,7 +6587,14 @@ class _HomePageState extends State<HomePage> {
       builder: (ctx) => AlertDialog(
         title: Text(_s.undoConfirmTitle),
         content: Text(
-          '${_s.undoConfirmBody(pending.length, restoreCount, journal.isMove)}\n\n${_s.undoFreeNote}',
+          [
+            if (folders != null)
+              _s.undoSelectedFolders(
+                folders.map(_undoFolderLabel).join(', '),
+              ),
+            _s.undoConfirmBody(pending.length, restoreCount, journal.isMove),
+            _s.undoFreeNote,
+          ].join('\n\n'),
         ),
         actions: [
           TextButton(
@@ -6760,7 +6947,7 @@ class _HomePageState extends State<HomePage> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(_s.undoLast),
+        title: Text(_s.undoHistory),
         content: Text(
           [
             if (summary.consentRefused) _s.undoRefusedNote,
@@ -7841,14 +8028,21 @@ class _HomePageState extends State<HomePage> {
                   ),
                   Builder(
                     builder: (_) {
+                      final journals = visibleJournals(
+                        _journals,
+                        pkg: _pkgName,
+                        installTimeMs: _installTimeMs,
+                      );
                       final j = _latestUndoable;
                       return ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.undo_outlined),
-                        title: Text(_s.undoLast),
+                        title: Text(_s.undoHistory),
                         subtitle: Text(
-                          j == null
+                          journals.isEmpty
                               ? _s.undoNone
+                              : j == null
+                              ? _s.undoHistoryHint
                               : _s.undoLastHint(
                                   DateTime.fromMillisecondsSinceEpoch(
                                     j.atMs,
@@ -7857,12 +8051,12 @@ class _HomePageState extends State<HomePage> {
                                   j.isMove,
                                 ),
                         ),
-                        enabled: j != null && !_undoing,
-                        onTap: j == null
+                        enabled: journals.isNotEmpty && !_undoing,
+                        onTap: journals.isEmpty
                             ? null
                             : () {
                                 Navigator.pop(ctx);
-                                _undoLastOrganize();
+                                _showUndoHistory();
                               },
                       );
                     },

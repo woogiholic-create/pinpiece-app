@@ -16,10 +16,11 @@ UndoItem item({
   String sha = 'abc',
   String origRel = 'DCIM/Camera/',
   String album = 'Camera',
+  String copyRel = 'Pictures/PinPiece/일본/오사카',
 }) => UndoItem(
   name: name,
   copyUri: 'content://media/external/images/media/11',
-  copyRel: 'Pictures/PinPiece/일본/오사카',
+  copyRel: copyRel,
   copySize: size,
   copySha256: sha,
   copyModifiedMs: modified,
@@ -269,7 +270,128 @@ void main() {
           contains('8'),
         );
         expect(s.undoFreeNote, isNotEmpty);
+        expect(s.undoHistory, isNotEmpty);
+        expect(s.undoPickFolders, isNotEmpty);
+        expect(s.undoLatestOnlyNote, isNotEmpty);
       }
+    });
+  });
+
+  group('재시작 후 복구·폴더 선택 복구 (0.5.30)', () {
+    test('저널을 파일로 저장했다 다시 읽어도 기록과 복구 대상이 남는다', () {
+      // 앱 재시작 시뮬레이션: JSON 직렬화 → 새 객체로 복원.
+      final swiss = journal(
+        atMs: 1000,
+        mode: 'move',
+        items: [
+          item(
+            name: 'a.jpg',
+            orig: OrigResult.trashed,
+            copyRel: 'Pictures/PinPiece/스위스',
+          ),
+        ],
+      );
+      final usa = journal(
+        atMs: 2000,
+        items: [item(name: 'b.jpg', copyRel: 'Pictures/PinPiece/USA')],
+      );
+      final reloaded = [swiss, usa]
+          .map(
+            (j) => OrganizeJournal.fromJson(
+              jsonDecode(jsonEncode(j.toJson())) as Map<String, dynamic>,
+            ),
+          )
+          .toList();
+      final visible = visibleJournals(
+        reloaded,
+        pkg: 'app.travel.pinpiece',
+        installTimeMs: 111,
+      );
+      expect(visible.length, 2);
+      expect(visible.first.runId, usa.runId);
+      // 최신(USA)만 지금 복구 가능, 스위스는 차례 대기.
+      expect(
+        isUndoableNow(
+          reloaded,
+          visible.first,
+          pkg: 'app.travel.pinpiece',
+          installTimeMs: 111,
+        ),
+        isTrue,
+      );
+      expect(
+        isUndoableNow(
+          reloaded,
+          visible.last,
+          pkg: 'app.travel.pinpiece',
+          installTimeMs: 111,
+        ),
+        isFalse,
+      );
+      // USA 복구 완료 후에는 스위스가 대상이 된다.
+      visible.first.items[0].undo = UndoItemState.done;
+      expect(
+        isUndoableNow(
+          reloaded,
+          visible.last,
+          pkg: 'app.travel.pinpiece',
+          installTimeMs: 111,
+        ),
+        isTrue,
+      );
+    });
+
+    test('폴더를 골라 그 폴더 항목만 복구 대상으로 삼는다', () {
+      final j = journal(
+        items: [
+          item(name: 'a.jpg', copyRel: 'Pictures/PinPiece/스위스'),
+          item(name: 'b.jpg', copyRel: 'Pictures/PinPiece/스위스'),
+          item(name: 'c.jpg', copyRel: 'Pictures/PinPiece/USA'),
+          item(
+            name: 'd.jpg',
+            copyRel: 'Pictures/PinPiece/USA',
+            created: false,
+          ),
+        ],
+      );
+      expect(undoableFolderCounts(j), {
+        'Pictures/PinPiece/스위스': 2,
+        'Pictures/PinPiece/USA': 1,
+      });
+      final picked = undoableItemsInFolders(j, {'Pictures/PinPiece/스위스'});
+      expect(picked.map((e) => e.name), ['a.jpg', 'b.jpg']);
+      expect(undoableItemsInFolders(j, null).length, 3);
+    });
+
+    test('폴더 선택·확인 취소는 기록 상태를 바꾸지 않는다', () {
+      final j = journal(
+        items: [
+          item(name: 'a.jpg', copyRel: 'Pictures/PinPiece/스위스'),
+          item(name: 'b.jpg', copyRel: 'Pictures/PinPiece/USA'),
+        ],
+      );
+      // 선택만 하고 취소한 상황: 조회 함수들은 상태를 건드리지 않는다.
+      undoableFolderCounts(j);
+      undoableItemsInFolders(j, {'Pictures/PinPiece/스위스'});
+      expect(j.items.every((e) => e.undo == UndoItemState.pending), isTrue);
+      expect(j.state, JournalState.running);
+      expect(j.pendingCount, 2);
+    });
+
+    test('폴더 일부만 복구하면 나머지는 다음 복구 대상으로 남는다', () {
+      final j = journal(
+        items: [
+          item(name: 'a.jpg', copyRel: 'Pictures/PinPiece/스위스'),
+          item(name: 'b.jpg', copyRel: 'Pictures/PinPiece/USA'),
+        ],
+      );
+      for (final e in undoableItemsInFolders(j, {
+        'Pictures/PinPiece/스위스',
+      })) {
+        e.undo = UndoItemState.done;
+      }
+      expect(j.hasPending, isTrue);
+      expect(undoableFolderCounts(j), {'Pictures/PinPiece/USA': 1});
     });
   });
 }
