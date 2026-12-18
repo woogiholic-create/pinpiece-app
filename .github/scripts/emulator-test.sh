@@ -45,8 +45,12 @@ os.makedirs('/tmp/ci-k1', exist_ok=True)
 base = datetime(2024, 1, 5, 12)
 for i in range(40):
     dt = base + timedelta(days=i * 18)
-    with open(f'/tmp/ci-k1/ci_k1_{i}.jpg', 'wb') as f:
+    path = f'/tmp/ci-k1/ci_k1_{i}.jpg'
+    with open(path, 'wb') as f:
         f.write(jpeg_with_date(dt))
+    # 에뮬레이터 스캔이 DATE_TAKEN을 채우지 않는 경우가 있어,
+    # 수정시각도 촬영일로 맞춰 기간 쿼리의 폴백 경로까지 검증한다.
+    os.utime(path, (dt.timestamp(), dt.timestamp()))
 PYEOF
 adb shell mkdir -p /sdcard/Pictures/ci-k1 || true
 adb push /tmp/ci-k1/. /sdcard/Pictures/ci-k1/ || true
@@ -54,6 +58,8 @@ for i in $(seq 0 39); do
   adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
     -d "file:///sdcard/Pictures/ci-k1/ci_k1_$i.jpg" >/dev/null || true
 done
+adb shell content call --uri content://media --method scan_volume \
+  --arg external_primary >/dev/null 2>&1 || true
 # 미디어 스캔이 반영될 시간을 준다.
 sleep 8
 flutter test integration_test/app_test.dart \
