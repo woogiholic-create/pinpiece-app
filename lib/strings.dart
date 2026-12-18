@@ -1318,26 +1318,30 @@ class AppStrings {
     'en': 'Selected folders: $names',
     'ja': '選択したフォルダ: $names',
   });
+  /// [trash30]: 지운 복사본이 휴지통에 30일 보관되는 경우
+  /// (Android 11 이상 + 기본 사진 폴더)인지. 아니면 바로 지워지므로
+  /// 되살릴 수 없다고 안내한다 (N-2).
   String undoFolderConfirmBody(
     String folderNames,
     int files,
-    int restore,
-  ) => _t({
+    int restore, {
+    required bool trash30,
+  }) => _t({
     'ko':
         '$folderNames 폴더에서 PinPiece가 만든 사진 $files장을 지우고, '
         '이동했던 원본 $restore장을 원래 앨범으로 돌려놓아요. '
         '원본이 없거나 편집한 사진은 지우지 않고 남겨요. '
-        '지운 사진은 휴지통에 30일 보관돼요.',
+        '${trash30 ? '지운 사진은 휴지통에 30일 보관돼요.' : '지운 사진은 되살릴 수 없어요. 원본이 있는 것만 지워요.'}',
     'en':
         'Remove $files photos PinPiece created in $folderNames and '
         'return $restore moved originals to their albums. Photos whose '
-        'original is missing or that were edited are kept. Removed '
-        'photos stay in the trash for 30 days.',
+        'original is missing or that were edited are kept. '
+        '${trash30 ? 'Removed photos stay in the trash for 30 days.' : 'Removed photos cannot be brought back. Only photos whose original exists are removed.'}',
     'ja':
         '$folderNames フォルダでPinPieceが作った写真$files枚を消し、'
         '移動した原本$restore枚を元のアルバムに戻します。'
         '原本が無い写真や編集した写真は消さずに残します。'
-        '消した写真はゴミ箱に30日保管されます。',
+        '${trash30 ? '消した写真はゴミ箱に30日保管されます。' : '消した写真は戻せません。原本があるものだけ消します。'}',
   });
   String get undoAllFolders => _t({
     'ko': '전체 폴더 복구',

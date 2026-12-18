@@ -31,7 +31,7 @@ import 'world_map.dart';
 void main() => runApp(const TravelPhotoApp());
 
 /// 앱 내 버전 표기. pubspec.yaml version과 함께 올린다.
-const kAppVersion = '0.5.31';
+const kAppVersion = '0.5.32';
 
 /// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
 /// 비어 있으면 설정 화면에서 "준비 중" 안내만 띄운다.
@@ -6031,11 +6031,10 @@ class _HomePageState extends State<HomePage> {
           // 되돌리기 기록: 휴지통으로 갔는지 영구 삭제됐는지 남긴다.
           final item = journalItemOf[p];
           if (item != null) {
-            item.origResult = trashedUris.contains(p.uri)
-                ? OrigResult.trashed
-                : deletedUris.contains(p.uri)
-                ? OrigResult.deleted
-                : OrigResult.kept;
+            item.origResult = origResultAfterDelete(
+              trashed: trashedUris.contains(p.uri),
+              deleted: deletedUris.contains(p.uri),
+            );
           }
           if (!deletedUris.contains(p.uri)) {
             deleteFailed++;
@@ -6336,12 +6335,15 @@ class _HomePageState extends State<HomePage> {
       );
       await _setKeepScreenOn(false);
       // 다시 지우기 결과도 되돌리기 기록에 반영한다.
+      // N-2: 지워지지 않은 항목(동의 거절 등)은 unknown으로 남기지
+      // 않고 본 정리와 같게 kept로 되돌린다.
       for (final p in retryableDelete) {
         final item = journalItemOf[p];
-        if (item != null && deletedUris.contains(p.uri)) {
-          item.origResult = trashedUris.contains(p.uri)
-              ? OrigResult.trashed
-              : OrigResult.deleted;
+        if (item != null) {
+          item.origResult = origResultAfterDelete(
+            trashed: trashedUris.contains(p.uri),
+            deleted: deletedUris.contains(p.uri),
+          );
         }
       }
       await _saveJournal(journal);
@@ -6545,10 +6547,8 @@ class _HomePageState extends State<HomePage> {
     }
     final folderNames = groups.map((g) => g.copyRel).toSet().toList()
       ..sort();
-    final restoreCount = groups.fold<int>(
-      0,
-      (sum, g) => sum + g.origRestores.length,
-    );
+    // N-2: "만든 사진 N장"은 만든 기록이 있는 그룹만 센다.
+    final counts = undoConfirmCounts(groups);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -6557,8 +6557,10 @@ class _HomePageState extends State<HomePage> {
           [
             _s.undoFolderConfirmBody(
               folderNames.map(_undoFolderLabel).join(', '),
-              groups.length,
-              restoreCount,
+              counts.createdFiles,
+              counts.restoreOriginals,
+              // N-2: 휴지통 30일 안내는 sdk≥30 + 전부 mediastore일 때만.
+              trash30: undoTrashNoteApplies(sdk: _sdkInt, groups: groups),
             ),
             _s.undoFreeNote,
           ].join('\n\n'),
@@ -6633,7 +6635,9 @@ class _HomePageState extends State<HomePage> {
     }
 
     Future<OrigState> origStateOf(UndoItem item) async {
-      final info = await mediaInfoOf(item.origUri);
+      // N-1: 다시 복사해 되살린 원본은 새 URI(restoredUri)로 조회한다.
+      // 옛 origUri를 보면 missing이라 복사본이 영영 남는다.
+      final info = await mediaInfoOf(item.effectiveOrigUri);
       if (info == null) return OrigState.unknown;
       if (info['exists'] != true) return OrigState.missing;
       return info['isTrashed'] == true
@@ -6808,10 +6812,28 @@ class _HomePageState extends State<HomePage> {
             if (res == null || res['sha256'] == null) {
               throw Exception('복원 복사 검증 결과를 받지 못했어요');
             }
+            // N-1: 되살린 원본의 새 URI를 기록해야 4단계 판정에서
+            // 원본이 있는 것으로 보고 복사본을 지운다. URI가 없으면
+            // 성공으로 치지 않고 실패로 남겨 재시도하게 한다
+            // (재시도 시 같은 파일이 alreadyExists로 잡혀 URI를 받는다).
+            final restoredUri = res['uri']?.toString() ?? '';
+            if (restoredUri.isEmpty) {
+              throw Exception('복원된 원본 위치를 받지 못했어요');
+            }
+            if (restoredUri == g.copyUri) {
+              // 복사본 그 자체가 원본 위치인 경우. 지우면 유일한
+              // 파일이 사라지므로 기록하지 않고 남긴다 (안전 쪽).
+              throw Exception('복원 위치가 정리 복사본과 같아요');
+            }
+            item.restoredUri = restoredUri;
             item.origResult = OrigResult.kept;
             item.restoredAsNewFile = true;
             summary.restoredOriginals++;
             summary.restoredAsNewFiles++;
+            // 앱이 여기서 종료돼도 새 원본 URI가 기록에 남게 바로 저장.
+            for (final r in g.refs) {
+              if (identical(r.$2, item)) await _saveJournal(r.$1);
+            }
           } catch (e) {
             item.undo = UndoItemState.failed;
             summary.failed++;

@@ -331,4 +331,117 @@ void main() {
     );
     expect((restore?['restored'] as List?)?.length, 0);
   });
+
+  // #43 N-1: Android 10(API 29) 이동 정리 → 되돌리기 경로.
+  // 원본이 영구 삭제되므로 되돌리기는 복사본에서 원본을 다시
+  // 복사(recopy)하고, 그 새 URI(restoredUri)를 기록해야 복사본을
+  // 지울 수 있다. 채널 순서로 재현해 원본 1장·복사본 0장을 확인.
+  testWidgets('N-1 API 29 이동 정리 되돌리기: 원본 1장·복사본 0장', (tester) async {
+    const expectAlbums = bool.fromEnvironment('EXPECT_ALBUMS');
+    if (!expectAlbums) return;
+    const channel = MethodChannel('pinpiece/saf');
+    final sdk = await channel.invokeMethod<int>('sdkInt');
+    if (sdk != 29) {
+      // ignore: avoid_print
+      print('N1_SKIP sdk=$sdk');
+      return;
+    }
+    Future<List<Map<String, dynamic>>> photosIn(String album) async {
+      final id = await albumIdByName(channel, album);
+      if (id == null) return [];
+      final res = await channel.invokeMapMethod<String, dynamic>(
+        'listAlbumPhotos',
+        {
+          'albumIds': [id],
+          'limit': 3000,
+        },
+      );
+      return ((res?['photos'] as List?) ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+    }
+
+    // 1) 원본 사진 1장.
+    await insertPhoto(
+      channel,
+      'ci_n1_orig.jpg',
+      'Pictures/ci-n1-orig',
+      DateTime(2025, 6, 1).millisecondsSinceEpoch,
+    );
+    final origPhotos = await photosIn('ci-n1-orig');
+    expect(origPhotos.length, 1);
+    final origUri = origPhotos.single['uri'].toString();
+
+    // 2) 이동 정리: 정리 폴더로 복사 후 원본 삭제 (Android 10은 영구 삭제).
+    final copied = await channel.invokeMapMethod<String, dynamic>(
+      'copyToMediaStore',
+      {
+        'src': origUri,
+        'relativePath': 'Pictures/PinPiece/ci-n1-copy',
+        'name': 'ci_n1_orig.jpg',
+        'isVideo': false,
+        'takenMs': DateTime(2025, 6, 1).millisecondsSinceEpoch,
+      },
+    );
+    final copyUri = copied?['uri']?.toString() ?? '';
+    expect(copyUri, isNotEmpty);
+    expect(copyUri, isNot(origUri));
+    final del = await channel.invokeMapMethod<String, dynamic>(
+      'deleteOriginals',
+      {
+        'uris': [origUri],
+      },
+    );
+    expect((del?['deleted'] as List?)?.map((e) => e.toString()), contains(origUri));
+    final origAfter = await channel.invokeMapMethod<String, dynamic>(
+      'mediaInfo',
+      {'uri': origUri},
+    );
+    expect(origAfter?['exists'], isFalse);
+
+    // 3) 되돌리기 recopy: 복사본에서 원래 위치로 다시 복사.
+    //    새 URI가 돌아와야 하고(restoredUri 기록 대상), 그 파일이
+    //    휴지통 밖에 있어야 복사본 삭제 판정이 delete가 된다.
+    await channel.invokeMethod<bool>('clearFolderCache');
+    final recopied = await channel.invokeMapMethod<String, dynamic>(
+      'copyToMediaStore',
+      {
+        'src': copyUri,
+        'relativePath': 'Pictures/ci-n1-orig',
+        'name': 'ci_n1_orig.jpg',
+        'isVideo': false,
+        'takenMs': DateTime(2025, 6, 1).millisecondsSinceEpoch,
+      },
+    );
+    final restoredUri = recopied?['uri']?.toString() ?? '';
+    expect(restoredUri, isNotEmpty);
+    expect(restoredUri, isNot(copyUri));
+    final restoredInfo = await channel.invokeMapMethod<String, dynamic>(
+      'mediaInfo',
+      {'uri': restoredUri},
+    );
+    expect(restoredInfo?['exists'], isTrue);
+    expect(restoredInfo?['isTrashed'], isNot(true));
+
+    // 4) 복사본 삭제 후 원본 1장·복사본 0장.
+    final delCopy = await channel.invokeMapMethod<String, dynamic>(
+      'deleteOriginals',
+      {
+        'uris': [copyUri],
+      },
+    );
+    expect(
+      (delCopy?['deleted'] as List?)?.map((e) => e.toString()),
+      contains(copyUri),
+    );
+    final copyAfter = await channel.invokeMapMethod<String, dynamic>(
+      'mediaInfo',
+      {'uri': copyUri},
+    );
+    expect(copyAfter?['exists'], isFalse);
+    final origFinal = await photosIn('ci-n1-orig');
+    expect(origFinal.length, 1);
+    expect(origFinal.single['uri'].toString(), restoredUri);
+    expect(await photosIn('ci-n1-copy'), isEmpty);
+  });
 }

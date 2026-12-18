@@ -18,6 +18,8 @@ UndoItem item({
   String album = 'Camera',
   String copyRel = 'Pictures/PinPiece/일본/오사카',
   String copyUri = 'content://media/external/images/media/11',
+  String origUri = 'content://media/external/images/media/9',
+  String? restoredUri,
 }) => UndoItem(
   name: name,
   copyUri: copyUri,
@@ -26,7 +28,8 @@ UndoItem item({
   copySha256: sha,
   copyModifiedMs: modified,
   created: created,
-  origUri: 'content://media/external/images/media/9',
+  origUri: origUri,
+  restoredUri: restoredUri,
   origRel: origRel,
   origAlbumName: album,
   origTakenMs: 1700000000000,
@@ -41,6 +44,7 @@ OrganizeJournal journal({
   List<UndoItem>? items,
   String pkg = 'app.travel.pinpiece',
   int install = 111,
+  String destKind = 'mediastore',
 }) => OrganizeJournal(
   runId: '$atMs-1',
   atMs: atMs,
@@ -48,7 +52,7 @@ OrganizeJournal journal({
   installTimeMs: install,
   sdk: 35,
   mode: mode,
-  destKind: 'mediastore',
+  destKind: destKind,
   destTreeUri: '',
   items: items ?? [item()],
 );
@@ -576,6 +580,142 @@ void main() {
       // A의 원본은 밖에 있으므로 present가 있어 삭제 가능하지만,
       // 실제 실행은 B 원본 복원을 먼저 한다 (origRestores에 B 포함).
       expect(g.origRestores.single.origResult, OrigResult.trashed);
+    });
+  });
+
+  group('#43 N-1 다시 복사한 원본 URI 기록', () {
+    test('deleted 항목 recopy 후 restoredUri 조회 present → decideCopy delete', () {
+      // Android 10 이동 정리: 원본 영구 삭제(deleted)라 되돌리기는
+      // 복사본에서 원본을 새 파일로 다시 만든다 (recopy).
+      final it = item(orig: OrigResult.deleted);
+      final j = journal(mode: 'move', items: [it]);
+      final g = planFileUndo([j], null).single;
+      expect(
+        planOrigRestore(
+          item: it,
+          origInTrash: false,
+          origExistsOutsideTrash: false,
+        ),
+        OrigRestorePlan.recopy,
+      );
+      // recopy 전: 옛 origUri 조회는 missing이라 복사본을 남긴다.
+      expect(it.effectiveOrigUri, it.origUri);
+      expect(
+        decideCopy(
+          group: g,
+          origStatesAfterRestore: [OrigState.missing],
+          copyCheck: CopyCheck.same,
+        ),
+        CopyDecision.keepNoOriginal,
+      );
+      // recopy 성공: main.dart가 새 URI를 기록한다.
+      it.restoredUri = 'content://media/external/images/media/99';
+      it.origResult = OrigResult.kept;
+      it.restoredAsNewFile = true;
+      // 조회 대상이 새 원본으로 바뀌어 present → 복사본 삭제 가능.
+      expect(it.effectiveOrigUri, 'content://media/external/images/media/99');
+      expect(
+        decideCopy(
+          group: g,
+          origStatesAfterRestore: [OrigState.present],
+          copyCheck: CopyCheck.same,
+        ),
+        CopyDecision.delete,
+      );
+    });
+
+    test('저널 JSON 왕복에 restoredUri가 남는다', () {
+      final j = journal(
+        mode: 'move',
+        items: [
+          item(
+            restoredUri: 'content://media/external/images/media/99',
+          ),
+          item(name: 'b.jpg'),
+        ],
+      );
+      j.items[0].restoredAsNewFile = true;
+      final back = OrganizeJournal.fromJson(
+        jsonDecode(jsonEncode(j.toJson())) as Map<String, dynamic>,
+      );
+      expect(
+        back.items[0].restoredUri,
+        'content://media/external/images/media/99',
+      );
+      expect(back.items[0].effectiveOrigUri, back.items[0].restoredUri);
+      expect(back.items[0].restoredAsNewFile, isTrue);
+      expect(back.items[1].restoredUri, isNull);
+      expect(back.items[1].effectiveOrigUri, back.items[1].origUri);
+    });
+
+    test('restoredUri가 빈 문자열이면 옛 origUri로 조회한다', () {
+      final it = item(restoredUri: '');
+      expect(it.effectiveOrigUri, it.origUri);
+    });
+  });
+
+  group('#43 N-2 확인 창 숫자·문구·다시 지우기', () {
+    test('다시 지우기 거절(미삭제)은 unknown이 아니라 kept', () {
+      expect(
+        origResultAfterDelete(trashed: false, deleted: false),
+        OrigResult.kept,
+      );
+      expect(
+        origResultAfterDelete(trashed: true, deleted: true),
+        OrigResult.trashed,
+      );
+      expect(
+        origResultAfterDelete(trashed: false, deleted: true),
+        OrigResult.deleted,
+      );
+    });
+
+    test('확인 창 만든 사진 수는 hasCreator 그룹만 센다', () {
+      final created = journal(atMs: 1000, items: [item(name: 'a.jpg')]);
+      // 만든 기록이 없는 파일 (재사용만 있고 원본 복원 대상).
+      final noCreator = journal(
+        atMs: 2000,
+        mode: 'move',
+        items: [
+          item(
+            name: 'b.jpg',
+            created: false,
+            orig: OrigResult.trashed,
+            copyUri: 'content://media/external/images/media/22',
+          ),
+        ],
+      );
+      final groups = planFileUndo([created, noCreator], null);
+      expect(groups.length, 2);
+      final counts = undoConfirmCounts(groups);
+      expect(counts.createdFiles, 1);
+      expect(counts.restoreOriginals, 1);
+    });
+
+    test('휴지통 30일 문구는 sdk≥30이고 전부 mediastore일 때만', () {
+      final ms = planFileUndo([journal()], null);
+      final saf = planFileUndo([journal(destKind: 'saf')], null);
+      expect(undoTrashNoteApplies(sdk: 35, groups: ms), isTrue);
+      expect(undoTrashNoteApplies(sdk: 30, groups: ms), isTrue);
+      expect(undoTrashNoteApplies(sdk: 29, groups: ms), isFalse);
+      expect(undoTrashNoteApplies(sdk: 35, groups: saf), isFalse);
+      expect(undoTrashNoteApplies(sdk: 35, groups: [...ms, ...saf]), isFalse);
+    });
+
+    test('확인 창 문구: trash30 여부에 따라 마지막 문장이 바뀐다', () {
+      final ko = AppStrings('ko');
+      expect(
+        ko.undoFolderConfirmBody('스위스', 3, 2, trash30: true),
+        contains('휴지통에 30일 보관'),
+      );
+      final noTrash = ko.undoFolderConfirmBody('스위스', 3, 2, trash30: false);
+      expect(noTrash, contains('지운 사진은 되살릴 수 없어요. 원본이 있는 것만 지워요.'));
+      expect(noTrash, isNot(contains('30일')));
+      for (final lang in AppStrings.supported) {
+        final s = AppStrings(lang);
+        expect(s.undoFolderConfirmBody('X', 1, 1, trash30: true), isNotEmpty);
+        expect(s.undoFolderConfirmBody('X', 1, 1, trash30: false), isNotEmpty);
+      }
     });
   });
 }

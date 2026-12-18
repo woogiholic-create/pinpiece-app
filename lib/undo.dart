@@ -54,6 +54,7 @@ class UndoItem {
     this.origResult = OrigResult.kept,
     this.undo = UndoItemState.pending,
     this.restoredAsNewFile = false,
+    this.restoredUri,
   });
 
   final String name;
@@ -86,6 +87,18 @@ class UndoItem {
   /// 휴지통 복원이 안 돼 새 파일로 다시 복사해 복원했는지 (안내용).
   bool restoredAsNewFile;
 
+  /// 다시 복사(recopy)로 되살린 원본의 새 URI (N-1).
+  /// 옛 [origUri]는 영구 삭제된 파일을 가리키므로, 이 값을 기록하지
+  /// 않으면 복사본 삭제 판정에서 원본이 없는 것으로 나와 복사본이
+  /// 영영 남고 항목이 실패로 남는다 (Android 10 이동 되돌리기 전부).
+  String? restoredUri;
+
+  /// 원본 존재 조회에 쓸 URI. 다시 복사한 원본이 있으면 그쪽이다.
+  String get effectiveOrigUri =>
+      (restoredUri != null && restoredUri!.isNotEmpty)
+      ? restoredUri!
+      : origUri;
+
   bool get _open =>
       undo == UndoItemState.pending || undo == UndoItemState.failed;
 
@@ -115,6 +128,7 @@ class UndoItem {
       'album': origAlbumName,
       'taken': origTakenMs,
       'result': origResult.name,
+      'restoredUri': restoredUri,
     },
     'isVideo': isVideo,
     'undo': undo.name,
@@ -146,6 +160,7 @@ class UndoItem {
         orElse: () => UndoItemState.pending,
       ),
       restoredAsNewFile: m['restoredAsNewFile'] == true,
+      restoredUri: orig['restoredUri']?.toString(),
     );
   }
 }
@@ -513,3 +528,42 @@ Map<String, ({int files, int origRestores})> folderUndoCounts(
   }
   return counts;
 }
+
+/// 원본 삭제 시도 뒤 기록할 결과. 본 정리와 다시 지우기가 같은
+/// 규칙을 쓴다 (N-2): 지워지지 않은 항목(동의 거절 등)은 unknown이
+/// 아니라 kept로 남겨, 확인 창의 원본 복원 수가 부풀지 않게 한다.
+/// unknown은 삭제 직전 저장(U-3) 전용이다.
+OrigResult origResultAfterDelete({
+  required bool trashed,
+  required bool deleted,
+}) => trashed
+    ? OrigResult.trashed
+    : deleted
+    ? OrigResult.deleted
+    : OrigResult.kept;
+
+/// 되돌리기 확인 창 숫자 (N-2).
+/// - createdFiles: 실제로 지울 수 있는, 만든 기록이 있는 파일만.
+///   만든 기록이 없는 파일(keepNoCreator)과 지난번 남긴 파일은 제외.
+/// - restoreOriginals: 원래 앨범으로 돌릴 원본 수.
+({int createdFiles, int restoreOriginals}) undoConfirmCounts(
+  List<FileUndoGroup> groups,
+) => (
+  createdFiles: groups.where((g) => g.hasCreator).length,
+  restoreOriginals: groups.fold<int>(
+    0,
+    (sum, g) => sum + g.origRestores.length,
+  ),
+);
+
+/// "지운 사진은 휴지통에 30일 보관" 안내가 맞는 경우인지 (N-2).
+/// Android 11(sdk 30) 이상 + 전부 기본 사진 폴더(mediastore)일 때만.
+/// Android 10·SAF 지정 폴더는 바로 지우므로 다른 문구를 쓴다.
+bool undoTrashNoteApplies({
+  required int sdk,
+  required List<FileUndoGroup> groups,
+}) =>
+    sdk >= 30 &&
+    groups.every(
+      (g) => g.refs.every((r) => r.$1.destKind == 'mediastore'),
+    );
