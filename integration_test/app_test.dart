@@ -80,4 +80,191 @@ void main() {
       isTrue,
     );
   });
+
+  const tinyJpeg =
+      '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////'
+      '2wBDAf//////////////////////////////////////////////////////////////////////////////////////'
+      'wAARCAABAAEDASIAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/'
+      'xAAUAQEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AvwH/2Q==';
+
+  Future<void> insertPhoto(
+    MethodChannel channel,
+    String name,
+    String relativePath,
+    int takenMs,
+  ) async {
+    final tmp = File('${Directory.systemTemp.path}/$name');
+    await tmp.writeAsBytes(base64Decode(tinyJpeg));
+    final res = await channel.invokeMapMethod<String, dynamic>(
+      'copyToMediaStore',
+      {
+        'src': tmp.path,
+        'relativePath': relativePath,
+        'name': name,
+        'isVideo': false,
+        'takenMs': takenMs,
+      },
+    );
+    expect(res?['sha256'], isNotNull);
+  }
+
+  Future<String?> albumIdByName(MethodChannel channel, String name) async {
+    final albums = await channel.invokeListMethod<dynamic>('listAlbums');
+    for (final e in albums ?? []) {
+      final m = Map<String, dynamic>.from(e as Map);
+      if (m['name']?.toString() == name ||
+          (m['relativePath']?.toString() ?? '').contains(name)) {
+        return m['id']?.toString();
+      }
+    }
+    return null;
+  }
+
+  // K-1: 기간을 네이티브 쿼리 조건으로 넘기면 상한(여기서는 limit=5)에
+  // 밀려 빠지던 오래된 사진이 기간 안에서 나온다. 잘림 플래그도 확인.
+  testWidgets('K-1 기간 쿼리로 오래된 사진 불러오기 + 잘림 플래그', (tester) async {
+    const expectAlbums = bool.fromEnvironment('EXPECT_ALBUMS');
+    if (!expectAlbums) return;
+    const channel = MethodChannel('pinpiece/saf');
+    final base = DateTime(2024, 1, 5, 12);
+    for (var i = 0; i < 40; i++) {
+      await insertPhoto(
+        channel,
+        'ci_k1_$i.jpg',
+        'Pictures/PinPiece/ci-k1',
+        base.add(Duration(days: i * 18)).millisecondsSinceEpoch,
+      );
+    }
+    final albumId = await albumIdByName(channel, 'ci-k1');
+    expect(albumId, isNotNull);
+
+    final all = await channel.invokeMapMethod<String, dynamic>(
+      'listAlbumPhotos',
+      {
+        'albumIds': [albumId],
+        'limit': 5,
+      },
+    );
+    expect((all?['total'] as num?)?.toInt(), greaterThanOrEqualTo(40));
+    expect((all?['photos'] as List?)?.length, 5);
+    expect(all?['truncated'], isTrue);
+
+    final oldest = await channel.invokeMapMethod<String, dynamic>(
+      'listAlbumPhotos',
+      {
+        'albumIds': [albumId],
+        'fromMs': DateTime(2024, 1, 1).millisecondsSinceEpoch,
+        'toMsExclusive': DateTime(2024, 2, 1).millisecondsSinceEpoch,
+        'limit': 3000,
+      },
+    );
+    final photos = ((oldest?['photos'] as List?) ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+    expect(photos, isNotEmpty);
+    expect(oldest?['truncated'], isFalse);
+    expect(photos.any((p) => p['name'] == 'ci_k1_0.jpg'), isTrue);
+    for (final p in photos) {
+      final taken = (p['taken'] as num?)?.toInt() ?? 0;
+      expect(
+        taken,
+        lessThan(DateTime(2024, 2, 1).millisecondsSinceEpoch),
+        reason: '기간 밖 사진이 섞이면 안 됨: $p',
+      );
+    }
+  });
+
+  // K-2: 화면 켜 두기 채널이 예외 없이 동작한다.
+  testWidgets('K-2 keepScreenOn 채널', (tester) async {
+    const channel = MethodChannel('pinpiece/saf');
+    expect(await channel.invokeMethod<bool>('keepScreenOn', {'on': true}), isTrue);
+    expect(
+      await channel.invokeMethod<bool>('keepScreenOn', {'on': false}),
+      isTrue,
+    );
+    final sdk = await channel.invokeMethod<int>('sdkInt');
+    expect(sdk, greaterThan(0));
+  });
+
+  // K-4/K-6 보조: 앱 소유 사진은 동의 없이 바로 지워진다.
+  // (다른 앱 소유 + 휴지통 동의는 시스템 창이라 CI에서 누를 수 없어
+  // 실기기 확인 항목으로 남긴다.)
+  testWidgets('앱 소유 사진 일괄 삭제', (tester) async {
+    const expectAlbums = bool.fromEnvironment('EXPECT_ALBUMS');
+    if (!expectAlbums) return;
+    const channel = MethodChannel('pinpiece/saf');
+    for (var i = 0; i < 3; i++) {
+      await insertPhoto(
+        channel,
+        'ci_del_$i.jpg',
+        'Pictures/PinPiece/ci-del',
+        DateTime(2025, 6, 1).millisecondsSinceEpoch,
+      );
+    }
+    final albumId = await albumIdByName(channel, 'ci-del');
+    expect(albumId, isNotNull);
+    final res = await channel.invokeMapMethod<String, dynamic>(
+      'listAlbumPhotos',
+      {
+        'albumIds': [albumId],
+        'limit': 3000,
+      },
+    );
+    final uris = ((res?['photos'] as List?) ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map)['uri'].toString())
+        .toList();
+    expect(uris.length, greaterThanOrEqualTo(3));
+    final del = await channel.invokeMapMethod<String, dynamic>(
+      'deleteOriginals',
+      {'uris': uris},
+    );
+    expect((del?['deleted'] as List?)?.length, uris.length);
+  });
+
+  // K-3: Android 10(API 29)에서 다른 앱(adb) 소유 사진 2장을
+  // 레거시 저장소 권한으로 직접 지울 수 있는지. 스크립트가
+  // /sdcard/Pictures/ci-other 에 사진을 넣고 스캔해 둔다.
+  // 결과는 K3_RESULT 로그로 남기고, 안 되면 대안(남기고 안내)이
+  // 동작하는지까지 확인한다.
+  testWidgets('K-3 Android 10 다른 앱 소유 사진 삭제', (tester) async {
+    const expectAlbums = bool.fromEnvironment('EXPECT_ALBUMS');
+    if (!expectAlbums) return;
+    const channel = MethodChannel('pinpiece/saf');
+    final sdk = await channel.invokeMethod<int>('sdkInt');
+    if (sdk != 29) {
+      // ignore: avoid_print
+      print('K3_SKIP sdk=$sdk');
+      return;
+    }
+    final albumId = await albumIdByName(channel, 'ci-other');
+    if (albumId == null) {
+      // ignore: avoid_print
+      print('K3_SKIP_NO_ALBUM');
+      return;
+    }
+    final res = await channel.invokeMapMethod<String, dynamic>(
+      'listAlbumPhotos',
+      {
+        'albumIds': [albumId],
+        'limit': 3000,
+      },
+    );
+    final uris = ((res?['photos'] as List?) ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map)['uri'].toString())
+        .toList();
+    expect(uris.length, greaterThanOrEqualTo(2));
+    final del = await channel
+        .invokeMapMethod<String, dynamic>('deleteOriginals', {'uris': uris})
+        .timeout(const Duration(seconds: 60));
+    final deleted = (del?['deleted'] as List?)?.length ?? 0;
+    // ignore: avoid_print
+    print(
+      'K3_RESULT sdk=$sdk deleted=$deleted/${uris.length} log=${del?['log']}',
+    );
+    // 레거시 직접 삭제가 되면 전부, 안 되면 동의 창 없이 남기고
+    // 로그에 Android 10 이유가 남아야 한다 (대안 동작).
+    if (deleted < uris.length) {
+      expect(del?['log']?.toString(), contains('Android 10'));
+    }
+  });
 }

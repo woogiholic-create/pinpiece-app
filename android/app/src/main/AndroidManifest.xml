@@ -15,13 +15,16 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
     <!-- Android 9 이하에서 정리 폴더를 공용 Pictures/PinPiece에 만들기 위함.
-         Android 10+는 MediaStore RELATIVE_PATH로 권한 없이 씁니다. -->
+         Android 10은 이동 모드 원본 직접 삭제(레거시 저장소)에 필요.
+         Android 11+는 MediaStore RELATIVE_PATH로 권한 없이 쓰고,
+         원본은 휴지통 동의로 보냅니다. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="28" />
+        android:maxSdkVersion="29" />
     <application
         android:label="PinPiece"
         android:name="${applicationName}"
+        android:requestLegacyExternalStorage="true"
         android:icon="@mipmap/ic_launcher">
         <activity
             android:name=".MainActivity"

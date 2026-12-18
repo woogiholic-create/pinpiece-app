@@ -27,6 +27,21 @@ import 'world_map.dart';
 
 void main() => runApp(const TravelPhotoApp());
 
+/// 앱 내 버전 표기. pubspec.yaml version과 함께 올린다.
+const kAppVersion = '0.5.26';
+
+/// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
+/// 비어 있으면 설정 화면에서 "준비 중" 안내만 띄운다.
+const kPrivacyPolicyUrl = '';
+
+/// 한 번에 불러오는 앨범 사진 상한 (K-1). 기간을 고르면 그 기간 안에서만
+/// 세므로, 사진이 많은 사용자도 오래된 여행을 기간으로 불러올 수 있다.
+const kAlbumLoadLimit = 3000;
+
+/// 원본 삭제 동의 요청 1회당 최대 장수 (K-4). 수천 개 URI를 한 번에
+/// 넘기면 바인더 전송 한도에 걸릴 수 있어 나눠서 동의를 받는다.
+const kDeleteChunkSize = 500;
+
 // 파스텔 우표 감성 스킨 (기본 핑크, 설정에서 변경)
 class Skin {
   final String id, label;
@@ -1045,6 +1060,44 @@ bool isInPeriod(DateTime? takenAt, DateTime start, DateTime end) {
   return !takenAt.isBefore(from) && takenAt.isBefore(until);
 }
 
+/// 앨범 네이티브 쿼리에 넘길 기간 범위(ms, [fromMs, toMsExclusive)) (K-1).
+/// 기간이 없으면 (null, null) = 전체에서 최근 상한까지.
+/// MediaStore DATE_TAKEN과 EXIF 촬영시각의 시간대 해석 차이로 경계 사진이
+/// 빠지지 않게 양쪽으로 2일 여유를 둔다. 정확한 기간 판정은 불러온 뒤
+/// [isInPeriod]가 다시 한다.
+(int?, int?) albumQueryRangeMs(DateTimeRange? period) {
+  if (period == null) return (null, null);
+  final from = DateTime(period.start.year, period.start.month, period.start.day)
+      .subtract(const Duration(days: 2));
+  final until = DateTime(period.end.year, period.end.month, period.end.day + 1)
+      .add(const Duration(days: 2));
+  return (from.millisecondsSinceEpoch, until.millisecondsSinceEpoch);
+}
+
+/// 앨범 불러오기 잘림 안내 종류 (K-1). 조용히 빠지는 사진이 없게,
+/// 잘렸으면 반드시 사용자에게 알린다.
+enum AlbumLoadNotice { none, truncatedAll, truncatedPeriod }
+
+AlbumLoadNotice albumLoadNotice({
+  required int total,
+  required int loaded,
+  required bool periodSet,
+}) {
+  if (total <= loaded) return AlbumLoadNotice.none;
+  return periodSet
+      ? AlbumLoadNotice.truncatedPeriod
+      : AlbumLoadNotice.truncatedAll;
+}
+
+/// 목록을 [size]개씩 나눈다 (K-4 삭제 동의 청크).
+List<List<T>> chunkList<T>(List<T> items, int size) {
+  if (size <= 0) return [items];
+  return [
+    for (var i = 0; i < items.length; i += size)
+      items.sublist(i, i + size > items.length ? items.length : i + size),
+  ];
+}
+
 /// 목록 표시 여부: 국내 사진은 기본 제외 (직접 고른 사진·옵션 켠 경우 포함).
 /// 가장 가까운 도시가 100km 넘게 먼 국내 사진도 자동 포함하지 않는다
 /// (#35) — 목록 도시가 없는 대도시 거주자의 집 사진이 여행 폴더로
@@ -1328,12 +1381,25 @@ Future<PhotoItem> _readPhotoFile(
   String path,
   String name, {
   bool manualPick = false,
+  double? nativeLat,
+  double? nativeLng,
+  String? nativeDate,
+  String? nativeOffset,
 }) async {
   List<int> bytes = const [];
   try {
     bytes = await _readHead(path);
   } catch (_) {}
-  return _photoFromBytes(bytes, name, path: path, manualPick: manualPick);
+  return _photoFromBytes(
+    bytes,
+    name,
+    path: path,
+    manualPick: manualPick,
+    nativeLat: nativeLat,
+    nativeLng: nativeLng,
+    nativeDate: nativeDate,
+    nativeOffset: nativeOffset,
+  );
 }
 
 /// EXIF OffsetTimeOriginal("+09:00", "-08:00") 파싱 (#27).
@@ -2806,6 +2872,20 @@ class _HomePageState extends State<HomePage> {
   int _organizeDone = 0;
   int _organizeTotal = 0;
 
+  /// 현재 사진이 앨범 불러오기에서 왔는지 (K-1). 기간을 바꾸면 앨범을
+  /// 그 기간 조건으로 다시 불러와 오래된 여행도 빠지지 않게 한다.
+  bool _photosFromAlbums = false;
+
+  /// 앨범 불러오기가 상한에 잘렸을 때의 (전체, 불러온 수, 기간 설정 여부).
+  /// 기간 칩 아래에 안내를 계속 보여 준다. 잘리지 않았으면 null.
+  (int, int, bool)? _albumTruncated;
+
+  /// 기기 Android SDK (휴지통·Android 10 안내 문구 분기용). 모르면 0.
+  int _sdkInt = 0;
+
+  /// 정리 중 화면 켜 두기 중첩 깊이 (K-2). 재시도가 겹쳐도 마지막에 끈다.
+  int _keepScreenOnDepth = 0;
+
   /// 이번 선택에서 정리 완료된 대상 키. 현재 대상이 전부 여기 있으면
   /// 정리 버튼을 '정리 완료'로 비활성화한다. 새 선택을 불러오면 비운다.
   final Set<String> _completedOrganizeKeys = {};
@@ -3015,6 +3095,26 @@ class _HomePageState extends State<HomePage> {
       await _billing.init();
     });
     _loadDestFolder();
+    _saf
+        .invokeMethod<int>('sdkInt')
+        .then((v) {
+          if (mounted && v != null) setState(() => _sdkInt = v);
+        })
+        .catchError((_) {});
+  }
+
+  /// 정리 중에만 화면을 켜 둔다 (K-2). 실패해도 정리는 계속한다.
+  Future<void> _setKeepScreenOn(bool on) async {
+    if (on) {
+      _keepScreenOnDepth++;
+      if (_keepScreenOnDepth > 1) return;
+    } else {
+      if (_keepScreenOnDepth > 0) _keepScreenOnDepth--;
+      if (_keepScreenOnDepth > 0) return;
+    }
+    try {
+      await _saf.invokeMethod<bool>('keepScreenOn', {'on': on});
+    } catch (_) {}
   }
 
   @override
@@ -3649,6 +3749,10 @@ class _HomePageState extends State<HomePage> {
       inferred = [];
     }
     _assignTrips(items);
+    if (sample) {
+      _photosFromAlbums = false;
+      _albumTruncated = null;
+    }
     setState(() {
       _photos = items;
       _isSample = sample;
@@ -3948,14 +4052,18 @@ class _HomePageState extends State<HomePage> {
   /// 사진 접근 + 위치 권한. 한 번 허용하면 다시 묻지 않음.
   /// [warnPartial]이면 Android 14+ 부분 접근(일부 사진만 허용) 상태를
   /// 세션당 한 번 안내하고 사진을 더 고를 기회를 준다.
-  Future<bool> _ensureAccess({bool warnPartial = false}) async {
+  Future<bool> _ensureAccess({
+    bool warnPartial = false,
+    bool toastOnDeny = true,
+  }) async {
     try {
       final hasPhoto = await _saf.invokeMethod<bool>('hasPhotoAccess') ?? true;
       if (!hasPhoto) {
         final granted =
             await _saf.invokeMethod<bool>('ensurePhotoAccess') ?? false;
         if (!granted) {
-          _toast(_s.photoAccessDenied);
+          // 사진 선택기 경로는 거부해도 선택기로 이어지므로 토스트를 끈다.
+          if (toastOnDeny) _toast(_s.photoAccessDenied);
           return false;
         }
       }
@@ -4072,16 +4180,30 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<void> _loadAlbumPhotos(List<String> albumIds) async {
-    final raw = await _saf.invokeListMethod<dynamic>('listAlbumPhotos', {
-      'albumIds': albumIds,
-    });
+  /// 앨범 사진 불러오기 (K-1). [period]가 있으면 기간을 네이티브 쿼리
+  /// 조건으로 넘겨 그 기간 안에서만 읽는다 — 사진이 많아도 오래된 여행이
+  /// 최근 상한에 밀려 빠지지 않는다. 잘리면 토스트+기간 칩 아래 안내.
+  Future<void> _loadAlbumPhotos(
+    List<String> albumIds, {
+    DateTimeRange? period,
+  }) async {
+    final (fromMs, toMs) = albumQueryRangeMs(period);
+    final res = await _saf.invokeMapMethod<String, dynamic>(
+      'listAlbumPhotos',
+      {
+        'albumIds': albumIds,
+        'fromMs': fromMs,
+        'toMsExclusive': toMs,
+        'limit': kAlbumLoadLimit,
+      },
+    );
     await _pullNativeLogs();
-    final list = (raw ?? [])
+    final list = ((res?['photos'] as List?) ?? [])
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
+    final total = (res?['total'] as num?)?.toInt() ?? list.length;
     if (list.isEmpty) {
-      _toast(_s.noPhotosInAlbums);
+      _toast(period != null ? _s.noPhotosInPeriod : _s.noPhotosInAlbums);
       return;
     }
     final items = <PhotoItem>[];
@@ -4161,12 +4283,44 @@ class _HomePageState extends State<HomePage> {
       _toast(_s.classifyCancelled);
       return;
     }
+    _photosFromAlbums = true;
+    final notice = albumLoadNotice(
+      total: total,
+      loaded: list.length,
+      periodSet: period != null,
+    );
+    _albumTruncated = notice == AlbumLoadNotice.none
+        ? null
+        : (total, list.length, period != null);
     _setPhotos(items, sample: false);
-    _toast(_s.loadedCount(items.length, items.where((e) => e.isVideo).length));
+    if (notice == AlbumLoadNotice.truncatedAll) {
+      _toast(_s.albumTruncatedAll(total, list.length));
+    } else if (notice == AlbumLoadNotice.truncatedPeriod) {
+      _toast(_s.albumTruncatedPeriod(total, list.length));
+    } else {
+      _toast(
+        _s.loadedCount(items.length, items.where((e) => e.isVideo).length),
+      );
+    }
+  }
+
+  /// 기간이 바뀌면 앨범 소스인 경우 그 기간 조건으로 다시 불러온다 (K-1).
+  /// 직접 고른 사진·샘플은 이미 불러온 목록에 기간 필터만 적용한다.
+  Future<void> _reloadAlbumsForPeriod() async {
+    if (!_photosFromAlbums || _selectedAlbumIds.isEmpty || _busy) return;
+    setState(() => _busy = true);
+    try {
+      await _loadAlbumPhotos(_selectedAlbumIds, period: _period);
+    } catch (e) {
+      _log('기간 앨범 불러오기 실패: $e');
+      _toast(_s.loadFailed);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _pickPhotos() async {
-    await _ensureAccess();
+    await _ensureAccess(toastOnDeny: false);
     setState(() => _busy = true);
     try {
       // 사진과 영상을 함께 고를 수 있게
@@ -4228,7 +4382,34 @@ class _HomePageState extends State<HomePage> {
               ),
             );
           } else {
-            items.add(await _readPhotoFile(f.path, f.name, manualPick: true));
+            // 선택기 사본에서도 네이티브 EXIF로 GPS를 읽는다 (HEIC 포함, K-5).
+            // 사본 자체에서 위치가 지워졌으면 여기서도 안 읽힌다 — 그 경우
+            // 아래에서 사진 접근 허용 안내를 띄운다.
+            double? nativeLat;
+            double? nativeLng;
+            String? nativeDate;
+            String? nativeOffset;
+            try {
+              final meta = await _saf.invokeMapMethod<String, dynamic>(
+                'readExif',
+                {'path': f.path, 'isVideo': false},
+              );
+              nativeLat = (meta?['lat'] as num?)?.toDouble();
+              nativeLng = (meta?['lng'] as num?)?.toDouble();
+              nativeDate = meta?['date'] as String?;
+              nativeOffset = meta?['offset'] as String?;
+            } catch (_) {}
+            items.add(
+              await _readPhotoFile(
+                f.path,
+                f.name,
+                manualPick: true,
+                nativeLat: nativeLat,
+                nativeLng: nativeLng,
+                nativeDate: nativeDate,
+                nativeOffset: nativeOffset,
+              ),
+            );
           }
           _classifyProgress.value = (items.length, files.length);
         }
@@ -4239,10 +4420,49 @@ class _HomePageState extends State<HomePage> {
         _toast(_s.classifyCancelled);
         return;
       }
+      _photosFromAlbums = false;
+      _albumTruncated = null;
       _setPhotos(items, sample: false);
       _toast(
         _s.loadedCount(items.length, items.where((e) => e.isVideo).length),
       );
+      // K-5: 선택기 사본에서 GPS가 전부 안 읽히고 사진 접근도 전체
+      // 허용이 아니면, 위치가 지워진 사본일 수 있다고 안내한다.
+      final withGps = items.where((p) => p.lat != null).length;
+      _log('사진 선택기: ${items.length}장 중 GPS 읽힘 $withGps장');
+      if (items.isNotEmpty && withGps == 0 && mounted) {
+        String? level;
+        try {
+          level = await _saf.invokeMethod<String>('photoAccessLevel');
+        } catch (_) {}
+        if (level != 'full' && mounted) {
+          final go = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(_s.pickerNoGpsTitle),
+              content: Text(_s.pickerNoGpsBody),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(_s.ok),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(_s.allowPhotoAccess),
+                ),
+              ],
+            ),
+          );
+          if (go == true) {
+            final granted =
+                await _saf.invokeMethod<bool>('ensurePhotoAccess', {
+                  'force': true,
+                }) ??
+                false;
+            if (granted) _toast(_s.pickerGrantedPickAlbum);
+          }
+        }
+      }
     } catch (e) {
       _log('사진 선택 실패: $e');
       _toast(_s.loadFailed);
@@ -4279,6 +4499,7 @@ class _HomePageState extends State<HomePage> {
       });
       _saveSettings();
       await _askPeriodFolderMode();
+      await _reloadAlbumsForPeriod();
     }
   }
 
@@ -4901,6 +5122,13 @@ class _HomePageState extends State<HomePage> {
                     style: TextStyle(color: kCoral, fontSize: 12.5),
                   ),
                 ],
+                if (_mode == OrganizeMode.move && _sdkInt >= 30) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _s.moveToTrashNote,
+                    style: TextStyle(color: kMuted, fontSize: 12.5),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 SegmentedButton<DestChoice>(
                   segments: [
@@ -4968,28 +5196,61 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// 원본 일괄 삭제 호출. (삭제된 uri 집합, 동의 거부 여부)
-  Future<(Set<String>, bool)> _deleteOriginalsBatch(
+  /// 원본 일괄 삭제 호출. (삭제된 uri 집합, 동의 거부 여부, 기기 SDK)
+  /// 동의 요청은 500장씩 나눠 보낸다 (K-4: 수천 개 URI 한 번에 넘기면
+  /// 바인더 전송 한도에 걸릴 수 있음). 사용자가 한 묶음을 거부하면
+  /// 나머지 묶음은 묻지 않고 멈춘다.
+  Future<(Set<String>, bool, int)> _deleteOriginalsBatch(
     List<PhotoItem> uriItems,
   ) async {
+    final deletedAll = <String>{};
+    var refused = false;
+    var sdk = _sdkInt;
+    for (final chunk in chunkList(uriItems, kDeleteChunkSize)) {
+      try {
+        final res = await _saf.invokeMapMethod<String, dynamic>(
+          'deleteOriginals',
+          {'uris': chunk.map((p) => p.uri).toList()},
+        );
+        deletedAll.addAll(
+          (res?['deleted'] as List?)?.map((e) => e.toString()) ??
+              const <String>[],
+        );
+        sdk = (res?['sdk'] as num?)?.toInt() ?? sdk;
+        final nativeLog = res?['log']?.toString() ?? '';
+        if (nativeLog.isNotEmpty) _log('원본 삭제: $nativeLog');
+        if (res?['consentRefused'] == true) {
+          refused = true;
+          break;
+        }
+      } catch (e) {
+        _log('원본 삭제 호출 실패: $e');
+        break;
+      }
+    }
+    return (deletedAll, refused, sdk);
+  }
+
+  /// 정리 실행 래퍼: 정리 중에만 화면을 켜 둔다 (K-2).
+  /// 삭제 동의 창까지 포함해 끝나면 반드시 끈다.
+  Future<void> _runOrganize(
+    List<PhotoItem> targets, {
+    int deferredTrips = 0,
+    int deferredPhotos = 0,
+  }) async {
+    await _setKeepScreenOn(true);
     try {
-      final res = await _saf.invokeMapMethod<String, dynamic>(
-        'deleteOriginals',
-        {'uris': uriItems.map((p) => p.uri).toList()},
+      await _runOrganizeInner(
+        targets,
+        deferredTrips: deferredTrips,
+        deferredPhotos: deferredPhotos,
       );
-      final deleted =
-          (res?['deleted'] as List?)?.map((e) => e.toString()).toSet() ??
-          <String>{};
-      final nativeLog = res?['log']?.toString() ?? '';
-      if (nativeLog.isNotEmpty) _log('원본 삭제: $nativeLog');
-      return (deleted, res?['consentRefused'] == true);
-    } catch (e) {
-      _log('원본 삭제 호출 실패: $e');
-      return (<String>{}, false);
+    } finally {
+      await _setKeepScreenOn(false);
     }
   }
 
-  Future<void> _runOrganize(
+  Future<void> _runOrganizeInner(
     List<PhotoItem> targets, {
     int deferredTrips = 0,
     int deferredPhotos = 0,
@@ -5010,6 +5271,7 @@ class _HomePageState extends State<HomePage> {
     var failed = 0;
     var deleteFailed = 0;
     var consentRefused = false;
+    var deleteSdk = _sdkInt;
     String? firstError;
     final failures = <(PhotoItem, String)>[];
     final deleteFailures = <PhotoItem>[];
@@ -5067,7 +5329,11 @@ class _HomePageState extends State<HomePage> {
     if (!toPicked) {
       var writeOk = true;
       try {
-        writeOk = await _saf.invokeMethod<bool>('ensureWriteAccess') ?? true;
+        writeOk =
+            await _saf.invokeMethod<bool>('ensureWriteAccess', {
+              'purpose': 'galleryWrite',
+            }) ??
+            true;
       } catch (_) {}
       if (!writeOk) {
         if (mounted) {
@@ -5091,6 +5357,20 @@ class _HomePageState extends State<HomePage> {
         }
         return;
       }
+    }
+
+    // Android 10 이동 모드 (K-3): 레거시 저장소 권한이 있어야 원본을
+    // 직접 지울 수 있다. 거부돼도 복사는 진행하고, 원본이 남으면
+    // 결과 화면에서 이유를 안내한다.
+    if (_mode == OrganizeMode.move) {
+      try {
+        final ok =
+            await _saf.invokeMethod<bool>('ensureWriteAccess', {
+              'purpose': 'legacyDelete',
+            }) ??
+            true;
+        if (!ok) _log('Android 10 원본 삭제 권한 거부 — 원본이 남을 수 있음');
+      } catch (_) {}
     }
 
     // 시작 전 용량 확인: 필요한 용량(원본 크기 합)과 남은 공간을 비교해
@@ -5140,9 +5420,9 @@ class _HomePageState extends State<HomePage> {
     }
 
     // 이동 모드: 복사·검증이 끝났거나 이미 정리됨이 확인된 원본만 모아
-    // 마지막에 한 번에 삭제한다. 복사 실패한 원본은 절대 지우지 않는다.
-    // Android 11+는 다른 앱 소유 미디어 삭제에 시스템 동의 창이 필요해서,
-    // 파일마다 지우려 하면 전부 실패한다 (createDeleteRequest 일괄 동의).
+    // 마지막에 삭제한다. 복사 실패한 원본은 절대 지우지 않는다.
+    // Android 11+는 다른 앱 소유 미디어를 휴지통 동의 창으로 보내며
+    // (createTrashRequest), 500장씩 나눠 동의를 받는다 (K-4/K-6).
     final copiedForDelete = <PhotoItem>[];
     final destUriOf = <PhotoItem, String>{};
     var sameFileKept = 0;
@@ -5186,8 +5466,11 @@ class _HomePageState extends State<HomePage> {
       final uriItems = copiedForDelete.where((p) => p.uri.isNotEmpty).toList();
       final pathItems = copiedForDelete.where((p) => p.uri.isEmpty).toList();
       if (uriItems.isNotEmpty) {
-        final (deletedUris, refused) = await _deleteOriginalsBatch(uriItems);
+        final (deletedUris, refused, sdk) = await _deleteOriginalsBatch(
+          uriItems,
+        );
         consentRefused = refused;
+        deleteSdk = sdk;
         for (final p in uriItems) {
           if (!deletedUris.contains(p.uri)) {
             deleteFailed++;
@@ -5374,6 +5657,8 @@ class _HomePageState extends State<HomePage> {
                   '${storageFull ? '\n\n${_s.storageFullNote}' : ''}'
                   '${deleteOutcome == DeleteConsentOutcome.refused
                       ? '\n\n${_s.deleteRefusedNote(retryableDelete.length)}'
+                      : deleteSdk == 29 && retryableDelete.isNotEmpty
+                      ? '\n\n${_s.android10DeleteLeftNote(retryableDelete.length)}'
                       : deleteFailed > 0
                       ? '\n\n${_s.deleteFailedNote(deleteFailed)}'
                       : ''}'
@@ -5435,9 +5720,11 @@ class _HomePageState extends State<HomePage> {
     if (action == 'retry' && failures.isNotEmpty) {
       await _runOrganize(failures.map((f) => f.$1).toList());
     } else if (action == 'retryDelete' && retryableDelete.isNotEmpty) {
-      final (deletedUris, refused) = await _deleteOriginalsBatch(
+      await _setKeepScreenOn(true);
+      final (deletedUris, refused, sdk) = await _deleteOriginalsBatch(
         retryableDelete,
       );
+      await _setKeepScreenOn(false);
       final remaining = retryableDelete
           .where((p) => !deletedUris.contains(p.uri))
           .length;
@@ -5451,6 +5738,8 @@ class _HomePageState extends State<HomePage> {
                 ? _s.originalsDeleted
                 : refused
                 ? _s.deleteRefusedNote(remaining)
+                : sdk == 29
+                ? _s.android10DeleteLeftNote(remaining)
                 : _s.deleteFailedNote(remaining),
           ),
           actions: [
@@ -6518,6 +6807,27 @@ class _HomePageState extends State<HomePage> {
                       _showPaywall();
                     },
                   ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.privacy_tip_outlined),
+                    title: Text(_s.privacyPolicy),
+                    subtitle: Text(_s.privacyPolicyHint),
+                    trailing: const Icon(Icons.open_in_new, size: 18),
+                    onTap: () async {
+                      // #38 S-1: URL 확정 전에는 준비 중 안내만.
+                      if (kPrivacyPolicyUrl.isEmpty) {
+                        _toast(_s.privacyPolicyComingSoon);
+                        return;
+                      }
+                      try {
+                        await _saf.invokeMethod<bool>('openUrl', {
+                          'url': kPrivacyPolicyUrl,
+                        });
+                      } catch (_) {
+                        _toast(_s.loadFailed);
+                      }
+                    },
+                  ),
                   ExpansionTile(
                     tilePadding: EdgeInsets.zero,
                     title: Text(_s.developerMenu),
@@ -6609,7 +6919,7 @@ class _HomePageState extends State<HomePage> {
                       Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          'PinPiece 0.5.25\n'
+                          'PinPiece $kAppVersion\n'
                           'organized=$_organizedCount lifetime=$_lifetimeOwned '
                           'phase=${_entitlementPhase.name} '
                           'price=${_lifetimePrice ?? '-'} '
@@ -6863,9 +7173,11 @@ class _HomePageState extends State<HomePage> {
                 ChoiceChip(
                   label: Text(_s.periodAll),
                   selected: _periodMode == PeriodMode.all,
-                  onSelected: (_) {
+                  onSelected: (_) async {
+                    if (_periodMode == PeriodMode.all) return;
                     setState(() => _periodMode = PeriodMode.all);
                     _saveSettings();
+                    await _reloadAlbumsForPeriod();
                   },
                 ),
                 ChoiceChip(
@@ -6875,6 +7187,7 @@ class _HomePageState extends State<HomePage> {
                     setState(() => _periodMode = PeriodMode.last7);
                     _saveSettings();
                     await _askPeriodFolderMode();
+                    await _reloadAlbumsForPeriod();
                   },
                 ),
                 ChoiceChip(
@@ -6884,6 +7197,7 @@ class _HomePageState extends State<HomePage> {
                     setState(() => _periodMode = PeriodMode.last30);
                     _saveSettings();
                     await _askPeriodFolderMode();
+                    await _reloadAlbumsForPeriod();
                   },
                 ),
                 ActionChip(
@@ -6897,6 +7211,31 @@ class _HomePageState extends State<HomePage> {
                 ),
               ],
             ),
+            if (_albumTruncated != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.info_outline, size: 16, color: kCoral),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _albumTruncated!.$3
+                            ? _s.albumTruncatedPeriod(
+                                _albumTruncated!.$1,
+                                _albumTruncated!.$2,
+                              )
+                            : _s.albumTruncatedAll(
+                                _albumTruncated!.$1,
+                                _albumTruncated!.$2,
+                              ),
+                        style: TextStyle(fontSize: 13, color: kCoral),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (_period != null)
               Padding(
                 padding: const EdgeInsets.only(top: 10),

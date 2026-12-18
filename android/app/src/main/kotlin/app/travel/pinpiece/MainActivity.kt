@@ -21,6 +21,7 @@ import android.os.StatFs
 import android.provider.DocumentsContract
 import android.util.Log
 import android.util.Size
+import android.view.WindowManager
 import com.google.android.gms.auth.blockstore.Blockstore
 import com.google.android.gms.auth.blockstore.DeleteBytesRequest
 import com.google.android.gms.auth.blockstore.RetrieveBytesRequest
@@ -62,6 +63,25 @@ class MainActivity : FlutterActivity() {
     private var pendingDeleteLog: StringBuilder = StringBuilder()
     private var pendingDeleteRefused: Boolean = false
     private val io = Executors.newSingleThreadExecutor()
+
+    // 앱이 앞에 있는지 (K-2). 삭제 동의 창은 앞에 있을 때만 띄우고,
+    // 뒤에 있으면 돌아왔을 때(onResume) 띄운다.
+    @Volatile
+    private var activityResumed = false
+    private var pendingConsentLaunch: (() -> Unit)? = null
+
+    override fun onResume() {
+        super.onResume()
+        activityResumed = true
+        val launch = pendingConsentLaunch
+        pendingConsentLaunch = null
+        launch?.invoke()
+    }
+
+    override fun onPause() {
+        activityResumed = false
+        super.onPause()
+    }
 
     // 목적지 폴더 기존 파일 목록 캐시 (키: 컬렉션+relativePath).
     // 파일마다 폴더 전체를 다시 조회하면 수천 장 배치에서 느려진다.
@@ -198,7 +218,36 @@ class MainActivity : FlutterActivity() {
             "ensurePhotoAccess" -> ensurePhotoAccess(
                 result, call.argument<Boolean>("force") == true
             )
-            "ensureWriteAccess" -> ensureWriteAccess(result)
+            "ensureWriteAccess" -> ensureWriteAccess(
+                result, call.argument<String>("purpose") ?: "galleryWrite"
+            )
+            "sdkInt" -> result.success(Build.VERSION.SDK_INT)
+            // 정리 중에만 화면 켜 두기 (K-2). Dart가 시작/종료에 호출한다.
+            "keepScreenOn" -> {
+                val on = call.argument<Boolean>("on") == true
+                runOnUiThread {
+                    if (on) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                }
+                result.success(true)
+            }
+            // 개인정보처리방침 등 외부 링크 열기 (#38 S-1 자리).
+            "openUrl" -> {
+                val url = call.argument<String>("url") ?: ""
+                val ok = try {
+                    startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+                result.success(ok)
+            }
             "deleteCoverInMediaStore" -> async(result) {
                 deleteCoverInMediaStore(call.argument<String>("relativePath")!!)
             }
@@ -232,7 +281,12 @@ class MainActivity : FlutterActivity() {
                 )
             }
             "listAlbumPhotos" -> async(result) {
-                listAlbumPhotos(call.argument<List<String>>("albumIds") ?: emptyList())
+                listAlbumPhotos(
+                    call.argument<List<String>>("albumIds") ?: emptyList(),
+                    (call.argument<Number>("fromMs"))?.toLong(),
+                    (call.argument<Number>("toMsExclusive"))?.toLong(),
+                    (call.argument<Number>("limit"))?.toInt() ?: 3000
+                )
             }
             "deleteOriginal" -> async(result) {
                 deleteOriginal(call.argument<String>("uri"))
@@ -247,6 +301,9 @@ class MainActivity : FlutterActivity() {
                     readVideoMeta(
                         uriStr?.let { Uri.parse(it) }, pathStr
                     )
+                } else if (!pathStr.isNullOrEmpty()) {
+                    // 사진 선택기 사본 파일 경로 (K-5). HEIC GPS도 읽는다.
+                    readExifFile(pathStr)
                 } else {
                     readExif(Uri.parse(uriStr))
                 }
@@ -264,7 +321,14 @@ class MainActivity : FlutterActivity() {
                     call.argument<String>("name") ?: ""
                 )
             }
-            "listPhotos" -> async(result) { listPhotos(Uri.parse(call.argument<String>("treeUri"))) }
+            "listPhotos" -> async(result) {
+                listPhotos(
+                    Uri.parse(call.argument<String>("treeUri")),
+                    (call.argument<Number>("fromMs"))?.toLong(),
+                    (call.argument<Number>("toMsExclusive"))?.toLong(),
+                    (call.argument<Number>("limit"))?.toInt() ?: 10000
+                )
+            }
             "readHead" -> async(result) {
                 readHead(Uri.parse(call.argument<String>("uri")), call.argument<Int>("maxBytes") ?: 524288)
             }
@@ -351,8 +415,9 @@ class MainActivity : FlutterActivity() {
             pendingDeleteUris = emptyList()
             io.execute {
                 if (resultCode == Activity.RESULT_OK) {
-                    // createDeleteRequest는 동의 시 시스템이 삭제한다.
-                    // 남아 있는지 확인하고, 남은 건 직접 삭제를 한 번 더 시도.
+                    // createTrashRequest는 동의 시 시스템이 휴지통으로 보낸다.
+                    // 휴지통 항목은 일반 조회에 안 보이므로 exists=false가
+                    // 곧 이동 완료다. 남아 있으면 직접 삭제를 한 번 더 시도.
                     for (uri in uris) {
                         val removed = !exists(uri) || try {
                             tryDelete(uri, log)
@@ -375,7 +440,8 @@ class MainActivity : FlutterActivity() {
                         mapOf(
                             "deleted" to done,
                             "log" to log.toString(),
-                            "consentRefused" to pendingDeleteRefused
+                            "consentRefused" to pendingDeleteRefused,
+                            "sdk" to Build.VERSION.SDK_INT
                         )
                     )
                 }
@@ -560,14 +626,22 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Android 9(API 28) 이하에서 공용 Pictures/PinPiece에 쓰려면
-     * WRITE_EXTERNAL_STORAGE 런타임 권한이 필요하다 (선언만으로는 부족).
-     * Android 10+는 MediaStore RELATIVE_PATH로 권한 없이 쓴다.
+     * WRITE_EXTERNAL_STORAGE 런타임 권한 확인·요청.
+     * - galleryWrite: Android 9(API 28) 이하에서 공용 Pictures/PinPiece에
+     *   쓰려면 필요하다. Android 10+는 MediaStore RELATIVE_PATH로 권한
+     *   없이 쓴다.
+     * - legacyDelete: Android 10(API 29) 이동 모드 원본 직접 삭제용 (K-3).
+     *   requestLegacyExternalStorage + 이 권한이 있어야 다른 앱 소유
+     *   미디어를 동의 창 없이 지울 수 있다. API 29가 아니면 불필요.
      * minSdk를 29로 올리면 Android 9 이하 기기가 통째로 제외되므로,
      * 권한 요청으로 구형 기기를 계속 지원한다.
      */
-    private fun ensureWriteAccess(result: MethodChannel.Result) {
-        if (Build.VERSION.SDK_INT >= 29) {
+    private fun ensureWriteAccess(result: MethodChannel.Result, purpose: String) {
+        val needed = when (purpose) {
+            "legacyDelete" -> Build.VERSION.SDK_INT == 29
+            else -> Build.VERSION.SDK_INT <= 28
+        }
+        if (!needed) {
             result.success(true)
             return
         }
@@ -695,12 +769,27 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * 선택한 앨범들의 사진+영상 목록. 촬영일 내림차순, 최대 3000개.
+     * 선택한 앨범들의 사진+영상 목록. 촬영일 내림차순, 최대 [limit]개.
+     * [fromMs]/[toMsExclusive]가 있으면 기간을 쿼리 조건으로 넘겨 그
+     * 기간 안에서만 읽는다 (K-1: 사진이 많아도 오래된 여행이 최근
+     * 상한에 밀려 조용히 빠지지 않게). DATE_TAKEN이 없는 항목은
+     * DATE_MODIFIED(초)로 기간을 본다.
+     * 반환: {photos, total(기간 안 전체 수), truncated, limit}.
      * taken은 DATE_TAKEN(ms), 없으면 0. modified는 DATE_MODIFIED를 ms로 변환.
      * 영상은 isVideo=true, duration(재생 시간 ms) 포함.
      */
-    private fun listAlbumPhotos(albumIds: List<String>): List<Map<String, Any?>> {
-        if (albumIds.isEmpty()) return emptyList()
+    private fun listAlbumPhotos(
+        albumIds: List<String>,
+        fromMs: Long?,
+        toMsExclusive: Long?,
+        limit: Int
+    ): Map<String, Any?> {
+        if (albumIds.isEmpty()) {
+            return mapOf(
+                "photos" to emptyList<Map<String, Any?>>(),
+                "total" to 0, "truncated" to false, "limit" to limit
+            )
+        }
         val out = mutableListOf<Map<String, Any?>>()
 
         fun scan(video: Boolean) {
@@ -717,11 +806,26 @@ class MainActivity : FlutterActivity() {
             )
             if (video) cols.add(MediaStore.Video.Media.DURATION)
             val placeholders = albumIds.joinToString(",") { "?" }
-            val selection = "${MediaStore.MediaColumns.BUCKET_ID} IN ($placeholders)"
+            val args = albumIds.toMutableList()
+            var selection = "${MediaStore.MediaColumns.BUCKET_ID} IN ($placeholders)"
+            if (fromMs != null && toMsExclusive != null) {
+                // DATE_TAKEN은 ms, DATE_MODIFIED는 초 단위.
+                selection += " AND ((" +
+                    "${MediaStore.MediaColumns.DATE_TAKEN} >= ? AND " +
+                    "${MediaStore.MediaColumns.DATE_TAKEN} < ?) OR ((" +
+                    "${MediaStore.MediaColumns.DATE_TAKEN} IS NULL OR " +
+                    "${MediaStore.MediaColumns.DATE_TAKEN} <= 0) AND " +
+                    "${MediaStore.MediaColumns.DATE_MODIFIED} >= ? AND " +
+                    "${MediaStore.MediaColumns.DATE_MODIFIED} < ?))"
+                args.add(fromMs.toString())
+                args.add(toMsExclusive.toString())
+                args.add((fromMs / 1000).toString())
+                args.add(((toMsExclusive + 999) / 1000).toString())
+            }
             try {
                 contentResolver.query(
                     base, cols.toTypedArray(), selection,
-                    albumIds.toTypedArray(), null
+                    args.toTypedArray(), null
                 )?.use { c ->
                     val idIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                     val nameIdx =
@@ -779,7 +883,14 @@ class MainActivity : FlutterActivity() {
             val modified = (m["modified"] as? Number)?.toLong() ?: 0L
             return if (taken > 0L) taken else modified
         }
-        return out.sortedByDescending { sortKey(it) }.take(3000)
+        val sorted = out.sortedByDescending { sortKey(it) }
+        val page = sorted.take(limit)
+        return mapOf(
+            "photos" to page,
+            "total" to sorted.size,
+            "truncated" to (sorted.size > page.size),
+            "limit" to limit
+        )
     }
 
     private fun exists(uri: Uri): Boolean = try {
@@ -807,10 +918,17 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * 원본 일괄 삭제 (이동 모드에서 복사 후 호출).
-     * Android 11+에서 다른 앱 소유 미디어는 그냥 delete하면
-     * RecoverableSecurityException으로 전부 실패한다. 정석은
-     * MediaStore.createDeleteRequest로 시스템 동의 창을 한 번 띄우는 것.
+     * 원본 일괄 삭제 (이동 모드에서 복사·해시 검증 후에만 호출).
+     * - 직접 삭제가 되는 것(앱 소유·SAF·Android 10 레거시 권한)은 바로 지운다.
+     * - Android 11+ 다른 앱 소유 미디어는 createTrashRequest로 시스템
+     *   동의 창을 띄워 휴지통으로 보낸다 (K-6: 영구 삭제가 아니라 30일
+     *   안에 갤러리 휴지통에서 복원 가능. 복사본 검증 뒤에만 부르므로
+     *   안전성은 기존과 같고, 되살리면 중복이 돌아올 수 있다).
+     *   Dart가 500장씩 나눠 호출한다 (K-4 바인더 한도 회피).
+     * - Android 10은 동의 한 번이 한 장만 허락하므로, 여러 장이 남으면
+     *   동의 창을 반복해 띄우지 않고 남긴 채 이유를 로그·결과로 알린다
+     *   (K-3 대안). 한 장만 남으면 그 한 장 동의를 띄운다.
+     * - 동의 창은 앱이 앞에 있을 때만 띄우고, 뒤에 있으면 복귀 때 띄운다 (K-2).
      * 결과와 로그를 Dart로 돌려줘 개발자 모드에서 복사할 수 있게 한다.
      */
     private fun deleteOriginals(uriStrs: List<String>, result: MethodChannel.Result) {
@@ -839,42 +957,71 @@ class MainActivity : FlutterActivity() {
                     log.append("\nSecurityException: ${e.message}")
                 }
             }
-            if (needConsent.isEmpty() || Build.VERSION.SDK_INT < 29) {
+            fun finish() {
                 runOnUiThread {
                     result.success(
                         mapOf(
                             "deleted" to done,
                             "log" to log.toString(),
-                            "consentRefused" to false
+                            "consentRefused" to false,
+                            "sdk" to Build.VERSION.SDK_INT
                         )
                     )
                 }
+            }
+            if (needConsent.isEmpty() || Build.VERSION.SDK_INT < 29) {
+                finish()
+                return@execute
+            }
+            if (Build.VERSION.SDK_INT == 29 && needConsent.size > 1) {
+                // Android 10: 장마다 동의 창을 띄우는 대신 남기고 안내한다.
+                log.append(
+                    "\nAndroid 10 일괄 동의 불가: ${needConsent.size}장 남김 " +
+                        "(레거시 권한으로 직접 삭제되지 않음)"
+                )
+                finish()
                 return@execute
             }
             runOnUiThread {
-                try {
-                    val sender = if (Build.VERSION.SDK_INT >= 30) {
-                        MediaStore.createDeleteRequest(contentResolver, needConsent)
-                            .intentSender
-                    } else {
-                        recoverable?.userAction?.actionIntent?.intentSender
-                            ?: throw IllegalStateException("동의 인텐트 없음")
-                    }
-                    pendingDelete = result
-                    pendingDeleteRefused = false
-                    pendingDeleteUris = needConsent
-                    pendingDeleteDone = done
-                    pendingDeleteLog = log
-                    startIntentSenderForResult(sender, deleteRequestCode, null, 0, 0, 0)
-                } catch (e: Exception) {
-                    log.append("\n동의 창 실패: ${e.javaClass.simpleName} ${e.message}")
-                    result.success(
-                        mapOf(
-                            "deleted" to done,
-                            "log" to log.toString(),
-                            "consentRefused" to false
+                val launch = {
+                    try {
+                        val sender = if (Build.VERSION.SDK_INT >= 30) {
+                            MediaStore.createTrashRequest(
+                                contentResolver, needConsent, true
+                            ).intentSender
+                        } else {
+                            recoverable?.userAction?.actionIntent?.intentSender
+                                ?: throw IllegalStateException("동의 인텐트 없음")
+                        }
+                        pendingDelete = result
+                        pendingDeleteRefused = false
+                        pendingDeleteUris = needConsent
+                        pendingDeleteDone = done
+                        pendingDeleteLog = log
+                        startIntentSenderForResult(
+                            sender, deleteRequestCode, null, 0, 0, 0
                         )
-                    )
+                    } catch (e: Exception) {
+                        log.append(
+                            "\n동의 창 실패: ${e.javaClass.simpleName} ${e.message}"
+                        )
+                        result.success(
+                            mapOf(
+                                "deleted" to done,
+                                "log" to log.toString(),
+                                "consentRefused" to false,
+                                "sdk" to Build.VERSION.SDK_INT
+                            )
+                        )
+                    }
+                }
+                if (activityResumed) {
+                    launch()
+                } else {
+                    // 앱이 뒤에 있으면 동의 창이 뜨지 않거나 실패할 수 있어
+                    // 돌아왔을 때(onResume) 띄운다 (K-2).
+                    log.append("\n앱이 뒤에 있어 삭제 동의를 복귀 때 띄움")
+                    pendingConsentLaunch = launch
                 }
             }
         }
@@ -887,6 +1034,32 @@ class MainActivity : FlutterActivity() {
         } catch (_: SecurityException) {
             false
         }
+    }
+
+    /**
+     * 파일 경로(사진 선택기 사본 등)에서 EXIF GPS·촬영일 읽기 (K-5).
+     * 사본 자체에서 위치가 지워졌으면 여기서도 안 읽힌다.
+     */
+    private fun readExifFile(path: String): Map<String, Any?> {
+        var lat: Double? = null
+        var lng: Double? = null
+        var date: String? = null
+        var offset: String? = null
+        try {
+            val exif = ExifInterface(path)
+            val out = FloatArray(2)
+            if (exif.getLatLong(out) && !(out[0] == 0f && out[1] == 0f)) {
+                lat = out[0].toDouble()
+                lng = out[1].toDouble()
+            }
+            date = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+            if (Build.VERSION.SDK_INT >= 24) {
+                offset = exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)
+            }
+        } catch (_: Exception) {
+        }
+        return mapOf("lat" to lat, "lng" to lng, "date" to date, "offset" to offset)
     }
 
     /**
@@ -1166,7 +1339,18 @@ class MainActivity : FlutterActivity() {
         return out
     }
 
-    private fun listPhotos(treeUri: Uri): List<Map<String, Any?>> {
+    /**
+     * 지정 폴더(SAF) 안 사진+영상 나열. 현재 Dart UI 경로는 앨범/선택기를
+     * 쓰므로 호출자가 없지만, 상한이 조용히 적용되지 않게 기간 조건과
+     * 잘림 플래그를 함께 돌려준다 (K-1). 기간은 수정시각 기준.
+     * 반환: {photos, truncated, limit}. total은 세지 않는다(-1).
+     */
+    private fun listPhotos(
+        treeUri: Uri,
+        fromMs: Long?,
+        toMsExclusive: Long?,
+        limit: Int
+    ): Map<String, Any?> {
         val exts = listOf(
             ".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp",
             ".mp4", ".mov", ".m4v", ".3gp", ".mkv", ".webm"
@@ -1174,16 +1358,28 @@ class MainActivity : FlutterActivity() {
         val videoExts = listOf(".mp4", ".mov", ".m4v", ".3gp", ".mkv", ".webm")
         val skipDirs = setOf("여행사진", "TravelPhotos", "旅行写真")
         val out = mutableListOf<Map<String, Any?>>()
+        var truncated = false
         fun walk(docId: String) {
-            if (out.size >= 500) return
+            if (out.size >= limit) {
+                truncated = true
+                return
+            }
             for (child in children(treeUri, docId)) {
-                if (out.size >= 500) return
+                if (out.size >= limit) {
+                    truncated = true
+                    return
+                }
                 if (child.mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                     if (child.name !in skipDirs) walk(child.docId)
                 } else if (child.mime.startsWith("image/") ||
                     child.mime.startsWith("video/") ||
                     exts.any { child.name.lowercase().endsWith(it) }
                 ) {
+                    if (fromMs != null && toMsExclusive != null &&
+                        (child.modified < fromMs || child.modified >= toMsExclusive)
+                    ) {
+                        continue
+                    }
                     out.add(
                         mapOf(
                             "uri" to docUri(treeUri, child.docId).toString(),
@@ -1199,7 +1395,16 @@ class MainActivity : FlutterActivity() {
             }
         }
         walk(DocumentsContract.getTreeDocumentId(treeUri))
-        return out
+        // 수정시각 내림차순으로 맞춰 앨범 불러오기와 같은 순서로 본다.
+        val sorted = out.sortedByDescending {
+            (it["modified"] as? Number)?.toLong() ?: 0L
+        }
+        return mapOf(
+            "photos" to sorted,
+            "total" to -1,
+            "truncated" to truncated,
+            "limit" to limit
+        )
     }
 
     /**

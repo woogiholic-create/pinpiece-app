@@ -1044,4 +1044,104 @@ class AppStrings {
     'en': 'File name contains "$city"',
     'ja': 'ファイル名に「$city」',
   });
+
+  // --- 0.5.26 출시 점검 (#37 K-1~K-6, #38 S-1 자리) ---
+  /// 앨범 전체가 상한보다 많아 최근 것만 불러왔을 때 (K-1).
+  String albumTruncatedAll(int total, int loaded) => _t({
+    'ko':
+        '사진이 $total장이라 최근 $loaded장만 불러왔어요. '
+        '오래된 여행은 기간을 골라 주세요.',
+    'en':
+        'There are $total photos, so only the latest $loaded were loaded. '
+        'Pick a period for older trips.',
+    'ja': '写真が$total枚あるため、最近の$loaded枚だけ読み込みました。'
+        '古い旅行は期間を選んでください。',
+  });
+
+  /// 고른 기간 안에서도 상한을 넘었을 때 (K-1).
+  String albumTruncatedPeriod(int total, int loaded) => _t({
+    'ko':
+        '이 기간에 사진이 $total장이라 최근 $loaded장만 불러왔어요. '
+        '기간을 더 좁혀 주세요.',
+    'en':
+        'This period has $total photos, so only the latest $loaded were '
+        'loaded. Please narrow the period.',
+    'ja': 'この期間に写真が$total枚あるため、最近の$loaded枚だけ読み込みました。'
+        '期間をさらに狭めてください。',
+  });
+
+  /// 기간을 골랐는데 그 기간에 사진이 없을 때 (K-1).
+  String get noPhotosInPeriod => _t({
+    'ko': '고른 기간에는 사진이 없어요. 기간을 바꿔 보세요.',
+    'en': 'No photos in the selected period. Try another period.',
+    'ja': '選んだ期間には写真がありません。期間を変えてみてください。',
+  });
+
+  /// 이동 모드 미리보기: 원본은 휴지통으로 (K-6, Android 11+).
+  String get moveToTrashNote => _t({
+    'ko': '원본은 영구 삭제가 아니라 휴지통으로 이동해요. 30일 안에 갤러리 휴지통에서 되살릴 수 있어요.',
+    'en':
+        'Originals go to the trash, not permanent deletion. '
+        'You can restore them from the gallery trash within 30 days.',
+    'ja': '原本は完全削除ではなくゴミ箱へ移動します。30日以内ならギャラリーのゴミ箱から戻せます。',
+  });
+
+  /// Android 10에서 원본 일괄 삭제가 안 돼 남았을 때 (K-3 대안 안내).
+  String android10DeleteLeftNote(int n) => _t({
+    'ko':
+        'Android 10에서는 원본 $n장을 한 번에 지울 수 없어 그대로 남았어요. '
+        '갤러리에서 직접 지워 주세요. 정리된 복사본은 안전해요.',
+    'en':
+        'On Android 10, $n originals could not be deleted in bulk and '
+        'were left as-is. Please delete them in the gallery. '
+        'The organized copies are safe.',
+    'ja':
+        'Android 10では原本$n枚をまとめて消せなかったため、そのまま残っています。'
+        'ギャラリーで直接消してください。整理済みコピーは安全です。',
+  });
+
+  /// 사진 선택기로 고른 사진에서 위치를 못 읽었을 때 (K-5).
+  String get pickerNoGpsTitle => _t({
+    'ko': '고른 사진에서 위치를 읽을 수 없어요',
+    'en': 'Could not read locations from the picked photos',
+    'ja': '選んだ写真から位置を読み取れませんでした',
+  });
+  String get pickerNoGpsBody => _t({
+    'ko':
+        '사진 선택기로 고른 사진은 위치 정보가 지워진 사본일 수 있어요. '
+        '사진 접근을 허용하고 앨범으로 불러오면 위치를 읽을 수 있어요.',
+    'en':
+        'Photos picked this way may be copies with location removed. '
+        'Allow photo access and load by album to read locations.',
+    'ja':
+        'この方法で選んだ写真は、位置情報が消えたコピーの場合があります。'
+        '写真へのアクセスを許可してアルバムから読み込むと位置を読めます。',
+  });
+  String get allowPhotoAccess => _t({
+    'ko': '사진 접근 허용하기',
+    'en': 'Allow photo access',
+    'ja': '写真へのアクセスを許可',
+  });
+  String get pickerGrantedPickAlbum => _t({
+    'ko': '허용됐어요. 이제 앨범으로 불러와 주세요.',
+    'en': 'Allowed. Now load by album.',
+    'ja': '許可されました。アルバムから読み込んでください。',
+  });
+
+  /// 개인정보처리방침 (S-1: URL 확정 전 자리).
+  String get privacyPolicy => _t({
+    'ko': '개인정보처리방침',
+    'en': 'Privacy Policy',
+    'ja': 'プライバシーポリシー',
+  });
+  String get privacyPolicyHint => _t({
+    'ko': '사진·위치는 기기 안에서만 읽어요',
+    'en': 'Photos and location are read on-device only',
+    'ja': '写真・位置は端末内でのみ読み取ります',
+  });
+  String get privacyPolicyComingSoon => _t({
+    'ko': '개인정보처리방침 페이지를 준비 중이에요.',
+    'en': 'The privacy policy page is being prepared.',
+    'ja': 'プライバシーポリシーのページを準備中です。',
+  });
 }
