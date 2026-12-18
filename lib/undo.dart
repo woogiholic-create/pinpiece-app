@@ -1,0 +1,355 @@
+/// 마지막 정리 되돌리기 기록(저널) 모델과 순수 판정 로직.
+/// 설계: docs/review/undo-design.md
+///
+/// 원칙:
+/// - 이번 정리가 새로 만든 복사본(created=true)만 지운다.
+///   alreadyExists로 재사용한 파일은 절대 지우지 않는다.
+/// - 이동 원본은 휴지통 복원이 1순위, 없을 때만 다시 복사한다.
+/// - 원본 복원이 확인된 뒤에만 복사본을 지운다.
+/// - 무료 장수는 돌려주지 않는다. 정리 키를 남겨 같은 사진 재정리
+///   시 장수가 다시 깎이지 않게 한다 (무한 무료 정리 악용 방지).
+library;
+
+/// 원본 처리 결과.
+enum OrigResult {
+  /// 휴지통으로 보냄 (Android 11+ 동의). 복원 가능.
+  trashed,
+
+  /// 영구 삭제됨 (앱 소유·SAF·Android 10 이하 직접 삭제).
+  deleted,
+
+  /// 원본이 그대로 남아 있음 (복사 모드, 동의 거절, 삭제 실패).
+  kept,
+}
+
+/// 되돌리기 항목 상태. 중간에 끊겨도 다시 누르면 남은 것만 처리한다.
+enum UndoItemState { pending, done, skippedEdited, skippedMissing, failed }
+
+class UndoItem {
+  UndoItem({
+    required this.name,
+    required this.copyUri,
+    required this.copyRel,
+    required this.copySize,
+    required this.copySha256,
+    required this.copyModifiedMs,
+    required this.created,
+    required this.origUri,
+    required this.origRel,
+    required this.origAlbumName,
+    required this.origTakenMs,
+    required this.isVideo,
+    this.origResult = OrigResult.kept,
+    this.undo = UndoItemState.pending,
+    this.restoredAsNewFile = false,
+  });
+
+  final String name;
+
+  /// 정리 복사본 (MediaStore URI 또는 SAF 문서 URI).
+  final String copyUri;
+
+  /// 복사본 위치. MediaStore면 RELATIVE_PATH, SAF면 지정 폴더 아래 경로.
+  final String copyRel;
+  final int copySize;
+  final String copySha256;
+
+  /// 복사 직후 DATE_MODIFIED(ms). 모르면 0 (해시로만 확인).
+  final int copyModifiedMs;
+
+  /// 이번 정리가 새로 만든 파일인지. false(alreadyExists 재사용)는
+  /// 되돌리기에서 절대 지우지 않는다.
+  final bool created;
+
+  /// 원본 정보. origRel은 원래 RELATIVE_PATH (예: DCIM/Camera/).
+  final String origUri;
+  final String origRel;
+  final String origAlbumName;
+  final int origTakenMs;
+  final bool isVideo;
+
+  OrigResult origResult;
+  UndoItemState undo;
+
+  /// 휴지통 복원이 안 돼 새 파일로 다시 복사해 복원했는지 (안내용).
+  bool restoredAsNewFile;
+
+  /// 실패한 항목도 다시 누르면 재시도 대상이다.
+  bool get undoable =>
+      created &&
+      (undo == UndoItemState.pending || undo == UndoItemState.failed);
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'copy': {
+      'uri': copyUri,
+      'rel': copyRel,
+      'size': copySize,
+      'sha256': copySha256,
+      'modified': copyModifiedMs,
+      'created': created,
+    },
+    'orig': {
+      'uri': origUri,
+      'rel': origRel,
+      'album': origAlbumName,
+      'taken': origTakenMs,
+      'result': origResult.name,
+    },
+    'isVideo': isVideo,
+    'undo': undo.name,
+    'restoredAsNewFile': restoredAsNewFile,
+  };
+
+  static UndoItem fromJson(Map<String, dynamic> m) {
+    final copy = Map<String, dynamic>.from(m['copy'] as Map? ?? {});
+    final orig = Map<String, dynamic>.from(m['orig'] as Map? ?? {});
+    return UndoItem(
+      name: m['name']?.toString() ?? '',
+      copyUri: copy['uri']?.toString() ?? '',
+      copyRel: copy['rel']?.toString() ?? '',
+      copySize: (copy['size'] as num?)?.toInt() ?? 0,
+      copySha256: copy['sha256']?.toString() ?? '',
+      copyModifiedMs: (copy['modified'] as num?)?.toInt() ?? 0,
+      created: copy['created'] == true,
+      origUri: orig['uri']?.toString() ?? '',
+      origRel: orig['rel']?.toString() ?? '',
+      origAlbumName: orig['album']?.toString() ?? '',
+      origTakenMs: (orig['taken'] as num?)?.toInt() ?? 0,
+      isVideo: m['isVideo'] == true,
+      origResult: OrigResult.values.firstWhere(
+        (e) => e.name == orig['result'],
+        orElse: () => OrigResult.kept,
+      ),
+      undo: UndoItemState.values.firstWhere(
+        (e) => e.name == m['undo'],
+        orElse: () => UndoItemState.pending,
+      ),
+      restoredAsNewFile: m['restoredAsNewFile'] == true,
+    );
+  }
+}
+
+enum JournalState { running, done, undoing, undone, partial }
+
+class OrganizeJournal {
+  OrganizeJournal({
+    required this.runId,
+    required this.atMs,
+    required this.pkg,
+    required this.installTimeMs,
+    required this.sdk,
+    required this.mode,
+    required this.destKind,
+    required this.destTreeUri,
+    required this.items,
+    this.state = JournalState.running,
+    this.counted = 0,
+  });
+
+  final String runId;
+  final int atMs;
+  final String pkg;
+  final int installTimeMs;
+  final int sdk;
+
+  /// 'copy' | 'move'
+  final String mode;
+
+  /// 'mediastore' | 'saf'
+  final String destKind;
+  final String destTreeUri;
+  final List<UndoItem> items;
+  JournalState state;
+
+  /// 이 정리에서 새로 차감된 무료 장수 (되돌려도 반환하지 않음).
+  int counted;
+
+  bool get isMove => mode == 'move';
+
+  /// 되돌릴 수 있는 항목 수 (새로 만든 복사본 중 아직 처리 안 된 것).
+  int get pendingCount => items.where((e) => e.undoable).length;
+
+  bool get hasPending => pendingCount > 0;
+
+  /// 재설치·패키지 변경 뒤에는 기록을 숨긴다 (소유권이 사라짐).
+  bool visibleFor({required String pkg, required int installTimeMs}) =>
+      this.pkg == pkg &&
+      (installTimeMs == 0 ||
+          this.installTimeMs == 0 ||
+          this.installTimeMs == installTimeMs);
+
+  Map<String, dynamic> toJson() => {
+    'v': 1,
+    'runId': runId,
+    'atMs': atMs,
+    'pkg': pkg,
+    'installTime': installTimeMs,
+    'sdk': sdk,
+    'mode': mode,
+    'dest': destKind,
+    'destTreeUri': destTreeUri,
+    'state': state.name,
+    'counted': counted,
+    'items': items.map((e) => e.toJson()).toList(),
+  };
+
+  static OrganizeJournal fromJson(Map<String, dynamic> m) => OrganizeJournal(
+    runId: m['runId']?.toString() ?? '',
+    atMs: (m['atMs'] as num?)?.toInt() ?? 0,
+    pkg: m['pkg']?.toString() ?? '',
+    installTimeMs: (m['installTime'] as num?)?.toInt() ?? 0,
+    sdk: (m['sdk'] as num?)?.toInt() ?? 0,
+    mode: m['mode']?.toString() ?? 'copy',
+    destKind: m['dest']?.toString() ?? 'mediastore',
+    destTreeUri: m['destTreeUri']?.toString() ?? '',
+    state: JournalState.values.firstWhere(
+      (e) => e.name == m['state'],
+      orElse: () => JournalState.done,
+    ),
+    counted: (m['counted'] as num?)?.toInt() ?? 0,
+    items: ((m['items'] as List?) ?? [])
+        .map((e) => UndoItem.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+  );
+}
+
+/// 보관 정책: 최근 5회 또는 30일 중 먼저 오는 쪽 (휴지통 보관 기간).
+List<OrganizeJournal> pruneJournals(
+  List<OrganizeJournal> journals, {
+  required int nowMs,
+  int maxRuns = 5,
+  int maxAgeMs = 30 * 24 * 60 * 60 * 1000,
+}) {
+  final sorted = [...journals]..sort((a, b) => b.atMs.compareTo(a.atMs));
+  return sorted
+      .where((j) => nowMs - j.atMs <= maxAgeMs)
+      .take(maxRuns)
+      .toList();
+}
+
+/// 스택 규칙: 가장 최근 정리 중 아직 되돌릴 항목이 남은 것만 대상.
+/// 재설치·패키지 불일치 기록은 건너뛴다.
+OrganizeJournal? latestUndoable(
+  List<OrganizeJournal> journals, {
+  required String pkg,
+  required int installTimeMs,
+}) {
+  final sorted = [...journals]..sort((a, b) => b.atMs.compareTo(a.atMs));
+  for (final j in sorted) {
+    if (!j.visibleFor(pkg: pkg, installTimeMs: installTimeMs)) continue;
+    if (j.hasPending) return j;
+  }
+  return null;
+}
+
+/// 복사본 확인 결과 (지우기 전 반드시 확인).
+enum CopyCheck {
+  /// 기록과 같은 파일. 지워도 된다.
+  same,
+
+  /// 파일이 없음 (사용자가 지웠거나 옮김). 건너뜀.
+  missing,
+
+  /// 크기·해시가 다름 (편집됨). 지우지 않고 남김.
+  edited,
+}
+
+/// 크기·수정일이 기록과 같으면 해시 없이 같은 파일로 본다.
+/// 다르면 해시를 다시 계산해 비교한다 ([actualSha256]이 null이면
+/// 아직 해시를 안 구한 상태라 edited로 단정하지 않는다).
+CopyCheck checkCopy({
+  required UndoItem item,
+  required bool exists,
+  required int actualSize,
+  required int actualModifiedMs,
+  String? actualSha256,
+}) {
+  if (!exists) return CopyCheck.missing;
+  if (item.copySize > 0 && actualSize != item.copySize) {
+    // 크기가 다르면 해시까지 볼 필요 없이 편집된 것이다.
+    return CopyCheck.edited;
+  }
+  if (item.copyModifiedMs > 0 &&
+      actualModifiedMs > 0 &&
+      actualModifiedMs == item.copyModifiedMs) {
+    return CopyCheck.same;
+  }
+  if (actualSha256 != null && item.copySha256.isNotEmpty) {
+    return actualSha256 == item.copySha256
+        ? CopyCheck.same
+        : CopyCheck.edited;
+  }
+  // 수정일만 다르고 해시를 아직 모르면, 호출자가 해시를 구해 다시 판정한다.
+  return CopyCheck.same;
+}
+
+/// 해시 확인이 필요한지 (크기는 같지만 수정일이 다를 때).
+bool needsHashCheck({
+  required UndoItem item,
+  required int actualSize,
+  required int actualModifiedMs,
+}) {
+  if (item.copySize > 0 && actualSize != item.copySize) return false;
+  if (item.copyModifiedMs <= 0 || actualModifiedMs <= 0) {
+    return item.copySha256.isNotEmpty;
+  }
+  return actualModifiedMs != item.copyModifiedMs &&
+      item.copySha256.isNotEmpty;
+}
+
+/// 이동 원복에서 원본을 어떻게 되살릴지.
+enum OrigRestorePlan {
+  /// 원본이 남아 있어 복사본만 지우면 된다.
+  copyOnly,
+
+  /// 휴지통에서 복원 시도.
+  trashRestore,
+
+  /// 휴지통에 없거나 영구 삭제됨. 복사본을 원래 위치로 다시 복사.
+  recopy,
+}
+
+OrigRestorePlan planOrigRestore({
+  required UndoItem item,
+  required bool origInTrash,
+  required bool origExistsOutsideTrash,
+}) {
+  if (item.origResult == OrigResult.kept) return OrigRestorePlan.copyOnly;
+  if (origExistsOutsideTrash) {
+    // 사용자가 갤러리 휴지통에서 이미 직접 복원한 경우.
+    return OrigRestorePlan.copyOnly;
+  }
+  if (item.origResult == OrigResult.trashed && origInTrash) {
+    return OrigRestorePlan.trashRestore;
+  }
+  return OrigRestorePlan.recopy;
+}
+
+/// 다시 복사할 원래 위치 RELATIVE_PATH.
+/// 원래 경로를 알면 그대로, 모르면 같은 이름 앨범(Pictures/앨범명)으로.
+/// 반환: (경로, 원래 위치 그대로인지)
+(String, bool) recopyRelPath(UndoItem item) {
+  final rel = item.origRel.trim();
+  if (rel.isNotEmpty) {
+    return (rel.endsWith('/') ? rel.substring(0, rel.length - 1) : rel, true);
+  }
+  final album = item.origAlbumName.trim();
+  if (album.isNotEmpty) return ('Pictures/$album', false);
+  return ('Pictures', false);
+}
+
+/// 되돌리기 결과 집계.
+class UndoSummary {
+  int removedCopies = 0;
+  int restoredOriginals = 0;
+  int restoredAsNewFiles = 0;
+  int skippedEdited = 0;
+  int skippedMissing = 0;
+  int failed = 0;
+  bool consentRefused = false;
+  bool cancelled = false;
+
+  int get total =>
+      removedCopies + skippedEdited + skippedMissing + failed;
+}

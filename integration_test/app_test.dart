@@ -262,4 +262,73 @@ void main() {
       expect(del?['log']?.toString(), contains('Android 10'));
     }
   });
+
+  // #40 되돌리기 기반 채널: 기록 폴더·설치 정보·파일 확인·해시·
+  // 앱 소유 복사본 휴지통 이동. 휴지통 복원 동의 창은 시스템 UI라
+  // CI에서 누를 수 없어 실기기 확인 항목으로 남긴다.
+  testWidgets('되돌리기 채널 (저널·mediaInfo·trashOwn)', (tester) async {
+    const expectAlbums = bool.fromEnvironment('EXPECT_ALBUMS');
+    if (!expectAlbums) return;
+    const channel = MethodChannel('pinpiece/saf');
+    final dir = await channel.invokeMethod<String>('journalDir');
+    expect(dir, isNotNull);
+    expect(dir, contains('organize_journal'));
+    final info = await channel.invokeMapMethod<String, dynamic>(
+      'appInstallInfo',
+    );
+    expect(info?['pkg'], 'app.travel.pinpiece');
+    expect((info?['installTime'] as num?)?.toInt(), greaterThan(0));
+
+    await insertPhoto(
+      channel,
+      'ci_undo_0.jpg',
+      'Pictures/PinPiece/ci-undo',
+      DateTime(2025, 6, 1).millisecondsSinceEpoch,
+    );
+    final albumId = await albumIdByName(channel, 'ci-undo');
+    expect(albumId, isNotNull);
+    final res = await channel.invokeMapMethod<String, dynamic>(
+      'listAlbumPhotos',
+      {
+        'albumIds': [albumId],
+        'limit': 3000,
+      },
+    );
+    final photos = ((res?['photos'] as List?) ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+    expect(photos, isNotEmpty);
+    final uri = photos.first['uri'].toString();
+    final media = await channel.invokeMapMethod<String, dynamic>('mediaInfo', {
+      'uri': uri,
+    });
+    expect(media?['exists'], isTrue);
+    expect((media?['size'] as num?)?.toInt(), greaterThan(0));
+    final hash = await channel.invokeMapMethod<String, dynamic>('hashUri', {
+      'uri': uri,
+    });
+    expect(hash?['sha256']?.toString().length, 64);
+
+    final sdk = await channel.invokeMethod<int>('sdkInt') ?? 0;
+    if (sdk >= 30) {
+      final trashed = await channel.invokeMethod<bool>('trashOwn', {
+        'uri': uri,
+      });
+      // ignore: avoid_print
+      print('UNDO_TRASH_OWN sdk=$sdk result=$trashed');
+      if (trashed == true) {
+        final after = await channel.invokeMapMethod<String, dynamic>(
+          'mediaInfo',
+          {'uri': uri},
+        );
+        expect(after?['isTrashed'], isTrue);
+      }
+    }
+    // 빈 복원 요청은 동의 창 없이 바로 돌아온다.
+    final restore = await channel.invokeMapMethod<String, dynamic>(
+      'restoreOriginals',
+      {'uris': <String>[]},
+    );
+    expect((restore?['restored'] as List?)?.length, 0);
+  });
 }

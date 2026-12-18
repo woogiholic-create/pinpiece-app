@@ -62,6 +62,8 @@ class MainActivity : FlutterActivity() {
     private var pendingDeleteDone: MutableList<String> = mutableListOf()
     private var pendingDeleteLog: StringBuilder = StringBuilder()
     private var pendingDeleteRefused: Boolean = false
+    // 동의 창 종류: 휴지통으로 보내기 / 휴지통에서 복원 (#40).
+    private var pendingTrashRestore: Boolean = false
     private val io = Executors.newSingleThreadExecutor()
 
     // 앱이 앞에 있는지 (K-2). 삭제 동의 창은 앞에 있을 때만 띄우고,
@@ -294,6 +296,46 @@ class MainActivity : FlutterActivity() {
             "deleteOriginals" -> deleteOriginals(
                 call.argument<List<String>>("uris") ?: emptyList(), result
             )
+            // 되돌리기 (#40): 휴지통 원본 복원 동의 창.
+            "restoreOriginals" -> restoreOriginals(
+                call.argument<List<String>>("uris") ?: emptyList(), result
+            )
+            // 되돌리기 기록 폴더 (자동 백업 제외) + 설치 식별.
+            "journalDir" -> result.success(
+                java.io.File(noBackupFilesDir, "organize_journal")
+                    .apply { mkdirs() }.absolutePath
+            )
+            "appInstallInfo" -> result.success(
+                mapOf(
+                    "pkg" to packageName,
+                    "installTime" to try {
+                        packageManager.getPackageInfo(packageName, 0)
+                            .firstInstallTime
+                    } catch (_: Exception) {
+                        0L
+                    },
+                    "sdk" to Build.VERSION.SDK_INT
+                )
+            )
+            // 파일 확인 (되돌리기 전 ID·크기·수정일·휴지통 여부).
+            "mediaInfo" -> async(result) {
+                mediaInfo(Uri.parse(call.argument<String>("uri")))
+            }
+            "hashUri" -> async(result) {
+                val h = hashUri(Uri.parse(call.argument<String>("uri")))
+                if (h == null) null else mapOf("size" to h.first, "sha256" to h.second)
+            }
+            // 앱 소유 복사본을 동의 없이 휴지통으로 (되돌리기의 되돌리기 가능).
+            "trashOwn" -> async(result) {
+                trashOwn(Uri.parse(call.argument<String>("uri")))
+            }
+            // SAF 빈 폴더만 삭제 (자식 0개 확인 후).
+            "deleteDirIfEmpty" -> async(result) {
+                deleteDirIfEmpty(
+                    Uri.parse(call.argument<String>("treeUri")),
+                    call.argument<List<String>>("segments") ?: emptyList()
+                )
+            }
             "readExif" -> async(result) {
                 val uriStr = call.argument<String>("uri")
                 val pathStr = call.argument<String>("path")
@@ -412,33 +454,54 @@ class MainActivity : FlutterActivity() {
             val uris = pendingDeleteUris
             val done = pendingDeleteDone
             val log = pendingDeleteLog
+            val restore = pendingTrashRestore
             pendingDeleteUris = emptyList()
+            pendingTrashRestore = false
             io.execute {
+                val trashed = mutableListOf<String>()
                 if (resultCode == Activity.RESULT_OK) {
-                    // createTrashRequest는 동의 시 시스템이 휴지통으로 보낸다.
-                    // 휴지통 항목은 일반 조회에 안 보이므로 exists=false가
-                    // 곧 이동 완료다. 남아 있으면 직접 삭제를 한 번 더 시도.
-                    for (uri in uris) {
-                        val removed = !exists(uri) || try {
-                            tryDelete(uri, log)
-                        } catch (e: SecurityException) {
-                            log.append("\n동의 후 삭제 예외: ${e.message}")
-                            false
+                    if (restore) {
+                        // 휴지통 복원 동의: 일반 조회에 다시 보이면 복원 완료.
+                        for (uri in uris) {
+                            if (exists(uri)) {
+                                done.add(uri.toString())
+                            } else {
+                                log.append("\n복원 후에도 안 보임: $uri")
+                            }
                         }
-                        if (removed) {
-                            done.add(uri.toString())
-                        } else {
-                            log.append("\n동의 후에도 남음: $uri")
+                    } else {
+                        // createTrashRequest는 동의 시 시스템이 휴지통으로 보낸다.
+                        // 휴지통 항목은 일반 조회에 안 보이므로 exists=false가
+                        // 곧 이동 완료다. 남아 있으면 직접 삭제를 한 번 더 시도.
+                        for (uri in uris) {
+                            val inTrash = isTrashed(uri)
+                            val removed = !exists(uri) || try {
+                                tryDelete(uri, log)
+                            } catch (e: SecurityException) {
+                                log.append("\n동의 후 삭제 예외: ${e.message}")
+                                false
+                            }
+                            if (removed) {
+                                done.add(uri.toString())
+                                // 되돌리기 기록용: 휴지통으로 간 것과 영구 삭제 구분.
+                                if (inTrash || Build.VERSION.SDK_INT >= 30) {
+                                    trashed.add(uri.toString())
+                                }
+                            } else {
+                                log.append("\n동의 후에도 남음: $uri")
+                            }
                         }
                     }
                 } else {
                     pendingDeleteRefused = true
-                    log.append("\n사용자가 삭제 동의를 취소함 (resultCode=$resultCode)")
+                    log.append("\n사용자가 동의를 취소함 (resultCode=$resultCode)")
                 }
                 runOnUiThread {
                     result.success(
                         mapOf(
                             "deleted" to done,
+                            "restored" to if (restore) done else emptyList(),
+                            "trashed" to trashed,
                             "log" to log.toString(),
                             "consentRefused" to pendingDeleteRefused,
                             "sdk" to Build.VERSION.SDK_INT
@@ -964,6 +1027,7 @@ class MainActivity : FlutterActivity() {
                             "deleted" to done,
                             "log" to log.toString(),
                             "consentRefused" to false,
+                            "trashed" to emptyList<String>(),
                             "sdk" to Build.VERSION.SDK_INT
                         )
                     )
@@ -995,6 +1059,7 @@ class MainActivity : FlutterActivity() {
                         }
                         pendingDelete = result
                         pendingDeleteRefused = false
+                        pendingTrashRestore = false
                         pendingDeleteUris = needConsent
                         pendingDeleteDone = done
                         pendingDeleteLog = log
@@ -1010,6 +1075,7 @@ class MainActivity : FlutterActivity() {
                                 "deleted" to done,
                                 "log" to log.toString(),
                                 "consentRefused" to false,
+                                "trashed" to emptyList<String>(),
                                 "sdk" to Build.VERSION.SDK_INT
                             )
                         )
@@ -1032,6 +1098,206 @@ class MainActivity : FlutterActivity() {
         return try {
             tryDelete(Uri.parse(uriStr))
         } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    /**
+     * 휴지통 원본 복원 (되돌리기 #40). createTrashRequest(uris, false)
+     * 동의 창을 띄우고, 복원된 URI 목록을 돌려준다. Dart가 500장씩 나눠
+     * 호출한다. 앱이 뒤에 있으면 복귀 때 띄운다 (K-2와 같은 규칙).
+     */
+    private fun restoreOriginals(uriStrs: List<String>, result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < 30 || uriStrs.isEmpty()) {
+            result.success(
+                mapOf(
+                    "restored" to emptyList<String>(),
+                    "log" to "sdk=${Build.VERSION.SDK_INT} 복원 대상=${uriStrs.size}개",
+                    "consentRefused" to false,
+                    "sdk" to Build.VERSION.SDK_INT
+                )
+            )
+            return
+        }
+        val uris = uriStrs.map { Uri.parse(it) }
+        val log = StringBuilder("sdk=${Build.VERSION.SDK_INT} 복원 대상=${uris.size}개")
+        runOnUiThread {
+            val launch = {
+                try {
+                    val sender = MediaStore.createTrashRequest(
+                        contentResolver, uris, false
+                    ).intentSender
+                    pendingDelete = result
+                    pendingDeleteRefused = false
+                    pendingTrashRestore = true
+                    pendingDeleteUris = uris
+                    pendingDeleteDone = mutableListOf()
+                    pendingDeleteLog = log
+                    startIntentSenderForResult(
+                        sender, deleteRequestCode, null, 0, 0, 0
+                    )
+                } catch (e: Exception) {
+                    log.append("\n복원 동의 창 실패: ${e.javaClass.simpleName} ${e.message}")
+                    result.success(
+                        mapOf(
+                            "restored" to emptyList<String>(),
+                            "log" to log.toString(),
+                            "consentRefused" to false,
+                            "sdk" to Build.VERSION.SDK_INT
+                        )
+                    )
+                }
+            }
+            if (activityResumed) {
+                launch()
+            } else {
+                log.append("\n앱이 뒤에 있어 복원 동의를 복귀 때 띄움")
+                pendingConsentLaunch = launch
+            }
+        }
+    }
+
+    /** 휴지통에 있는지 (API 30+ QUERY_ARG_MATCH_TRASHED). */
+    private fun isTrashed(uri: Uri): Boolean {
+        if (Build.VERSION.SDK_INT < 30) return false
+        return try {
+            val args = android.os.Bundle().apply {
+                putInt(
+                    MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_ONLY
+                )
+            }
+            contentResolver.query(
+                uri, arrayOf(MediaStore.MediaColumns._ID), args, null
+            )?.use { it.moveToFirst() } ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * 파일 확인 정보 (되돌리기 전 검증). 휴지통 항목까지 포함해 찾는다.
+     * SAF 문서 URI는 DocumentsContract 열로 읽는다.
+     */
+    private fun mediaInfo(uri: Uri): Map<String, Any?> {
+        if (DocumentsContract.isDocumentUri(this, uri)) {
+            return try {
+                contentResolver.query(
+                    uri,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_SIZE,
+                        DocumentsContract.Document.COLUMN_LAST_MODIFIED
+                    ),
+                    null, null, null
+                )?.use { c ->
+                    if (!c.moveToFirst()) {
+                        mapOf("exists" to false)
+                    } else {
+                        mapOf(
+                            "exists" to true,
+                            "name" to (c.getString(0) ?: ""),
+                            "size" to if (c.isNull(1)) 0L else c.getLong(1),
+                            "modified" to if (c.isNull(2)) 0L else c.getLong(2),
+                            "relativePath" to "",
+                            "isTrashed" to false
+                        )
+                    }
+                } ?: mapOf("exists" to false)
+            } catch (_: Exception) {
+                mapOf("exists" to false)
+            }
+        }
+        val cols = mutableListOf(
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED
+        )
+        if (Build.VERSION.SDK_INT >= 29) {
+            cols.add(MediaStore.MediaColumns.RELATIVE_PATH)
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            cols.add(MediaStore.MediaColumns.IS_TRASHED)
+        }
+        fun read(cursor: android.database.Cursor): Map<String, Any?> {
+            val nameIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+            val sizeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+            val modIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+            val relIdx = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+            val trashIdx = cursor.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
+            return mapOf(
+                "exists" to true,
+                "name" to if (nameIdx >= 0) (cursor.getString(nameIdx) ?: "") else "",
+                "size" to if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                    cursor.getLong(sizeIdx)
+                } else 0L,
+                "modified" to if (modIdx >= 0 && !cursor.isNull(modIdx)) {
+                    cursor.getLong(modIdx) * 1000L
+                } else 0L,
+                "relativePath" to if (relIdx >= 0) {
+                    cursor.getString(relIdx) ?: ""
+                } else "",
+                "isTrashed" to (trashIdx >= 0 && !cursor.isNull(trashIdx) &&
+                    cursor.getInt(trashIdx) != 0)
+            )
+        }
+        return try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                val args = android.os.Bundle().apply {
+                    putInt(
+                        MediaStore.QUERY_ARG_MATCH_TRASHED,
+                        MediaStore.MATCH_INCLUDE
+                    )
+                }
+                contentResolver.query(uri, cols.toTypedArray(), args, null)
+                    ?.use { c -> if (c.moveToFirst()) read(c) else mapOf("exists" to false) }
+                    ?: mapOf("exists" to false)
+            } else {
+                contentResolver.query(uri, cols.toTypedArray(), null, null, null)
+                    ?.use { c -> if (c.moveToFirst()) read(c) else mapOf("exists" to false) }
+                    ?: mapOf("exists" to false)
+            }
+        } catch (_: Exception) {
+            mapOf("exists" to false)
+        }
+    }
+
+    /**
+     * 앱 소유 복사본을 동의 없이 휴지통으로 보낸다 (되돌리기).
+     * 소유 파일의 IS_TRASHED 직접 변경이 안 되면 false를 돌려주고
+     * Dart가 삭제 동의 경로로 폴백한다.
+     */
+    private fun trashOwn(uri: Uri): Boolean {
+        if (Build.VERSION.SDK_INT < 30) return false
+        if (DocumentsContract.isDocumentUri(this, uri)) return false
+        return try {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_TRASHED, 1)
+            }
+            contentResolver.update(uri, values, null, null) > 0 && isTrashed(uri)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * SAF 지정 폴더 아래 segments 폴더가 비어 있을 때만 지운다.
+     * 자식이 하나라도 있으면(사용자 파일·표지 등) 건드리지 않는다.
+     */
+    private fun deleteDirIfEmpty(treeUri: Uri, segments: List<String>): Boolean {
+        return try {
+            var docId = DocumentsContract.getTreeDocumentId(treeUri)
+            for (seg in segments) {
+                val child = children(treeUri, docId).firstOrNull {
+                    it.name == seg &&
+                        it.mime == DocumentsContract.Document.MIME_TYPE_DIR
+                } ?: return false
+                docId = child.docId
+            }
+            if (children(treeUri, docId).isNotEmpty()) return false
+            DocumentsContract.deleteDocument(
+                contentResolver, docUri(treeUri, docId)
+            )
+        } catch (_: Exception) {
             false
         }
     }
@@ -2158,13 +2424,28 @@ class MainActivity : FlutterActivity() {
             // 방금 넣은 파일을 캐시에 반영해 같은 배치의 다음 파일이
             // 중복 판정·이름 충돌을 바로 알 수 있게 한다.
             existing[finalName] = dest to size
+            // 되돌리기 기록용 수정일 (지우기 전 같은 파일인지 확인).
+            var modifiedMs = 0L
+            try {
+                contentResolver.query(
+                    dest,
+                    arrayOf(MediaStore.MediaColumns.DATE_MODIFIED),
+                    null, null, null
+                )?.use { c ->
+                    if (c.moveToFirst() && !c.isNull(0)) {
+                        modifiedMs = c.getLong(0) * 1000L
+                    }
+                }
+            } catch (_: Exception) {
+            }
             return mapOf(
                 "uri" to dest.toString(),
                 "name" to finalName,
                 "size" to size,
                 "sha256" to sourceHash,
                 "alreadyExists" to false,
-                "sameFile" to false
+                "sameFile" to false,
+                "modifiedMs" to modifiedMs
             )
         } catch (e: Exception) {
             try { contentResolver.delete(dest, null, null) } catch (_: Exception) {}

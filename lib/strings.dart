@@ -1144,4 +1144,129 @@ class AppStrings {
     'en': 'The privacy policy page is being prepared.',
     'ja': 'プライバシーポリシーのページを準備中です。',
   });
+
+  // --- 되돌리기 (#40) ---
+  String get undoLast => _t({
+    'ko': '마지막 정리 되돌리기',
+    'en': 'Undo last organize',
+    'ja': '最後の整理を取り消す',
+  });
+  String undoLastHint(String when, int n, bool move) => _t({
+    'ko': '$when · ${move ? '이동' : '복사'} $n장',
+    'en': '$when · ${move ? 'move' : 'copy'} $n photos',
+    'ja': '$when · ${move ? '移動' : 'コピー'}$n枚',
+  });
+  String get undoNone => _t({
+    'ko': '되돌릴 정리가 없어요',
+    'en': 'Nothing to undo',
+    'ja': '取り消せる整理がありません',
+  });
+  String get undoConfirmTitle => _t({
+    'ko': '마지막 정리를 되돌릴까요?',
+    'en': 'Undo the last organize?',
+    'ja': '最後の整理を取り消しますか？',
+  });
+  String undoConfirmBody(int copies, int restore, bool move) => move
+      ? _t({
+          'ko':
+              '원본 $restore장을 원래 위치로 복원하고, 정리 복사본 $copies장을 지워요. '
+              '편집했거나 옮긴 복사본은 건너뛰어요.',
+          'en':
+              'Restore $restore originals to their original place and '
+              'remove $copies organized copies. Edited or moved copies '
+              'are skipped.',
+          'ja':
+              '原本$restore枚を元の場所に戻し、整理コピー$copies枚を消します。'
+              '編集・移動したコピーはスキップします。',
+        })
+      : _t({
+          'ko': '정리 복사본 $copies장만 지워요. 원본은 그대로예요. 편집했거나 옮긴 복사본은 건너뛰어요.',
+          'en':
+              'Remove only the $copies organized copies. Originals stay '
+              'as they are. Edited or moved copies are skipped.',
+          'ja': '整理コピー$copies枚だけ消します。原本はそのままです。編集・移動したコピーはスキップします。',
+        });
+  String get undoFreeNote => _t({
+    'ko': '되돌린 사진은 다시 정리해도 무료 장수가 줄지 않아요.',
+    'en': 'Re-organizing undone photos will not use your free count again.',
+    'ja': '取り消した写真を再度整理しても無料枚数は減りません。',
+  });
+  String get undoing => _t({
+    'ko': '되돌리는 중…',
+    'en': 'Undoing…',
+    'ja': '取り消し中…',
+  });
+  String undoResultBody({
+    required int removed,
+    required int restored,
+    required int restoredNew,
+    required int edited,
+    required int missing,
+    required int failed,
+  }) {
+    final parts = <String>[
+      _t({
+        'ko': '복사본 $removed장 지움',
+        'en': 'Removed $removed copies',
+        'ja': 'コピー$removed枚を削除',
+      }),
+      if (restored > 0)
+        _t({
+          'ko': '원본 $restored장 복원',
+          'en': 'Restored $restored originals',
+          'ja': '原本$restored枚を復元',
+        }),
+      if (restoredNew > 0)
+        _t({
+          'ko': '휴지통 기간이 지나 새 파일로 복원 $restoredNew장',
+          'en': '$restoredNew restored as new files (trash period passed)',
+          'ja': 'ゴミ箱期間を過ぎて新規ファイルで復元$restoredNew枚',
+        }),
+      if (edited > 0)
+        _t({
+          'ko': '편집돼 남긴 복사본 $edited장',
+          'en': '$edited edited copies kept',
+          'ja': '編集済みのため残したコピー$edited枚',
+        }),
+      if (missing > 0)
+        _t({
+          'ko': '이미 없어 건너뜀 $missing장',
+          'en': '$missing already gone, skipped',
+          'ja': 'すでに無いためスキップ$missing枚',
+        }),
+      if (failed > 0)
+        _t({
+          'ko': '실패 $failed장 (다시 눌러 재시도할 수 있어요)',
+          'en': '$failed failed (tap again to retry)',
+          'ja': '失敗$failed枚（もう一度押すと再試行できます）',
+        }),
+    ];
+    return parts.join('\n');
+  }
+
+  String get undoRefusedNote => _t({
+    'ko': '복원 동의를 취소해서 복사본은 그대로 뒀어요. 사진은 사라지지 않았어요.',
+    'en':
+        'Restore was cancelled, so copies were kept. No photos were lost.',
+    'ja': '復元をキャンセルしたためコピーはそのままです。写真は消えていません。',
+  });
+  String get undoFolderPermissionNote => _t({
+    'ko': '지정 폴더 권한이 없어 되돌릴 수 없어요. 설정에서 폴더를 다시 지정해 주세요.',
+    'en':
+        'Folder permission is missing, so undo is not possible. '
+        'Please pick the folder again in settings.',
+    'ja': 'フォルダ権限が無いため取り消せません。設定でフォルダを選び直してください。',
+  });
+  String get undoStorageFullNote => _t({
+    'ko': '저장 공간이 부족해 원본을 다시 복사할 수 없어요. 공간을 비우고 다시 시도해 주세요.',
+    'en':
+        'Not enough storage to copy originals back. '
+        'Free up space and try again.',
+    'ja': '容量不足で原本をコピーし直せません。空き容量を作って再試行してください。',
+  });
+  String get interruptedOrganizeNote => _t({
+    'ko': '중단된 정리가 있어요. 설정에서 되돌릴 수 있어요.',
+    'en': 'An organize run was interrupted. You can undo it in settings.',
+    'ja': '中断された整理があります。設定から取り消せます。',
+  });
 }
