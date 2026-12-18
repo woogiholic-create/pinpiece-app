@@ -21,7 +21,40 @@ for f in ci_other_1.jpg ci_other_2.jpg; do
   adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
     -d "file:///sdcard/Pictures/ci-other/$f" || true
 done
+# K-1: EXIF 촬영일이 2년에 걸쳐 분산된 사진 40장을 adb로 넣어 스캔한다.
+# 앱이 MediaStore로 넣은 사진은 DATE_TAKEN이 EXIF에서 채워지지 않아
+# 기간 쿼리 검증이 안 된다. 카메라 사진처럼 스캔 경로로 넣는다.
+python3 - <<'PYEOF'
+import base64, struct, os
+from datetime import datetime, timedelta
+tiny = base64.b64decode('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AvwH/2Q==')
+def jpeg_with_date(dt):
+    stamp = dt.strftime('%Y:%m:%d %H:%M:%S').encode() + b'\x00'
+    tiff = b'II' + struct.pack('<H', 42) + struct.pack('<I', 8)
+    tiff += struct.pack('<H', 2)
+    tiff += struct.pack('<HHII', 0x0132, 2, 20, 56)
+    tiff += struct.pack('<HHII', 0x8769, 4, 1, 38)
+    tiff += struct.pack('<I', 0)
+    tiff += struct.pack('<H', 1)
+    tiff += struct.pack('<HHII', 0x9003, 2, 20, 76)
+    tiff += struct.pack('<I', 0)
+    tiff += stamp + stamp
+    app1 = b'\xff\xe1' + struct.pack('>H', 2 + 6 + len(tiff)) + b'Exif\x00\x00' + tiff
+    return tiny[:2] + app1 + tiny[2:]
+os.makedirs('/tmp/ci-k1', exist_ok=True)
+base = datetime(2024, 1, 5, 12)
+for i in range(40):
+    dt = base + timedelta(days=i * 18)
+    with open(f'/tmp/ci-k1/ci_k1_{i}.jpg', 'wb') as f:
+        f.write(jpeg_with_date(dt))
+PYEOF
+adb shell mkdir -p /sdcard/Pictures/ci-k1 || true
+adb push /tmp/ci-k1/. /sdcard/Pictures/ci-k1/ || true
+for i in $(seq 0 39); do
+  adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
+    -d "file:///sdcard/Pictures/ci-k1/ci_k1_$i.jpg" >/dev/null || true
+done
 # 미디어 스캔이 반영될 시간을 준다.
-sleep 5
+sleep 8
 flutter test integration_test/app_test.dart \
   --dart-define=EXPECT_ALBUMS=true --reporter expanded 2>&1 | tee integration-log.txt
