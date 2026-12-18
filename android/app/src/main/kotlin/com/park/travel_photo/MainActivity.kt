@@ -19,6 +19,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.StatFs
 import android.provider.DocumentsContract
+import android.util.Log
 import android.util.Size
 import com.google.android.gms.auth.blockstore.Blockstore
 import com.google.android.gms.auth.blockstore.DeleteBytesRequest
@@ -69,6 +70,18 @@ class MainActivity : FlutterActivity() {
     private val folderCache =
         HashMap<String, Pair<Long, MutableMap<String, Pair<Uri, Long>>>>()
     private val folderCacheTtlMs = 180_000L
+
+    // 네이티브 실패 로그 (앨범 조회 실패, 표지 삭제 거부 등).
+    // Log.w로 남기고 Dart 개발자 메뉴 로그에도 표시할 수 있게 모아둔다.
+    private val nativeLogs = mutableListOf<String>()
+
+    private fun nativeLog(msg: String) {
+        Log.w("PinPiece", msg)
+        synchronized(nativeLogs) {
+            nativeLogs.add(msg)
+            while (nativeLogs.size > 100) nativeLogs.removeAt(0)
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -193,6 +206,31 @@ class MainActivity : FlutterActivity() {
                 deleteCoverInDir(Uri.parse(call.argument<String>("destDirUri")))
             }
             "listAlbums" -> async(result) { listAlbums() }
+            "nativeLogs" -> result.success(
+                synchronized(nativeLogs) { nativeLogs.toList() }
+            )
+            // 정리 배치 시작 시 폴더 목록 캐시를 비워, 배치 밖에서 바뀐
+            // 목적지 폴더 상태를 오래된 캐시로 판단하지 않게 한다.
+            // 배치 안에서는 캐시를 재사용한다.
+            "clearFolderCache" -> async(result) {
+                folderCache.clear()
+                true
+            }
+            "replaceCoverInMediaStore" -> async(result) {
+                replaceCoverInMediaStore(
+                    call.argument<String>("src")!!,
+                    call.argument<String>("relativePath")!!,
+                    call.argument<String>("name")!!,
+                    (call.argument<Number>("takenMs"))?.toLong() ?: 0L
+                )
+            }
+            "replaceCoverInDir" -> async(result) {
+                replaceCoverInDir(
+                    call.argument<String>("src")!!,
+                    Uri.parse(call.argument<String>("destDirUri")),
+                    call.argument<String>("name")!!
+                )
+            }
             "listAlbumPhotos" -> async(result) {
                 listAlbumPhotos(call.argument<List<String>>("albumIds") ?: emptyList())
             }
@@ -502,7 +540,15 @@ class MainActivity : FlutterActivity() {
         }
         // ensureMediaLocation과 동시에 호출되지 않으며, 별도 request code/pending으로 분리됨
         pendingPhotoPermission = result
-        val permissions = if (Build.VERSION.SDK_INT >= 33) {
+        val permissions = if (Build.VERSION.SDK_INT >= 34) {
+            // Android 14+: 부분 접근 권한도 함께 요청해야 시스템 창에
+            // "사진 일부만 허용" 선택지가 제대로 나온다.
+            arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            )
+        } else if (Build.VERSION.SDK_INT >= 33) {
             arrayOf(
                 Manifest.permission.READ_MEDIA_IMAGES,
                 Manifest.permission.READ_MEDIA_VIDEO
@@ -550,7 +596,8 @@ class MainActivity : FlutterActivity() {
             var count: Int = 0,
             var videoCount: Int = 0,
             var coverUri: String = "",
-            var latest: Long = 0L
+            var latest: Long = 0L,
+            var relativePath: String = ""
         )
         val albums = LinkedHashMap<String, Album>()
 
@@ -565,8 +612,14 @@ class MainActivity : FlutterActivity() {
                 MediaStore.MediaColumns.DATE_TAKEN,
                 MediaStore.MediaColumns.DATE_MODIFIED
             )
+            // RELATIVE_PATH는 API 29+ 컬럼이라 구형에서는 조회에서 뺀다.
+            val queryCols = if (Build.VERSION.SDK_INT >= 29) {
+                cols + MediaStore.MediaColumns.RELATIVE_PATH
+            } else {
+                cols
+            }
             try {
-                contentResolver.query(base, cols, null, null, null)?.use { c ->
+                contentResolver.query(base, queryCols, null, null, null)?.use { c ->
                     val idIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                     val bucketIdx =
                         c.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_ID)
@@ -580,6 +633,9 @@ class MainActivity : FlutterActivity() {
                         c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
                     val modifiedIdx =
                         c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+                    // 조회에 없을 수 있어 OrThrow가 아닌 getColumnIndex 사용
+                    val relIdx =
+                        c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
                     while (c.moveToNext()) {
                         val bucketId =
                             if (c.isNull(bucketIdx)) "" else c.getLong(bucketIdx).toString()
@@ -595,6 +651,16 @@ class MainActivity : FlutterActivity() {
                         album.count++
                         if (video) album.videoCount++
                         if (album.name.isEmpty()) album.name = c.getString(nameIdx) ?: ""
+                        if (relIdx >= 0 && !c.isNull(relIdx)) {
+                            val rel = c.getString(relIdx) ?: ""
+                            // 정리 폴더(Pictures/PinPiece/...)면 그 경로를 우선 기록해
+                            // 앨범 이름과 무관하게 정리된 앨범으로 알아본다.
+                            if (album.relativePath.isEmpty() ||
+                                rel.startsWith("Pictures/PinPiece")
+                            ) {
+                                album.relativePath = rel
+                            }
+                        }
                         if (ts >= album.latest) {
                             album.latest = ts
                             album.coverUri =
@@ -602,9 +668,13 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 // 권한 거부·제조사별 MediaStore 차이로 한쪽 조회가 실패해도
-                // 앨범 목록 전체가 죽지 않게 한다.
+                // 앨범 목록 전체가 죽지 않게 한다. 대신 원인을 로그에 남긴다.
+                nativeLog(
+                    "listAlbums ${if (video) "영상" else "사진"} 조회 실패: " +
+                        "${e.javaClass.simpleName} ${e.message}"
+                )
             }
         }
         scan(false)
@@ -618,7 +688,8 @@ class MainActivity : FlutterActivity() {
                     "count" to album.count,
                     "videoCount" to album.videoCount,
                     "coverUri" to album.coverUri,
-                    "latest" to album.latest
+                    "latest" to album.latest,
+                    "relativePath" to album.relativePath
                 )
             }
     }
@@ -692,9 +763,13 @@ class MainActivity : FlutterActivity() {
                         )
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 // 권한 거부·제조사별 MediaStore 차이로 한쪽 조회가 실패해도
-                // 앨범 목록 전체가 죽지 않게 한다.
+                // 앨범 목록 전체가 죽지 않게 한다. 대신 원인을 로그에 남긴다.
+                nativeLog(
+                    "listAlbumPhotos ${if (video) "영상" else "사진"} 조회 실패: " +
+                        "${e.javaClass.simpleName} ${e.message}"
+                )
             }
         }
         scan(false)
@@ -1508,7 +1583,10 @@ class MainActivity : FlutterActivity() {
      * 지운 개수를 돌려준다. 우리가 만들지 않은 파일은 삭제가 거부될 수
      * 있어 개별로 잡아 계속 진행한다.
      */
-    private fun deleteCoverInMediaStore(relativePath: String): Int {
+    private fun deleteCoverInMediaStore(
+        relativePath: String,
+        excludeUri: String? = null
+    ): Int {
         // 캐시에 지운 표지가 남지 않게 무효화
         folderCache.keys.removeAll { it.endsWith("|$relativePath") }
         if (Build.VERSION.SDK_INT < 29) {
@@ -1519,10 +1597,20 @@ class MainActivity : FlutterActivity() {
             val dir = File(base, sub)
             var deleted = 0
             dir.listFiles()?.forEach { f ->
-                if (f.isFile && f.name.startsWith("_표지")) {
+                if (f.isFile && f.name.startsWith("_표지") &&
+                    Uri.fromFile(f).toString() != excludeUri
+                ) {
                     try {
-                        if (f.delete()) deleted++
-                    } catch (_: Exception) {
+                        if (f.delete()) {
+                            deleted++
+                        } else {
+                            nativeLog("기존 표지 삭제 거부: ${f.path}")
+                        }
+                    } catch (e: Exception) {
+                        nativeLog(
+                            "기존 표지 삭제 실패 ${f.path}: " +
+                                "${e.javaClass.simpleName} ${e.message}"
+                        )
                     }
                 }
             }
@@ -1548,19 +1636,35 @@ class MainActivity : FlutterActivity() {
                     )
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            nativeLog(
+                "기존 표지 조회 실패 $relativePath: " +
+                    "${e.javaClass.simpleName} ${e.message}"
+            )
         }
         for (uri in uris) {
+            if (uri.toString() == excludeUri) continue
             try {
-                if (contentResolver.delete(uri, null, null) > 0) deleted++
-            } catch (_: Exception) {
+                if (contentResolver.delete(uri, null, null) > 0) {
+                    deleted++
+                } else {
+                    nativeLog("기존 표지 삭제 거부: $uri")
+                }
+            } catch (e: Exception) {
+                nativeLog(
+                    "기존 표지 삭제 실패 $uri: " +
+                        "${e.javaClass.simpleName} ${e.message}"
+                )
             }
         }
         return deleted
     }
 
     /** 지정 폴더(SAF)의 기존 _표지 파일 삭제 (표지 교체용). */
-    private fun deleteCoverInDir(destDirUri: Uri): Int {
+    private fun deleteCoverInDir(
+        destDirUri: Uri,
+        excludeName: String? = null
+    ): Int {
         val treeId = DocumentsContract.getTreeDocumentId(destDirUri)
         val parentId = DocumentsContract.getDocumentId(destDirUri)
         val treeUri = DocumentsContract.buildTreeDocumentUri(
@@ -1569,15 +1673,142 @@ class MainActivity : FlutterActivity() {
         var deleted = 0
         for (child in children(treeUri, parentId)) {
             if (!child.name.startsWith("_표지")) continue
+            if (child.name == excludeName) continue
             try {
                 if (DocumentsContract.deleteDocument(
                         contentResolver, docUri(treeUri, child.docId)
                     )
-                ) deleted++
-            } catch (_: Exception) {
+                ) {
+                    deleted++
+                } else {
+                    nativeLog("기존 표지 삭제 거부(SAF): ${child.name}")
+                }
+            } catch (e: Exception) {
+                nativeLog(
+                    "기존 표지 삭제 실패(SAF) ${child.name}: " +
+                        "${e.javaClass.simpleName} ${e.message}"
+                )
             }
         }
         return deleted
+    }
+
+    /**
+     * 표지 교체 (갤러리 폴더): 새 표지를 임시 이름으로 먼저 쓰고
+     * 해시 검증이 끝난 뒤에야 기존 표지를 지우고 최종 이름으로
+     * 바꾼다. 복사가 실패하면 기존 표지가 그대로 남는다.
+     * 기존 표지 삭제가 거부되면 로그를 남기고, 이름 변경이
+     * 자동 리네이밍됐는지도 확인해 돌려준다.
+     */
+    private fun replaceCoverInMediaStore(
+        src: String,
+        relativePath: String,
+        name: String,
+        takenMs: Long
+    ): Map<String, Any?> {
+        val dot = name.lastIndexOf('.')
+        val ext = if (dot > 0) name.substring(dot) else ".jpg"
+        val tempName = "pinpiece-cover-tmp-${System.currentTimeMillis()}$ext"
+        // 1) 임시 이름으로 검증 복사 (실패 시 예외, 기존 표지 유지)
+        val copied = copyToMediaStore(src, relativePath, tempName, false, takenMs)
+        val tempUri = copied["uri"] as? String
+            ?: throw IllegalStateException("표지 임시 복사 결과를 받지 못했어요")
+        // 2) 기존 표지 삭제 (임시 표지는 제외, 거부 시 로그)
+        val deleted = deleteCoverInMediaStore(relativePath, excludeUri = tempUri)
+        // 3) 최종 이름으로 변경
+        var finalName = tempName
+        try {
+            if (tempUri.startsWith("file://")) {
+                // Android 9 이하: 파일 이름 직접 변경 + 미디어 스캔
+                val tempFile = File(Uri.parse(tempUri).path ?: "")
+                val destFile = File(tempFile.parentFile, name)
+                if (tempFile.renameTo(destFile)) {
+                    finalName = name
+                    MediaScannerConnection.scanFile(
+                        this, arrayOf(destFile.absolutePath),
+                        arrayOf(mimeOf(name)), null
+                    )
+                } else {
+                    nativeLog("표지 이름 변경 거부: $tempName → $name")
+                }
+            } else {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            }
+            val updated = contentResolver.update(Uri.parse(tempUri), values, null, null)
+            if (updated <= 0) {
+                nativeLog("표지 이름 변경 거부: $tempName → $name")
+            } else {
+                contentResolver.query(
+                    Uri.parse(tempUri),
+                    arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                    null, null, null
+                )?.use { c ->
+                    if (c.moveToFirst() && !c.isNull(0)) {
+                        finalName = c.getString(0) ?: tempName
+                    }
+                }
+                if (finalName != name) {
+                    nativeLog("표지 이름이 자동 변경됨: $name → $finalName")
+                }
+            }
+            }
+        } catch (e: Exception) {
+            nativeLog(
+                "표지 이름 변경 실패 $tempName → $name: " +
+                    "${e.javaClass.simpleName} ${e.message}"
+            )
+        }
+        folderCache.keys.removeAll { it.endsWith("|$relativePath") }
+        return mapOf(
+            "uri" to tempUri,
+            "name" to finalName,
+            "sha256" to copied["sha256"],
+            "deletedOld" to deleted,
+            "renamed" to (finalName == name)
+        )
+    }
+
+    /** 표지 교체 (지정 폴더 SAF): 임시 이름 → 검증 → 기존 삭제 → 이름 변경. */
+    private fun replaceCoverInDir(
+        src: String,
+        destDirUri: Uri,
+        name: String
+    ): Map<String, Any?> {
+        val dot = name.lastIndexOf('.')
+        val ext = if (dot > 0) name.substring(dot) else ".jpg"
+        val tempName = "pinpiece-cover-tmp-${System.currentTimeMillis()}$ext"
+        val copied = copyTo(src, destDirUri, tempName)
+        val tempUri = copied["uri"] as? String
+            ?: throw IllegalStateException("표지 임시 복사 결과를 받지 못했어요")
+        val copiedName = copied["name"] as? String ?: tempName
+        val deleted = deleteCoverInDir(destDirUri, excludeName = copiedName)
+        var finalName = copiedName
+        try {
+            val renamed = DocumentsContract.renameDocument(
+                contentResolver, Uri.parse(tempUri), name
+            )
+            if (renamed == null) {
+                nativeLog("표지 이름 변경 거부(SAF): $copiedName → $name")
+            } else {
+                finalName = docName(renamed) ?: name
+                if (finalName != name) {
+                    nativeLog("표지 이름이 자동 변경됨(SAF): $name → $finalName")
+                }
+            }
+        } catch (e: Exception) {
+            nativeLog(
+                "표지 이름 변경 실패(SAF) $copiedName → $name: " +
+                    "${e.javaClass.simpleName} ${e.message}"
+            )
+        }
+        return mapOf(
+            "uri" to tempUri,
+            "name" to finalName,
+            "sha256" to copied["sha256"],
+            "deletedOld" to deleted,
+            "renamed" to (finalName == name)
+        )
     }
 
     /**

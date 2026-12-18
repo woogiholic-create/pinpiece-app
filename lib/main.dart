@@ -633,11 +633,43 @@ const _localeCountryNames = {
   'CA': '캐나다',
 };
 
+/// 기기 지역 코드로 정하는 거주 국가 기본값 (신규 사용자 확인 흐름용).
+String homeCountryForLocaleCode(String? code) =>
+    _localeCountryNames[(code ?? '').toUpperCase()] ?? kHomeCountry;
+
 /// 설정에 거주 국가가 없을 때 기기 지역으로 정하는 기본값.
-String defaultHomeCountry() {
-  final code =
-      WidgetsBinding.instance.platformDispatcher.locale.countryCode ?? '';
-  return _localeCountryNames[code.toUpperCase()] ?? kHomeCountry;
+String defaultHomeCountry() => homeCountryForLocaleCode(
+  WidgetsBinding.instance.platformDispatcher.locale.countryCode,
+);
+
+/// 거주 국가 결정 (N-2).
+///
+/// - 저장된 값이 있으면 그 값.
+/// - 기존 설정 파일이 있는데 저장값이 없으면(업데이트 사용자) '한국'
+///   유지. 폰 언어를 English(US)로 쓰는 한국 사용자가 업데이트만으로
+///   미국으로 바뀌어 한국 사진이 해외로 분류되는 일을 막는다.
+/// - 신규 사용자(설정 파일 없음)는 기기 지역 기본값을 쓰되, 첫 실행
+///   확인 흐름에서 기본값을 보여주고 바꿀 수 있게 한다.
+String resolveHomeCountry({
+  required String? saved,
+  required bool hasSettingsFile,
+  required String localeDefault,
+}) {
+  if (saved != null && saved.isNotEmpty) return saved;
+  if (hasSettingsFile) return kHomeCountry;
+  return localeDefault;
+}
+
+/// 정리된 앨범(Pictures/PinPiece 아래)인지 판정 (N-4).
+/// 앨범 이름이 아니라 상대 경로를 기준으로 하고, 경로를 모르는
+/// 구형 기기에서는 이름 포함 여부로 폴백한다.
+bool isOrganizedAlbum({required String name, String relativePath = ''}) {
+  final rel = relativePath.replaceAll('\\', '/').toLowerCase();
+  if (rel == 'pictures/pinpiece' || rel.startsWith('pictures/pinpiece/')) {
+    return true;
+  }
+  if (rel.isNotEmpty) return false;
+  return name.toLowerCase().contains('pinpiece');
 }
 
 /// 선택 가능한 거주 국가 목록 (도시 데이터셋의 나라들).
@@ -669,6 +701,8 @@ class PhotoItem {
   InferenceConfidence? inferenceConfidence; // 추정 신뢰도 (수동 재배치 시 해제)
   bool manualPick; // 직접 고른 사진은 국내여도 정리
   bool inferredPlace = false; // GPS 없이 날짜로 추정 분류됨
+  bool borderNeedsReview = false; // 국경 근처: 다른 나라 도시와 거리 차 작음 (#18)
+  String? borderOtherPlace; // 경합하는 다른 나라 도시 (표시용)
   final String? albumId; // 직접 고른 앨범 id (앨범 단위 추정 분류용)
   bool recommendedFromAlbum = false; // 같은 앨범 GPS 사진 기준 추정
   final bool isVideo;
@@ -856,6 +890,47 @@ double _haversineKm(double lat1, double lng1, double lat2, double lng2) {
   return (city: best, km: bestKm);
 }
 
+/// 국경 근처 판정 기준: 가장 가까운 두 도시가 서로 다른 나라이며
+/// 거리 차이가 이 값 이내면 "확인이 필요한 사진"으로 표시한다 (#18
+/// 중간 단계). 분류 결과 자체는 바꾸지 않는다.
+const kBorderAmbiguityKm = 30.0;
+
+({
+  CityInfo city,
+  double km,
+  CityInfo secondCity,
+  double secondKm,
+  bool needsReview,
+})
+nearestCityCheck(double lat, double lng) {
+  CityInfo best = kCities.first;
+  CityInfo second = kCities.first;
+  double bestKm = double.infinity;
+  double secondKm = double.infinity;
+  for (final c in kCities) {
+    final km = _haversineKm(lat, lng, c.lat, c.lng);
+    if (km < bestKm) {
+      second = best;
+      secondKm = bestKm;
+      bestKm = km;
+      best = c;
+    } else if (km < secondKm) {
+      secondKm = km;
+      second = c;
+    }
+  }
+  final needsReview =
+      second.country != best.country &&
+      secondKm - bestKm <= kBorderAmbiguityKm;
+  return (
+    city: best,
+    km: bestKm,
+    secondCity: second,
+    secondKm: secondKm,
+    needsReview: needsReview,
+  );
+}
+
 double? _ratioToDouble(dynamic v) {
   if (v == null) return null;
   if (v is num) return v.toDouble();
@@ -1018,12 +1093,18 @@ Future<PhotoItem> _photoFromBytes(
   takenAt ??= _dateFromFilename(name);
   CityInfo? place;
   double? km;
+  var borderNeedsReview = false;
+  String? borderOtherPlace;
   if (lat != null && lng != null) {
-    final near = nearestCity(lat, lng);
+    final near = nearestCityCheck(lat, lng);
     place = near.city;
     km = near.km;
+    borderNeedsReview = near.needsReview;
+    if (borderNeedsReview) {
+      borderOtherPlace = '${near.secondCity.country} ${near.secondCity.city}';
+    }
   }
-  return PhotoItem(
+  final item = PhotoItem(
     path: path,
     uri: uri,
     thumbPath: thumbPath,
@@ -1038,6 +1119,9 @@ Future<PhotoItem> _photoFromBytes(
     isVideo: isVideo,
     durationMs: durationMs,
   );
+  item.borderNeedsReview = borderNeedsReview;
+  item.borderOtherPlace = borderOtherPlace;
+  return item;
 }
 
 /// 테스트용 공개 래퍼: 합성 바이트/메타데이터로 PhotoItem 만들기
@@ -1940,12 +2024,18 @@ class _HomePageState extends State<HomePage> {
   String? _destTreeName;
   List<String> _selectedAlbumIds = [];
   List<String> _selectedAlbumNames = []; // PinPiece 앨범 이동 경고용
+  List<String> _selectedAlbumPaths = []; // 선택 앨범 상대 경로 (정리된 앨범 판정)
+  bool _needsHomeCountryConfirm = false; // 신규 사용자 첫 실행 확인 흐름
+  int _nativeLogsPulled = 0; // 개발자 메뉴 로그에 반영한 네이티브 로그 수
   bool _partialNoticeShown = false; // 부분 접근 안내 세션당 1회
   final Map<String, String> _covers = {};
   final Map<String, String> _memos = {};
   int _organizedCount = 0;
   // 이미 정리한 사진 고유 키 — 같은 사진 재실행 시 무료 장수 중복 차감 방지
   final Set<String> _organizedKeys = {};
+  // 기본 키(이름+촬영시각+크기 해시)만 따로 모아 Block Store에 저장한다.
+  // URI 키는 _organizedKeys(로컬 설정)에만 둔다 (N-8).
+  final Set<String> _organizedIdentityKeys = {};
   bool _oldFolderNoticeShown = false;
   // 평생 이용권: 스토어 재조회 결과가 기준, 로컬 값은 캐시.
   bool _lifetimeOwned = false;
@@ -2006,6 +2096,20 @@ class _HomePageState extends State<HomePage> {
   void _log(String msg) {
     _logs.add('${DateTime.now().toIso8601String()} $msg');
     if (_logs.length > 200) _logs.removeAt(0);
+  }
+
+  /// 네이티브 실패 로그(앨범 조회 실패·표지 삭제 거부 등)를
+  /// 개발자 메뉴 로그로 가져온다.
+  Future<void> _pullNativeLogs() async {
+    try {
+      final raw = await _saf.invokeListMethod<dynamic>('nativeLogs');
+      final logs = (raw ?? []).map((e) => e.toString()).toList();
+      if (logs.length < _nativeLogsPulled) _nativeLogsPulled = 0;
+      for (var i = _nativeLogsPulled; i < logs.length; i++) {
+        _log('[네이티브] ${logs[i]}');
+      }
+      _nativeLogsPulled = logs.length;
+    } catch (_) {}
   }
 
   // 사진 분류(불러오기) 진행 팝업 상태
@@ -2096,6 +2200,9 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _loadSettings().then((_) async {
+      if (_needsHomeCountryConfirm && mounted) {
+        await _confirmHomeCountry();
+      }
       // 로컬 캐시로 먼저 표시하고, 스토어 재조회로 이용권을 확정한다.
       _billing.seedCachedOwned(_lifetimeOwned);
       if (_lifetimeOwned) _entitlementPhase = EntitlementPhase.owned;
@@ -2124,21 +2231,29 @@ class _HomePageState extends State<HomePage> {
       await _persistCounterToBlockStore();
       return;
     }
-    final local = FreeCounterSnapshot(_organizedCount, {..._organizedKeys});
-    final merged = local.merge(remote);
+    final merged = mergeCounterOnLoad(
+      localCount: _organizedCount,
+      localKeys: {..._organizedKeys},
+      localIdentityKeys: {..._organizedIdentityKeys},
+      remote: remote,
+    );
     if (merged.count != _organizedCount ||
-        merged.keys.length != _organizedKeys.length) {
+        merged.keys.length != _organizedKeys.length ||
+        merged.identityKeys.length != _organizedIdentityKeys.length) {
       if (!mounted) return;
       setState(() {
         _organizedCount = merged.count;
         _organizedKeys
           ..clear()
           ..addAll(merged.keys);
+        _organizedIdentityKeys
+          ..clear()
+          ..addAll(merged.identityKeys);
       });
       _log(
-        '무료 카운터 병합: 로컬 ${local.count}장/키 ${local.keys.length}개, '
+        '무료 카운터 병합: 로컬 키 ${_organizedKeys.length}개, '
         'Block Store ${remote.count}장/키 ${remote.keys.length}개 '
-        '→ ${merged.count}장',
+        '→ ${merged.count}장 (기본 키 ${merged.identityKeys.length}개)',
       );
       _saveSettings();
     }
@@ -2146,12 +2261,65 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _persistCounterToBlockStore() async {
+    // Block Store에는 카운트 + 기본 키만. URI 키는 로컬 설정에만 (N-8).
     final ok = await _blockStore.save(
-      FreeCounterSnapshot(_organizedCount, {..._organizedKeys}),
+      blockStoreSnapshot(
+        count: _organizedCount,
+        identityKeys: _organizedIdentityKeys,
+      ),
     );
     if (!ok) {
       _log('Block Store 저장 실패 — 로컬에만 유지: ${_blockStore.lastError}');
     }
+  }
+
+  /// 신규 사용자 첫 실행: 기기 지역으로 잡은 거주 국가 기본값을
+  /// 보여주고 확인/변경받는다 (N-2).
+  Future<void> _confirmHomeCountry() async {
+    _needsHomeCountryConfirm = false;
+    var selected = homeCountryOptions.contains(homeCountry)
+        ? homeCountry
+        : kHomeCountry;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          title: Text(_s.homeCountryConfirmTitle),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(_s.homeCountryConfirmBody(countryNameIn(selected, _s.lang))),
+              const SizedBox(height: 12),
+              DropdownButton<String>(
+                value: selected,
+                isExpanded: true,
+                items: [
+                  for (final c in homeCountryOptions)
+                    DropdownMenuItem(
+                      value: c,
+                      child: Text(countryNameIn(c, _s.lang)),
+                    ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setDialog(() => selected = v);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(_s.ok),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    setState(() => homeCountry = selected);
+    _saveSettings();
   }
 
   Future<File> _settingsFile() async =>
@@ -2160,7 +2328,12 @@ class _HomePageState extends State<HomePage> {
   Future<void> _loadSettings() async {
     try {
       final f = await _settingsFile();
-      if (!await f.exists()) return;
+      if (!await f.exists()) {
+        // 신규 사용자: 기기 지역 기본값을 첫 실행 확인 흐름에서 보여준다.
+        homeCountry = defaultHomeCountry();
+        _needsHomeCountryConfirm = true;
+        return;
+      }
       final m = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
       if (!mounted) return;
       setState(() {
@@ -2195,7 +2368,12 @@ class _HomePageState extends State<HomePage> {
         }
         styleNotifier.value = m['style'] == 'clean' ? 1 : 0;
         _includeDomestic = m['includeDomestic'] == true;
-        homeCountry = (m['homeCountry'] as String?) ?? defaultHomeCountry();
+        // 기존 설정 파일이 있으면 저장값이 없어도 '한국' 유지 (N-2).
+        homeCountry = resolveHomeCountry(
+          saved: m['homeCountry'] as String?,
+          hasSettingsFile: true,
+          localeDefault: defaultHomeCountry(),
+        );
         _inferredMode = InferredMode.values.firstWhere(
           (e) => e.name == m['inferredMode'],
           orElse: () => InferredMode.askEach,
@@ -2253,6 +2431,14 @@ class _HomePageState extends State<HomePage> {
               {},
         );
         _organizedCount = (m['organizedCount'] as num?)?.toInt() ?? 0;
+        _organizedIdentityKeys
+          ..clear()
+          ..addAll(
+            (m['organizedIdentityKeys'] as List?)?.map(
+                  (e) => shortOrganizedKey(e.toString()),
+                ) ??
+                [],
+          );
         _organizedKeys
           ..clear()
           ..addAll(
@@ -2353,6 +2539,9 @@ class _HomePageState extends State<HomePage> {
         _toast(_s.writeAccessDenied);
         return;
       }
+    } catch (_) {}
+    try {
+      await _saf.invokeMethod<bool>('clearFolderCache');
     } catch (_) {}
     final progress = ValueNotifier<int>(0);
     var cancelled = false;
@@ -2467,6 +2656,7 @@ class _HomePageState extends State<HomePage> {
           'memos': _memos,
           'organizedCount': _organizedCount,
           'organizedKeys': _organizedKeys.toList(),
+          'organizedIdentityKeys': _organizedIdentityKeys.toList(),
           'lifetimeOwned': _lifetimeOwned,
           'oldFolderNoticeShown': _oldFolderNoticeShown,
           'travelStart': _travelPeriod?.start.toIso8601String(),
@@ -2887,6 +3077,7 @@ class _HomePageState extends State<HomePage> {
     setState(() => _busy = true);
     try {
       final raw = await _saf.invokeListMethod<dynamic>('listAlbums');
+      await _pullNativeLogs();
       if (!mounted) return;
       final albums = (raw ?? [])
           .map((e) => Map<String, dynamic>.from(e as Map))
@@ -2907,9 +3098,14 @@ class _HomePageState extends State<HomePage> {
       );
       if (picked == null || picked.isEmpty) return;
       _selectedAlbumIds = picked;
-      _selectedAlbumNames = albums
+      final pickedAlbums = albums
           .where((a) => picked.contains(a['id']?.toString()))
+          .toList();
+      _selectedAlbumNames = pickedAlbums
           .map((a) => a['name']?.toString() ?? '')
+          .toList();
+      _selectedAlbumPaths = pickedAlbums
+          .map((a) => a['relativePath']?.toString() ?? '')
           .toList();
       // 앨범을 직접 골랐으면 이전 기간 필터(지난 7일 등 저장된 값)가
       // 앨범 사진을 통째로 제외하지 않게 전체 기간으로 되돌린다.
@@ -2932,6 +3128,7 @@ class _HomePageState extends State<HomePage> {
     final raw = await _saf.invokeListMethod<dynamic>('listAlbumPhotos', {
       'albumIds': albumIds,
     });
+    await _pullNativeLogs();
     final list = (raw ?? [])
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
@@ -3273,7 +3470,7 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  void _showPaywall({String? note}) {
+  void _showPaywall({String? note, VoidCallback? onPartialOrganize}) {
     showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -3341,6 +3538,19 @@ class _HomePageState extends State<HomePage> {
                         : _s.buyLifetime,
                   ),
                 ),
+              if (onPartialOrganize != null) ...[
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    onPartialOrganize();
+                  },
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(50),
+                  ),
+                  child: Text(_s.organizeWithinFreeQuota),
+                ),
+              ],
               TextButton(
                 onPressed: () {
                   Navigator.pop(ctx);
@@ -3450,7 +3660,20 @@ class _HomePageState extends State<HomePage> {
     // 키는 이름+촬영시각+크기 기본 키와 옛 URI 키를 함께 대조한다.
     final seenGroups = <String>{};
     var newUniqueCount = 0;
+    // 여행(목적지 폴더) 단위 묶음: 부분 정리(N-3)에서 여행을
+    // 중간에서 자르지 않고 앞에서부터 채우기 위해 함께 센다.
+    final tripPhotos = <String, List<PhotoItem>>{};
+    final tripNew = <String, int>{};
+    final tripEarliest = <String, DateTime>{};
     for (final p in targets) {
+      final folder = _destSegments(p).join('/');
+      tripPhotos.putIfAbsent(folder, () => []).add(p);
+      final taken = p.takenAt;
+      if (taken != null &&
+          (tripEarliest[folder] == null ||
+              taken.isBefore(tripEarliest[folder]!))) {
+        tripEarliest[folder] = taken;
+      }
       final group = organizedKeysFor(
         uri: p.uri,
         name: p.name,
@@ -3459,7 +3682,10 @@ class _HomePageState extends State<HomePage> {
       ).map(shortOrganizedKey).toList();
       final signature = group.first;
       if (!seenGroups.add(signature)) continue;
-      if (!group.any(_organizedKeys.contains)) newUniqueCount++;
+      if (!group.any(_organizedKeys.contains)) {
+        newUniqueCount++;
+        tripNew[folder] = (tripNew[folder] ?? 0) + 1;
+      }
     }
     final gate = decideOrganizeGate(
       lifetimeOwned: _lifetimeOwned,
@@ -3468,13 +3694,54 @@ class _HomePageState extends State<HomePage> {
     );
     if (gate == OrganizeGate.blockedPaywall) {
       final remaining = freeRemainingCount(_organizedCount);
+      // 여행 단위 부분 정리: 앞에서(오래된 여행부터) 채우고,
+      // 남은 장수+500을 넘는 여행부터는 다음으로 미룬다.
+      final folders = tripPhotos.keys.toList()
+        ..sort((a, b) {
+          final ea = tripEarliest[a];
+          final eb = tripEarliest[b];
+          if (ea != null && eb != null) {
+            final c = ea.compareTo(eb);
+            if (c != 0) return c;
+          } else if (ea != null) {
+            return -1;
+          } else if (eb != null) {
+            return 1;
+          }
+          return a.compareTo(b);
+        });
+      final plan = planTripQuota(
+        tripNewCounts: [for (final f in folders) tripNew[f] ?? 0],
+        remaining: remaining,
+      );
+      final included = <PhotoItem>[
+        for (var i = 0; i < plan.includedTrips; i++) ...tripPhotos[folders[i]]!,
+      ];
+      final deferredPhotos = targets.length - included.length;
       _showPaywall(
         note: remaining > 0
             ? _s.freeCapNote(remaining, newUniqueCount)
             : null,
+        onPartialOrganize: plan.includedTrips > 0
+            ? () => _confirmOrganize(
+                included,
+                deferredTrips: plan.deferredTrips,
+                deferredPhotos: deferredPhotos,
+              )
+            : null,
       );
       return;
     }
+    await _confirmOrganize(targets);
+  }
+
+  /// 정리 전 미리보기 + 확정. 부분 정리(N-3)에서는 포함된 여행만
+  /// [targets]로 받고, 미뤄진 여행 수를 미리보기·결과에 안내한다.
+  Future<void> _confirmOrganize(
+    List<PhotoItem> targets, {
+    int deferredTrips = 0,
+    int deferredPhotos = 0,
+  }) async {
     // 정리 전 미리보기 + 확정
     final confirmed = await showModalBottomSheet<bool>(
       context: context,
@@ -3499,6 +3766,17 @@ class _HomePageState extends State<HomePage> {
                   _countLabel(targets),
                   style: TextStyle(color: kMuted, fontSize: 13),
                 ),
+                if (deferredTrips > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      _s.partialTripsPreviewNote(
+                        deferredTrips,
+                        deferredPhotos,
+                      ),
+                      style: TextStyle(color: kCoral, fontSize: 12.5),
+                    ),
+                  ),
                 if (_excludedItems().isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
@@ -3535,7 +3813,7 @@ class _HomePageState extends State<HomePage> {
                   },
                 ),
                 const SizedBox(height: 10),
-                _folderTreePreview(),
+                _folderTreePreview(targets),
                 const SizedBox(height: 14),
                 SegmentedButton<OrganizeMode>(
                   segments: [
@@ -3556,9 +3834,15 @@ class _HomePageState extends State<HomePage> {
                   },
                 ),
                 if (_mode == OrganizeMode.move &&
-                    _selectedAlbumNames.any(
-                      (n) => n.toLowerCase().contains('pinpiece'),
-                    )) ...[
+                    [
+                      for (var i = 0; i < _selectedAlbumNames.length; i++)
+                        isOrganizedAlbum(
+                          name: _selectedAlbumNames[i],
+                          relativePath: i < _selectedAlbumPaths.length
+                              ? _selectedAlbumPaths[i]
+                              : '',
+                        ),
+                    ].any((v) => v)) ...[
                   const SizedBox(height: 8),
                   Text(
                     _s.pinPieceAlbumMoveNote,
@@ -3625,7 +3909,11 @@ class _HomePageState extends State<HomePage> {
       ),
     );
     if (confirmed != true) return;
-    await _runOrganize(targets);
+    await _runOrganize(
+      targets,
+      deferredTrips: deferredTrips,
+      deferredPhotos: deferredPhotos,
+    );
   }
 
   /// 원본 일괄 삭제 호출. (삭제된 uri 집합, 동의 거부 여부)
@@ -3649,7 +3937,15 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<void> _runOrganize(List<PhotoItem> targets) async {
+  Future<void> _runOrganize(
+    List<PhotoItem> targets, {
+    int deferredTrips = 0,
+    int deferredPhotos = 0,
+  }) async {
+    // 배치 시작 시 목적지 폴더 목록 캐시를 비운다 (배치 안에서만 재사용).
+    try {
+      await _saf.invokeMethod<bool>('clearFolderCache');
+    } catch (_) {}
     setState(() {
       _busy = true;
       _organizing = true;
@@ -3895,40 +4191,39 @@ class _HomePageState extends State<HomePage> {
             'treeUri': _destTreeUri,
             'segments': segments,
           });
-          await _saf.invokeMethod<int>('deleteCoverInDir', {
-            'destDirUri': destDir,
-          });
-          final res = await _saf.invokeMapMethod<String, dynamic>('copyTo', {
-            'src': src,
-            'destDirUri': destDir,
-            'name': '_표지$ext',
-          });
+          // 임시 이름으로 검증 복사 후 기존 표지 삭제·이름 변경 (N-6).
+          // 복사가 실패하면 기존 표지가 그대로 남는다.
+          final res = await _saf.invokeMapMethod<String, dynamic>(
+            'replaceCoverInDir',
+            {'src': src, 'destDirUri': destDir, 'name': '_표지$ext'},
+          );
           if (res == null || res['sha256'] == null) {
             _log('표지 저장 실패 ${p.name}: 검증 결과를 받지 못함');
+          } else if (res['renamed'] != true) {
+            _log('표지 이름 변경 실패 ${p.name}: ${res['name']}로 남음');
           }
         } else {
           final rel = 'Pictures/PinPiece/${segments.join('/')}';
-          await _saf.invokeMethod<int>('deleteCoverInMediaStore', {
-            'relativePath': rel,
-          });
           final res = await _saf.invokeMapMethod<String, dynamic>(
-            'copyToMediaStore',
+            'replaceCoverInMediaStore',
             {
               'src': src,
               'relativePath': rel,
               'name': '_표지$ext',
-              'isVideo': false,
               'takenMs': p.takenAt?.millisecondsSinceEpoch ?? 0,
             },
           );
           if (res == null || res['sha256'] == null) {
             _log('표지 저장 실패 ${p.name}: 검증 결과를 받지 못함');
+          } else if (res['renamed'] != true) {
+            _log('표지 이름 변경 실패 ${p.name}: ${res['name']}로 남음');
           }
         }
       } catch (e) {
         _log('표지 저장 실패 ${p.name}: $e');
       }
     }
+    await _pullNativeLogs();
     // 무료 장수는 처음 정리되는 사진만 센다 (재실행·중복 건너뜀은 차감 없음).
     // 이름+촬영시각+크기 키와 원본/목적지 URI 키를 함께 저장해, 이동 후
     // URI가 바뀌어도 같은 사진으로 알아본다.
@@ -3947,6 +4242,17 @@ class _HomePageState extends State<HomePage> {
     _organizedKeys
       ..clear()
       ..addAll(counted.keys);
+    // Block Store용 기본 키만 따로 모은다 (URI 키는 로컬에만, N-8).
+    for (final p in [...batch.done, ...batch.skipped]) {
+      final identity = blockStoreIdentityKey(
+        name: p.name,
+        takenAt: p.takenAt,
+        size: p.sizeBytes,
+      );
+      if (identity != null) {
+        _organizedIdentityKeys.add(shortOrganizedKey(identity));
+      }
+    }
     _organizedCount += counted.newlyCounted;
     _saveSettings();
     // 재설치 후에도 무료 카운터가 이어지도록 Block Store에도 저장.
@@ -4003,6 +4309,7 @@ class _HomePageState extends State<HomePage> {
                 Text(
                   '$cancelNote${_s.doneBody(done, failed)}\n\n$destDesc\n$_examplePath'
                   '${skippedAlready > 0 ? '\n\n${_s.alreadyOrganizedNote(skippedAlready)}' : ''}'
+                  '${deferredTrips > 0 ? '\n\n${_s.deferredTripsNote(deferredTrips, deferredPhotos)}' : ''}'
                   '${sameFileKept > 0 ? '\n\n${_s.sameFileKeptNote(sameFileKept)}' : ''}'
                   '${storageFull ? '\n\n${_s.storageFullNote}' : ''}'
                   '${deleteOutcome == DeleteConsentOutcome.refused
@@ -4107,6 +4414,8 @@ class _HomePageState extends State<HomePage> {
       setState(() {
         photo.place = chosen;
         photo.inferredPlace = false;
+        photo.borderNeedsReview = false;
+        photo.borderOtherPlace = null;
         photo.recommended = null;
         photo.inferenceConfidence = null;
         photo.recommendReason = null;
@@ -4119,9 +4428,9 @@ class _HomePageState extends State<HomePage> {
   }
 
   // ---------- 미리보기 ----------
-  Widget _folderTreePreview() {
+  Widget _folderTreePreview([List<PhotoItem>? photos]) {
     final counts = <String, int>{};
-    for (final p in _targets) {
+    for (final p in photos ?? _targets) {
       final key = _destSegments(p).join('/');
       counts[key] = (counts[key] ?? 0) + 1;
     }
@@ -5121,7 +5430,7 @@ class _HomePageState extends State<HomePage> {
                       Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          'PinPiece 0.5.19\n'
+                          'PinPiece 0.5.20\n'
                           'organized=$_organizedCount lifetime=$_lifetimeOwned '
                           'phase=${_entitlementPhase.name} '
                           'price=${_lifetimePrice ?? '-'} '
@@ -7806,6 +8115,18 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
                             : '${a['count']}',
                         style: TextStyle(color: kMuted, fontSize: 12),
                       ),
+                      if (isOrganizedAlbum(
+                        name: a['name']?.toString() ?? '',
+                        relativePath: a['relativePath']?.toString() ?? '',
+                      ))
+                        Text(
+                          s.organizedAlbum,
+                          style: TextStyle(
+                            color: kCoral,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                     ],
                   ),
                 );
@@ -7996,6 +8317,13 @@ class _PlacePickerSheetState extends State<_PlacePickerSheet> {
                   : s.noLocation,
               style: TextStyle(color: kMuted),
             ),
+            if (photo.borderNeedsReview) ...[
+              const SizedBox(height: 6),
+              Text(
+                '${s.needsReview}: ${s.borderReviewNote(photo.borderOtherPlace ?? '')}',
+                style: TextStyle(color: kCoral, fontSize: 13),
+              ),
+            ],
             if (photo.recommended != null) ...[
               const SizedBox(height: 12),
               FilledButton.icon(
@@ -8070,7 +8398,7 @@ class _PhotoTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = photo.place != null
-        ? '${photo.inferredPlace ? '${photo.inferenceConfidence == InferenceConfidence.low ? strings.inferredLow : strings.inferred} · ' : ''}${flagEmoji(photo.place!.country)} ${cityNameIn(photo.place!.city, folderLangCode)}'
+        ? '${photo.borderNeedsReview ? '${strings.needsReview} · ' : photo.inferredPlace ? '${photo.inferenceConfidence == InferenceConfidence.low ? strings.inferredLow : strings.inferred} · ' : ''}${flagEmoji(photo.place!.country)} ${cityNameIn(photo.place!.city, folderLangCode)}'
         : photo.recommended != null
         ? '${strings.recommended}: ${cityNameIn(photo.recommended!.city, folderLangCode)}'
         : strings.noLocation;
@@ -8093,16 +8421,19 @@ class _PhotoTile extends StatelessWidget {
                   child: Icon(Icons.star, size: 16, color: Colors.white),
                 ),
               ),
-            if (photo.inferredPlace ||
+            if (photo.borderNeedsReview ||
+                photo.inferredPlace ||
                 (photo.recommended != null && photo.place == null))
-              const Positioned(
+              Positioned(
                 top: 8,
                 right: 8,
                 child: CircleAvatar(
                   radius: 14,
                   backgroundColor: kCoral,
                   child: Icon(
-                    Icons.auto_awesome,
+                    photo.borderNeedsReview
+                        ? Icons.help_outline
+                        : Icons.auto_awesome,
                     size: 16,
                     color: Colors.white,
                   ),

@@ -62,6 +62,41 @@ OrganizeGate decideOrganizeGate({
   return OrganizeGate.allowed;
 }
 
+/// 여행(폴더) 단위 부분 정리 계획 (N-3).
+///
+/// 무료 한도를 넘는 대량 실행에서, 여행을 중간에서 자르지 않고
+/// 앞에서부터 채운다: 누적 새로 셀 장수가 남은 장수 +
+/// [kFreeOverLimitAllowance]를 넘지 않는 여행까지 포함하고, 넘는
+/// 여행부터는 전부 다음으로 미룬다 (순서 유지). 남은 장수가 0이면
+/// 포함되는 여행이 없다 (초과 허용분만으로 반복 정리 방지).
+({int includedTrips, int includedNew, int deferredTrips, int deferredNew})
+planTripQuota({
+  required List<int> tripNewCounts,
+  required int remaining,
+  int allowance = kFreeOverLimitAllowance,
+}) {
+  var includedTrips = 0;
+  var includedNew = 0;
+  if (remaining > 0) {
+    final cap = remaining + allowance;
+    for (final n in tripNewCounts) {
+      if (includedNew + n > cap) break;
+      includedNew += n;
+      includedTrips++;
+    }
+  }
+  var deferredNew = 0;
+  for (var i = includedTrips; i < tripNewCounts.length; i++) {
+    deferredNew += tripNewCounts[i];
+  }
+  return (
+    includedTrips: includedTrips,
+    includedNew: includedNew,
+    deferredTrips: tripNewCounts.length - includedTrips,
+    deferredNew: deferredNew,
+  );
+}
+
 /// 남은 무료 장수 (음수면 0).
 int freeRemainingCount(int organizedCount, {int freeLimit = kFreeLimit}) {
   final r = freeLimit - organizedCount;
@@ -173,6 +208,35 @@ class FreeCounterSnapshot {
     return FreeCounterSnapshot(c, union);
   }
 }
+
+/// 시작 시 로컬 카운터와 Block Store 값을 병합한다 (N-8 마이그레이션).
+///
+/// Block Store에는 기본 키(이름+촬영시각+크기 해시)만 저장하고,
+/// URI 키는 로컬 설정에만 둔다. 0.5.19 이하 저장분에는 URI 키 해시가
+/// 섞여 있을 수 있는데, 해시만으로는 종류를 구분할 수 없다. 그래서
+/// - 업그레이드(로컬 키 있음): 원격 키는 로컬 대조용으로만 합치고,
+///   기본 키 집합([localIdentityKeys])에는 넣지 않는다. 다음 저장 때
+///   Block Store에서 URI 키가 빠지며, 카운트는 그대로 유지돼 무료
+///   한도 판정은 바뀌지 않는다.
+/// - 재설치(로컬 키 없음): 원격 키를 기본 키로 이어받는다.
+({int count, Set<String> keys, Set<String> identityKeys}) mergeCounterOnLoad({
+  required int localCount,
+  required Set<String> localKeys,
+  required Set<String> localIdentityKeys,
+  required FreeCounterSnapshot remote,
+}) {
+  final merged = FreeCounterSnapshot(localCount, localKeys).merge(remote);
+  final identity = localKeys.isEmpty
+      ? {...localIdentityKeys, ...remote.keys}
+      : {...localIdentityKeys};
+  return (count: merged.count, keys: merged.keys, identityKeys: identity);
+}
+
+/// Block Store에 저장할 스냅샷: 카운트 + 기본 키만 (URI 키 제외).
+FreeCounterSnapshot blockStoreSnapshot({
+  required int count,
+  required Set<String> identityKeys,
+}) => FreeCounterSnapshot(count, {...identityKeys});
 
 /// Block Store 항목 키 접두사.
 const kBlockStoreCountKey = 'pinpiece_free_count';

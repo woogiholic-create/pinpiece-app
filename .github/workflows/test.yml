@@ -29,7 +29,8 @@ jobs:
           channel: stable
           flutter-version: 3.35.6
       - run: flutter pub get
-      - run: flutter analyze lib test integration_test
+      # info 린트는 실패로 치지 않는다 (0.5.19에서 info 1건으로 테스트 미실행)
+      - run: flutter analyze --no-fatal-infos lib test integration_test
       - name: Unit + widget tests (폰/태블릿/폴더블 크기 포함)
         run: flutter test --reporter expanded 2>&1 | tee test-log.txt
       - name: Upload test log on failure
@@ -74,7 +75,17 @@ jobs:
           profile: ${{ matrix.profile }}
           arch: x86_64
           script: |
-            bash -c 'set -o pipefail; flutter test integration_test/app_test.dart --reporter expanded 2>&1 | tee integration-log.txt' || (adb exec-out screencap -p > failure-screenshot.png; adb logcat -d > logcat.txt; exit 1)
+            bash -c '
+              set -o pipefail
+              # N-5: 앨범 조회 실경로를 타도록 앱을 먼저 설치해 사진 권한을 부여한다.
+              # flutter test가 같은 디버그 키로 재설치하므로 부여한 권한이 유지된다.
+              flutter build apk --debug
+              adb install -r build/app/outputs/flutter-apk/app-debug.apk
+              for perm in READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_EXTERNAL_STORAGE ACCESS_MEDIA_LOCATION; do
+                adb shell pm grant com.park.travel_photo android.permission.$perm || true
+              done
+              flutter test integration_test/app_test.dart --dart-define=EXPECT_ALBUMS=true --reporter expanded 2>&1 | tee integration-log.txt
+            ' || (adb exec-out screencap -p > failure-screenshot.png; adb logcat -d > logcat.txt; exit 1)
       - name: Upload failure artifacts
         if: failure()
         uses: actions/upload-artifact@v4

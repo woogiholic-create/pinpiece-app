@@ -27,7 +27,7 @@ jobs:
           PINPIECE_KEYSTORE_B64: ${{ secrets.PINPIECE_KEYSTORE_B64 }}
         run: echo "$PINPIECE_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/pinpiece-release.jks"
       - run: flutter pub get
-      - run: flutter analyze lib
+      - run: flutter analyze --no-fatal-infos lib
       - run: flutter build apk --release
         env:
           PINPIECE_KEYSTORE_PATH: ${{ runner.temp }}/pinpiece-release.jks

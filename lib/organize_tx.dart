@@ -206,6 +206,19 @@ String organizedIdentityKey({
   return 'file:$name|${takenAt?.millisecondsSinceEpoch ?? 0}|$size';
 }
 
+/// Block Store에 저장할 기본 키 (이름+촬영시각+크기). 촬영시각이나
+/// 크기를 몰라 URI 폴백이 되는 사진은 null — URI 키는 로컬 설정에만
+/// 저장하고 Block Store에는 넣지 않는다 (N-8). URI는 재설치 후
+/// 의미가 없어 Block Store 용량만 차지한다.
+String? blockStoreIdentityKey({
+  required String name,
+  DateTime? takenAt,
+  int size = 0,
+}) {
+  if (takenAt == null || size <= 0) return null;
+  return 'file:$name|${takenAt.millisecondsSinceEpoch}|$size';
+}
+
 /// 0.5.18 이하에서 저장된 URI 기반 키 (마이그레이션 대조용).
 /// 옛 키는 해시로 저장돼 되돌릴 수 없으므로, 대조할 때 옛 키도 함께
 /// 만들어 "둘 중 하나라도 아는 키면 이미 센 사진"으로 판정한다.

@@ -219,6 +219,63 @@ class AppStrings {
     'en': 'Photos from this country count as domestic and are skipped by default.',
     'ja': 'この国の写真は国内として基本的に除きます。',
   });
+  String get homeCountryConfirmTitle => _t({
+    'ko': '거주 국가를 확인해 주세요',
+    'en': 'Confirm your home country',
+    'ja': '居住国を確認してください',
+  });
+  String homeCountryConfirmBody(String country) => _t({
+    'ko':
+        '기기 지역을 보고 거주 국가를 $country(으)로 잡았어요. '
+        '이 나라 사진은 국내로 보고 기본 제외해요. 다르면 바꿔 주세요. '
+        '나중에 설정에서도 바꿀 수 있어요.',
+    'en':
+        'Based on your device region, your home country is set to $country. '
+        'Photos from there count as domestic and are skipped by default. '
+        'Change it if that is wrong; you can also change it later in Settings.',
+    'ja':
+        '端末の地域から居住国を$countryに設定しました。'
+        'この国の写真は国内として基本的に除きます。違う場合は変更してください。'
+        'あとで設定からも変更できます。',
+  });
+  String get organizedAlbum => _t({
+    'ko': '정리된 앨범',
+    'en': 'Organized album',
+    'ja': '整理済みアルバム',
+  });
+  String get needsReview => _t({
+    'ko': '확인이 필요한 사진',
+    'en': 'Needs review',
+    'ja': '確認が必要な写真',
+  });
+  String borderReviewNote(String other) => _t({
+    'ko': '국경 근처라 $other 쪽일 수도 있어요. 사진을 눌러 확인할 수 있어요.',
+    'en': 'Near a border — it might be $other instead. Tap the photo to check.',
+    'ja': '国境付近のため$other側の可能性もあります。写真をタップして確認できます。',
+  });
+  String get organizeWithinFreeQuota => _t({
+    'ko': '남은 장수로 정리할 수 있는 여행만 정리',
+    'en': 'Organize only the trips that fit my free photos',
+    'ja': '無料残りで整理できる旅行だけ整理',
+  });
+  String deferredTripsNote(int trips, int photos) => _t({
+    'ko':
+        '무료 한도를 넘어 여행 $trips개($photos장)는 다음으로 미뤘어요. '
+        '평생 이용권을 쓰면 한 번에 정리할 수 있어요.',
+    'en':
+        '$trips trip(s) ($photos photos) over the free limit were left for '
+        'next time. The lifetime pass organizes everything at once.',
+    'ja':
+        '無料上限を超えた旅行$trips件（$photos枚）は次回に回しました。'
+        '生涯パスなら一度に整理できます。',
+  });
+  String partialTripsPreviewNote(int trips, int photos) => _t({
+    'ko': '무료 한도 안에서 앞 여행만 정리하고, 나머지 여행 $trips개($photos장)는 다음으로 미뤄요.',
+    'en':
+        'Only the earlier trips that fit the free limit will be organized; '
+        '$trips trip(s) ($photos photos) are left for next time.',
+    'ja': '無料上限に収まる前の旅行だけ整理し、残り$trips件（$photos枚）は次回に回します。',
+  });
   String get includeDomesticHint => _t({
     'ko': '끄면 국내 사진은 빼고 정리해요. 직접 고른 사진은 항상 정리해요.',
     'en': 'Off skips home photos. Hand-picked photos are always included.',
