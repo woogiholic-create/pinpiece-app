@@ -1,4 +1,4 @@
-package app.pinpiece
+package app.travel.pinpiece
 
 import android.Manifest
 import android.app.Activity

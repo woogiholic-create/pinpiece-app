@@ -6,7 +6,7 @@ import 'package:travel_photo/main.dart';
 
 String readMain() => File('lib/main.dart').readAsStringSync();
 String readKt() => File(
-  'android/app/src/main/kotlin/app/pinpiece/MainActivity.kt',
+  'android/app/src/main/kotlin/app/travel/pinpiece/MainActivity.kt',
 ).readAsStringSync();
 
 void main() {

@@ -6,7 +6,7 @@ set -o pipefail
 flutter build apk --debug || exit 1
 adb install -r build/app/outputs/flutter-apk/app-debug.apk || exit 1
 for perm in READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_EXTERNAL_STORAGE ACCESS_MEDIA_LOCATION; do
-  adb shell pm grant app.pinpiece "android.permission.$perm" || true
+  adb shell pm grant app.travel.pinpiece "android.permission.$perm" || true
 done
 flutter test integration_test/app_test.dart \
   --dart-define=EXPECT_ALBUMS=true --reporter expanded 2>&1 | tee integration-log.txt
