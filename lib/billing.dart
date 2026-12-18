@@ -62,38 +62,49 @@ OrganizeGate decideOrganizeGate({
   return OrganizeGate.allowed;
 }
 
-/// 여행(폴더) 단위 부분 정리 계획 (N-3).
+/// 여행(폴더) 단위 부분 정리 계획 (N-3, R-4).
 ///
 /// 무료 한도를 넘는 대량 실행에서, 여행을 중간에서 자르지 않고
-/// 앞에서부터 채운다: 누적 새로 셀 장수가 남은 장수 +
-/// [kFreeOverLimitAllowance]를 넘지 않는 여행까지 포함하고, 넘는
-/// 여행부터는 전부 다음으로 미룬다 (순서 유지). 남은 장수가 0이면
-/// 포함되는 여행이 없다 (초과 허용분만으로 반복 정리 방지).
-({int includedTrips, int includedNew, int deferredTrips, int deferredNew})
+/// 오래된 여행부터 채운다: 누적 새로 셀 장수가 남은 장수 +
+/// [kFreeOverLimitAllowance]를 넘지 않는 여행을 포함하되, 한도를
+/// 넘는 큰 여행은 건너뛰고 뒤의 작은 여행을 계속 포함한다 (큰 여행
+/// 하나가 뒤 여행까지 막지 않게). 새로 차감될 장수가 0인 여행
+/// (이미 정리됨)은 남은 장수와 무관하게 항상 포함한다. 남은 장수가
+/// 0이면 새로 셀 여행은 포함하지 않는다 (초과 허용분만으로 반복
+/// 정리 방지).
+({
+  int includedTrips,
+  int includedNew,
+  int deferredTrips,
+  int deferredNew,
+  List<int> includedIndexes,
+})
 planTripQuota({
   required List<int> tripNewCounts,
   required int remaining,
   int allowance = kFreeOverLimitAllowance,
 }) {
-  var includedTrips = 0;
+  final includedIndexes = <int>[];
   var includedNew = 0;
-  if (remaining > 0) {
-    final cap = remaining + allowance;
-    for (final n in tripNewCounts) {
-      if (includedNew + n > cap) break;
+  var deferredTrips = 0;
+  var deferredNew = 0;
+  final cap = remaining + allowance;
+  for (var i = 0; i < tripNewCounts.length; i++) {
+    final n = tripNewCounts[i];
+    if (n <= 0 || (remaining > 0 && includedNew + n <= cap)) {
+      includedIndexes.add(i);
       includedNew += n;
-      includedTrips++;
+    } else {
+      deferredTrips++;
+      deferredNew += n;
     }
   }
-  var deferredNew = 0;
-  for (var i = includedTrips; i < tripNewCounts.length; i++) {
-    deferredNew += tripNewCounts[i];
-  }
   return (
-    includedTrips: includedTrips,
+    includedTrips: includedIndexes.length,
     includedNew: includedNew,
-    deferredTrips: tripNewCounts.length - includedTrips,
+    deferredTrips: deferredTrips,
     deferredNew: deferredNew,
+    includedIndexes: includedIndexes,
   );
 }
 
@@ -199,12 +210,16 @@ class FreeCounterSnapshot {
 
   static const empty = FreeCounterSnapshot(0, {});
 
-  /// 두 스냅샷 병합: 키는 합집합, 카운트는 큰 쪽과 합집합 크기 중 큰 값.
-  /// (옛 버전이 키 없이 카운트만 올린 경우에도 카운트가 줄지 않게.)
+  /// 두 스냅샷 병합: 키는 합집합, 카운트는 큰 쪽 값만 쓴다.
+  ///
+  /// 카운트를 키 개수로 끌어올리면 안 된다 (R-1): 사진 1장에 기본 키+
+  /// 원본 URI 키+목적지 URI 키로 키가 2~3개 저장되므로, 키 개수를
+  /// 카운트로 쓰면 앱을 다시 켤 때마다 정리 장수가 2~3배로 부풀어
+  /// 무료 2,000장이 실제로는 700~1,000장에서 막힌다. 재설치 복원도
+  /// Block Store에 함께 저장된 카운트 값을 그대로 믿는다.
   FreeCounterSnapshot merge(FreeCounterSnapshot other) {
     final union = {...keys, ...other.keys};
-    var c = count > other.count ? count : other.count;
-    if (union.length > c) c = union.length;
+    final c = count > other.count ? count : other.count;
     return FreeCounterSnapshot(c, union);
   }
 }

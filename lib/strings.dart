@@ -209,14 +209,12 @@ class AppStrings {
   String get uiLang => _t({'ko': '앱 언어', 'en': 'App language'});
   String get includeDomestic =>
       _t({'ko': '국내 사진도 정리하기', 'en': 'Include home-country photos'});
-  String get homeCountry => _t({
-    'ko': '거주 국가 (국내 기준)',
-    'en': 'Home country',
-    'ja': '居住国（国内の基準）',
-  });
+  String get homeCountry =>
+      _t({'ko': '거주 국가 (국내 기준)', 'en': 'Home country', 'ja': '居住国（国内の基準）'});
   String get homeCountryHint => _t({
     'ko': '이 나라 사진은 국내로 보고 기본 제외해요.',
-    'en': 'Photos from this country count as domestic and are skipped by default.',
+    'en':
+        'Photos from this country count as domestic and are skipped by default.',
     'ja': 'この国の写真は国内として基本的に除きます。',
   });
   String get homeCountryConfirmTitle => _t({
@@ -238,43 +236,72 @@ class AppStrings {
         'この国の写真は国内として基本的に除きます。違う場合は変更してください。'
         'あとで設定からも変更できます。',
   });
-  String get organizedAlbum => _t({
-    'ko': '정리된 앨범',
-    'en': 'Organized album',
-    'ja': '整理済みアルバム',
+  // 0.5.19가 기기 언어로 저장했을 수 있는 거주 국가 1회 재확인 (R-8).
+  String homeCountryReconfirmBody(String country) => _t({
+    'ko':
+        '거주 국가가 $country(으)로 저장돼 있어요. '
+        '이 나라 사진은 국내로 보고 기본 제외해요. 맞는지 한 번만 확인해 주세요. '
+        '나중에 설정에서도 바꿀 수 있어요.',
+    'en':
+        'Your home country is saved as $country. '
+        'Photos from there count as domestic and are skipped by default. '
+        'Please confirm once; you can also change it later in Settings.',
+    'ja':
+        '居住国が$countryとして保存されています。'
+        'この国の写真は国内として基本的に除きます。一度だけ確認してください。'
+        'あとで設定からも変更できます。',
   });
-  String get needsReview => _t({
-    'ko': '확인이 필요한 사진',
-    'en': 'Needs review',
-    'ja': '確認が必要な写真',
-  });
+  String get organizedAlbum =>
+      _t({'ko': '정리된 앨범', 'en': 'Organized album', 'ja': '整理済みアルバム'});
+  String get needsReview =>
+      _t({'ko': '확인이 필요한 사진', 'en': 'Needs review', 'ja': '確認が必要な写真'});
   String borderReviewNote(String other) => _t({
     'ko': '국경 근처라 $other 쪽일 수도 있어요. 사진을 눌러 확인할 수 있어요.',
     'en': 'Near a border — it might be $other instead. Tap the photo to check.',
     'ja': '国境付近のため$other側の可能性もあります。写真をタップして確認できます。',
+  });
+  String farCityNote(int km) => _t({
+    'ko':
+        '가장 가까운 도시에서 약 ${km}km 떨어져 있어 분류가 정확하지 않을 수 있어요. '
+        '사진을 눌러 확인할 수 있어요.',
+    'en':
+        'About ${km}km from the nearest city, so the sorting may be off. '
+        'Tap the photo to check.',
+    'ja': '最も近い都市から約${km}km離れているため、分類が正確でない場合があります。写真をタップして確認できます。',
   });
   String get organizeWithinFreeQuota => _t({
     'ko': '남은 장수로 정리할 수 있는 여행만 정리',
     'en': 'Organize only the trips that fit my free photos',
     'ja': '無料残りで整理できる旅行だけ整理',
   });
+  // 부분 정리 뒤 남은 여행 안내 (R-3): "다음으로 미뤘어요"는 다음에
+  // 무료로 정리할 수 있다는 뜻으로 읽혀, 평생 이용권이 필요하다고
+  // 분명히 말한다. photos는 새로 차감될 장수 합이다.
   String deferredTripsNote(int trips, int photos) => _t({
-    'ko':
-        '무료 한도를 넘어 여행 $trips개($photos장)는 다음으로 미뤘어요. '
-        '평생 이용권을 쓰면 한 번에 정리할 수 있어요.',
+    'ko': '남은 여행 $trips개($photos장)는 평생 이용권으로 정리할 수 있어요.',
     'en':
-        '$trips trip(s) ($photos photos) over the free limit were left for '
-        'next time. The lifetime pass organizes everything at once.',
-    'ja':
-        '無料上限を超えた旅行$trips件（$photos枚）は次回に回しました。'
-        '生涯パスなら一度に整理できます。',
+        'The remaining $trips trip(s) ($photos photos) can be organized '
+        'with the lifetime pass.',
+    'ja': '残りの旅行$trips件（$photos枚）は生涯パスで整理できます。',
   });
   String partialTripsPreviewNote(int trips, int photos) => _t({
-    'ko': '무료 한도 안에서 앞 여행만 정리하고, 나머지 여행 $trips개($photos장)는 다음으로 미뤄요.',
+    'ko':
+        '무료 한도 안에서 정리할 수 있는 여행만 정리해요. '
+        '남은 여행 $trips개($photos장)는 평생 이용권으로 정리할 수 있어요.',
     'en':
-        'Only the earlier trips that fit the free limit will be organized; '
-        '$trips trip(s) ($photos photos) are left for next time.',
-    'ja': '無料上限に収まる前の旅行だけ整理し、残り$trips件（$photos枚）は次回に回します。',
+        'Only the trips that fit the free limit will be organized. '
+        'The remaining $trips trip(s) ($photos photos) can be organized '
+        'with the lifetime pass.',
+    'ja':
+        '無料上限に収まる旅行だけ整理します。'
+        '残りの旅行$trips件（$photos枚）は生涯パスで整理できます。',
+  });
+  String coverReplaceFailedNote(int n) => _t({
+    'ko': '표지 $n개를 바꾸지 못했어요. 갤러리에 이전 표지가 남아 있을 수 있어요.',
+    'en':
+        'Could not replace $n cover photo(s). The old cover may still be '
+        'in your gallery.',
+    'ja': '表紙$n枚を変更できませんでした。ギャラリーに前の表紙が残っている場合があります。',
   });
   String get includeDomesticHint => _t({
     'ko': '끄면 국내 사진은 빼고 정리해요. 직접 고른 사진은 항상 정리해요.',
@@ -451,11 +478,8 @@ class AppStrings {
         'あれば、写真を追加するか設定で写真アクセスをすべて許可に'
         '変えてください。',
   });
-  String get selectMorePhotos => _t({
-    'ko': '사진 더 고르기',
-    'en': 'Select more photos',
-    'ja': '写真を追加する',
-  });
+  String get selectMorePhotos =>
+      _t({'ko': '사진 더 고르기', 'en': 'Select more photos', 'ja': '写真を追加する'});
   String freeCapNote(int remaining, int newCount) => _t({
     'ko':
         '남은 무료 $remaining장으로는 이번 정리 $newCount장을 한 번에 '

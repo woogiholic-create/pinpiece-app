@@ -71,11 +71,14 @@ void main() {
       expect(plan.deferredTrips, 0);
     });
 
-    test('첫 여행부터 상한을 넘으면 하나도 포함하지 않음 (여행을 자르지 않음)', () {
+    test('첫 여행이 상한을 넘으면 건너뛰고 뒤의 작은 여행을 포함 (R-4)', () {
+      // 0.5.20까지는 첫 초과 여행에서 멈춰 뒤 여행까지 막혔다.
       final plan = planTripQuota(tripNewCounts: [2200, 100], remaining: 1600);
-      expect(plan.includedTrips, 0);
-      expect(plan.deferredTrips, 2);
-      expect(plan.deferredNew, 2300);
+      expect(plan.includedTrips, 1);
+      expect(plan.includedIndexes, [1]);
+      expect(plan.includedNew, 100);
+      expect(plan.deferredTrips, 1);
+      expect(plan.deferredNew, 2200);
     });
 
     test('남은 장수 0이면 초과 허용분만으로 정리하지 않음', () {
@@ -85,7 +88,10 @@ void main() {
     });
 
     test('이미 정리된 여행(새로 셀 장수 0)은 앞에서 포함', () {
-      final plan = planTripQuota(tripNewCounts: [0, 2000, 900], remaining: 1600);
+      final plan = planTripQuota(
+        tripNewCounts: [0, 2000, 900],
+        remaining: 1600,
+      );
       expect(plan.includedTrips, 2);
       expect(plan.deferredTrips, 1);
     });
@@ -188,10 +194,13 @@ void main() {
       expect(check.city.city, nearestCity(48.1784, 16.7407).city.city);
     });
 
-    test('서울 중심: 같은 나라 도시가 경합해도 확인 표시 없음', () {
+    test('서울 중심: 확인 표시 없음 (secondCity는 가장 가까운 다른 나라 도시)', () {
       final check = nearestCityCheck(37.5665, 126.978);
       expect(check.city.country, '한국');
-      expect(check.secondCity.country, '한국');
+      // R-2: 두 번째 도시가 아니라 가장 가까운 다른 나라 도시와 비교한다.
+      expect(check.secondCity.country, isNot('한국'));
+      expect(check.secondKm - check.km, greaterThan(kBorderAmbiguityKm));
+      expect(check.farFromCity, isFalse);
       expect(check.needsReview, isFalse);
     });
 
@@ -224,7 +233,9 @@ void main() {
       expect(kt, contains('"nativeLogs"'));
       expect(readMain(), contains('_pullNativeLogs'));
       // 에뮬레이터 CI 권한 부여 + 앨범 1개 이상 확인
-      final script = File('.github/scripts/emulator-test.sh').readAsStringSync();
+      final script = File(
+        '.github/scripts/emulator-test.sh',
+      ).readAsStringSync();
       expect(script, contains('pm grant'));
       expect(script, contains('EXPECT_ALBUMS=true'));
     });
@@ -232,7 +243,10 @@ void main() {
     test('N-6: 표지 교체는 임시 이름 복사 후 기존 삭제·이름 변경 순서', () {
       final kt = readKt();
       final start = kt.indexOf('private fun replaceCoverInMediaStore');
-      final body = kt.substring(start, kt.indexOf('private fun replaceCoverInDir'));
+      final body = kt.substring(
+        start,
+        kt.indexOf('private fun replaceCoverInDir'),
+      );
       expect(
         body.indexOf('copyToMediaStore'),
         lessThan(body.indexOf('deleteCoverInMediaStore')),
@@ -244,13 +258,19 @@ void main() {
       expect(main, contains('replaceCoverInMediaStore'));
       expect(main, contains('replaceCoverInDir'));
       expect(main, isNot(contains("invokeMethod<int>('deleteCoverInDir'")));
-      expect(main, isNot(contains("invokeMethod<int>('deleteCoverInMediaStore'")));
+      expect(
+        main,
+        isNot(contains("invokeMethod<int>('deleteCoverInMediaStore'")),
+      );
     });
 
     test('N-7: API 34+ 권한 요청에 READ_MEDIA_VISUAL_USER_SELECTED 포함', () {
       final kt = readKt();
       final start = kt.indexOf('private fun ensurePhotoAccess');
-      final body = kt.substring(start, kt.indexOf('private fun ensureWriteAccess'));
+      final body = kt.substring(
+        start,
+        kt.indexOf('private fun ensureWriteAccess'),
+      );
       expect(body, contains('SDK_INT >= 34'));
       expect(body, contains('READ_MEDIA_VISUAL_USER_SELECTED'));
     });
@@ -269,7 +289,10 @@ void main() {
     test('N-4: listAlbums가 RELATIVE_PATH를 반환', () {
       final kt = readKt();
       final start = kt.indexOf('private fun listAlbums()');
-      final body = kt.substring(start, kt.indexOf('private fun listAlbumPhotos'));
+      final body = kt.substring(
+        start,
+        kt.indexOf('private fun listAlbumPhotos'),
+      );
       expect(body, contains('RELATIVE_PATH'));
       expect(body, contains('"relativePath" to album.relativePath'));
     });

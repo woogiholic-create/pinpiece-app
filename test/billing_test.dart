@@ -291,7 +291,9 @@ void main() {
     });
 
     test('키가 많아도 항목 16개·청크 4,000바이트 이내, 오래된 키부터 버림', () {
-      final keys = [for (var i = 0; i < 10000; i++) shortOrganizedKey('uri:$i')];
+      final keys = [
+        for (var i = 0; i < 10000; i++) shortOrganizedKey('uri:$i'),
+      ];
       final entries = encodeCounterEntries(
         FreeCounterSnapshot(10000, keys.toSet()),
       );
@@ -324,13 +326,15 @@ void main() {
       final merged = local.merge(remote);
       expect(merged.keys, {'a', 'b', 'c'});
       expect(merged.count, 2500);
-      // 키가 카운트보다 많으면 키 수 기준
+      // 키가 카운트보다 많아도 카운트는 키 개수로 끌어올리지 않는다
+      // (R-1: 사진 1장에 키 2~3개가 저장돼 카운트가 부풀던 문제).
       final merged2 = FreeCounterSnapshot(1, {
         'a',
         'b',
         'c',
       }).merge(FreeCounterSnapshot.empty);
-      expect(merged2.count, 3);
+      expect(merged2.count, 1);
+      expect(merged2.keys, {'a', 'b', 'c'});
     });
 
     test('재설치 시나리오: 로컬 비어 있어도 Block Store 값 복원', () {

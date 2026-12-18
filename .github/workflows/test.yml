@@ -19,6 +19,28 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # 에뮬레이터 실행 여부 판정 (R-6): 수동/주간 실행, 또는 pubspec.yaml
+  # 버전이 바뀐 push(릴리스 커밋)에서는 에뮬레이터 통합 테스트도 돌린다.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version-changed: ${{ steps.diff.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: diff
+        run: |
+          if [ "${{ github.event_name }}" != "push" ]; then
+            echo "version=true" >> "$GITHUB_OUTPUT"
+          elif ! git rev-parse HEAD^ >/dev/null 2>&1; then
+            echo "version=true" >> "$GITHUB_OUTPUT"
+          elif git diff HEAD^ HEAD -- pubspec.yaml | grep -qE '^[+-]version:'; then
+            echo "version=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=false" >> "$GITHUB_OUTPUT"
+          fi
   unit-widget:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -40,8 +62,10 @@ jobs:
           name: unit-test-log
           path: test-log.txt
   emulator:
-    # 비싼 에뮬레이터 테스트는 푸시마다 돌리지 않는다 (수동/주간만)
-    if: github.event_name != 'push'
+    # 비싼 에뮬레이터 테스트는 푸시마다 돌리지 않는다.
+    # 수동/주간 + 버전 변경 push(릴리스 커밋)에서만 실행 (R-6).
+    needs: changes
+    if: needs.changes.outputs.version-changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
