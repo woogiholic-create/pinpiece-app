@@ -277,7 +277,7 @@ void main() {
         'android/app/src/main/kotlin/app/travel/pinpiece/MainActivity.kt',
       ).readAsStringSync();
       final start = kt.indexOf('private fun listAlbums()');
-      final end = kt.indexOf('private fun listAlbumPhotos');
+      final end = kt.indexOf('private fun listOrganizedMedia');
       expect(start, greaterThanOrEqualTo(0));
       expect(end, greaterThan(start));
       final body = kt.substring(start, end);
@@ -291,6 +291,28 @@ void main() {
         r'getColumnIndexOrThrow\(\s*MediaStore\.MediaColumns\.(\w+)',
       ).allMatches(body).map((m) => m.group(1)).toSet();
       // 0.5.18 크래시: SIZE를 조회하지 않고 읽었다
+      expect(read.difference(queried), isEmpty);
+      expect(queried, isNotEmpty);
+    });
+
+    test('listOrganizedMedia: 조회 컬럼에 없는 컬럼을 getColumnIndexOrThrow로 읽지 않음', () {
+      final kt = File(
+        'android/app/src/main/kotlin/app/travel/pinpiece/MainActivity.kt',
+      ).readAsStringSync();
+      final start = kt.indexOf('private fun listOrganizedMedia');
+      final end = kt.indexOf('private fun listAlbumPhotos');
+      expect(start, greaterThanOrEqualTo(0));
+      expect(end, greaterThan(start));
+      final body = kt.substring(start, end);
+      final colsBlock = RegExp(
+        r'val cols = mutableListOf\(([^)]*)\)',
+      ).firstMatch(body)!.group(1)!;
+      final queried = RegExp(
+        r'MediaColumns\.(\w+)',
+      ).allMatches(colsBlock).map((m) => m.group(1)).toSet();
+      final read = RegExp(
+        r'getColumnIndexOrThrow\(\s*MediaStore\.MediaColumns\.(\w+)',
+      ).allMatches(body).map((m) => m.group(1)).toSet();
       expect(read.difference(queried), isEmpty);
       expect(queried, isNotEmpty);
     });
