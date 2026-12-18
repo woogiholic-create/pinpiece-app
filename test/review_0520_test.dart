@@ -35,8 +35,8 @@ void main() {
       );
       expect(homeCountryForLocaleCode('KR'), '한국');
       expect(homeCountryForLocaleCode('JP'), '일본');
-      expect(homeCountryForLocaleCode(null), '한국');
-      expect(homeCountryForLocaleCode('XX'), '한국');
+      expect(homeCountryForLocaleCode(null), isNull);
+      expect(homeCountryForLocaleCode('XX'), isNull);
     });
 
     test('저장된 값이 있으면 항상 그 값', () {

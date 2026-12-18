@@ -43,7 +43,7 @@ void main() {
         isTrue,
       );
       expect(
-        excludedReason(airport, inPeriod: true, includeDomestic: false),
+        excludedReasonFor(airport, inPeriod: true, includeDomestic: false),
         isNull,
       );
       // 목적지 폴더가 첫 해외 사진과 같다.
@@ -81,8 +81,8 @@ void main() {
         isFalse,
       );
       expect(
-        excludedReason(daily, inPeriod: true, includeDomestic: false),
-        contains('국내 사진'),
+        excludedReasonFor(daily, inPeriod: true, includeDomestic: false)?.code,
+        ExcludedReasonCode.domestic,
       );
     });
 
@@ -170,7 +170,7 @@ void main() {
       final first = tokyo('tokyo1.jpg', DateTime(2026, 1, 3, 21));
       assignTrips([gimpo, first]);
       expect(gimpo.tripEdge, TripEdgeKind.departure);
-      expect(kAirports.map((a) => a.name), contains('제주국제공항'));
+      expect(kAirports.map((a) => a.code), contains('CJU'));
       expect(kAirports.length, greaterThanOrEqualTo(6));
     });
 

@@ -138,7 +138,7 @@ void main() {
       expect(items.every((p) => p.place != null), isTrue);
       for (final p in items) {
         expect(
-          excludedReason(p, inPeriod: true, includeDomestic: false),
+          excludedReasonFor(p, inPeriod: true, includeDomestic: false),
           isNull,
         );
       }
@@ -209,7 +209,17 @@ void main() {
       computeRecommendations(items);
       expect(items.last.recommended!.city, '도쿄');
       expect(items.last.inferenceConfidence, InferenceConfidence.high);
-      expect(items.last.recommendReason, contains('앞뒤 GPS 사진이 모두 도쿄'));
+      expect(
+        items.last.recommendReason?.kind,
+        RecommendReasonKind.timeNeighborsSameCity,
+      );
+      expect(
+        recommendReasonLabel(
+          items.last.recommendReason!,
+          const AppStrings('ko'),
+        ),
+        contains('앞뒤 GPS 사진이 모두 도쿄'),
+      );
     });
 
     test('도시 이동 중에는 시간상 가까운 쪽 도시', () {
@@ -222,7 +232,11 @@ void main() {
       computeRecommendations(items);
       expect(items[2].recommended!.city, '오사카');
       expect(items[3].recommended!.city, '도쿄');
-      expect(items[2].recommendReason, contains('이동 중'));
+      expect(items[2].recommendReason?.kind, RecommendReasonKind.timeMoving);
+      expect(
+        recommendReasonLabel(items[2].recommendReason!, const AppStrings('ko')),
+        contains('이동 중'),
+      );
     });
 
     test('이동 중 거의 같은 거리면 추정 안 함', () {
@@ -290,25 +304,29 @@ void main() {
     test('위치 없음/국내/기간 밖/정상', () {
       final noGps = PhotoItem(path: '/tmp/x.jpg', name: 'x.jpg');
       expect(
-        excludedReason(noGps, inPeriod: true, includeDomestic: false),
-        contains('위치 없음'),
+        excludedReasonFor(noGps, inPeriod: true, includeDomestic: false)?.code,
+        ExcludedReasonCode.noLocation,
       );
       final seoul = gps('seoul.jpg', 37.53, 126.93, DateTime(2026, 5, 10));
       expect(
-        excludedReason(seoul, inPeriod: true, includeDomestic: false),
-        contains('국내'),
+        excludedReasonFor(seoul, inPeriod: true, includeDomestic: false)?.code,
+        ExcludedReasonCode.domestic,
       );
       expect(
-        excludedReason(seoul, inPeriod: true, includeDomestic: true),
+        excludedReasonFor(seoul, inPeriod: true, includeDomestic: true),
         isNull,
       );
       final overseas = gps('q.jpg', -45.03, 168.66, DateTime(2026, 11, 30));
       expect(
-        excludedReason(overseas, inPeriod: false, includeDomestic: false),
-        contains('기간 밖'),
+        excludedReasonFor(
+          overseas,
+          inPeriod: false,
+          includeDomestic: false,
+        )?.code,
+        ExcludedReasonCode.outsidePeriod,
       );
       expect(
-        excludedReason(overseas, inPeriod: true, includeDomestic: false),
+        excludedReasonFor(overseas, inPeriod: true, includeDomestic: false),
         isNull,
       );
       final overseasVideo = gps(
@@ -319,7 +337,11 @@ void main() {
         isVideo: true,
       );
       expect(
-        excludedReason(overseasVideo, inPeriod: true, includeDomestic: false),
+        excludedReasonFor(
+          overseasVideo,
+          inPeriod: true,
+          includeDomestic: false,
+        ),
         isNull,
       );
     });
@@ -451,7 +473,7 @@ void main() {
       for (final p in [noGps, domestic]) {
         expect(isOrganizeTarget(p, dateOnly: true), isTrue);
         expect(
-          excludedReason(
+          excludedReasonFor(
             p,
             inPeriod: true,
             includeDomestic: false,
@@ -462,7 +484,7 @@ void main() {
       }
       // 기간 밖은 날짜 방식에서도 제외
       expect(
-        excludedReason(
+        excludedReasonFor(
           noGps,
           inPeriod: false,
           includeDomestic: false,
@@ -483,15 +505,19 @@ void main() {
       expect(isOrganizeTarget(noGps, dateOnly: false), isFalse);
       expect(isOrganizeTarget(foreign, dateOnly: false), isTrue);
       expect(
-        excludedReason(noGps, inPeriod: true, includeDomestic: false),
-        contains('위치 없음'),
+        excludedReasonFor(noGps, inPeriod: true, includeDomestic: false)?.code,
+        ExcludedReasonCode.noLocation,
       );
       expect(
-        excludedReason(domestic, inPeriod: true, includeDomestic: false),
-        contains('국내'),
+        excludedReasonFor(
+          domestic,
+          inPeriod: true,
+          includeDomestic: false,
+        )?.code,
+        ExcludedReasonCode.domestic,
       );
       expect(
-        excludedReason(foreign, inPeriod: true, includeDomestic: false),
+        excludedReasonFor(foreign, inPeriod: true, includeDomestic: false),
         isNull,
       );
     });

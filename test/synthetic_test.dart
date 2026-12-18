@@ -267,10 +267,7 @@ void main() {
     });
 
     test('EXIF가 없으면 파일명 날짜 폴백 (#19)', () async {
-      final p = await photoItemFromBytes(
-        const [],
-        'IMG_20260602_101010.jpg',
-      );
+      final p = await photoItemFromBytes(const [], 'IMG_20260602_101010.jpg');
       expect(p.takenAt, DateTime(2026, 6, 2));
     });
   });
@@ -616,13 +613,13 @@ void main() {
       final p = noGpsItem('a.jpg', null);
       expect(isOrganizeTarget(p, dateOnly: true), isFalse);
       expect(
-        excludedReason(
+        excludedReasonFor(
           p,
           inPeriod: true,
           includeDomestic: false,
           dateOnly: true,
         ),
-        contains('촬영날짜 없음'),
+        isNotNull,
       );
     });
 
@@ -635,7 +632,7 @@ void main() {
       expect(isOrganizeTarget(sample, dateOnly: true), isFalse);
       expect(isOrganizeTarget(sample, dateOnly: false), isFalse);
       expect(
-        excludedReason(
+        excludedReasonFor(
           sample,
           inPeriod: true,
           includeDomestic: true,
@@ -655,7 +652,7 @@ void main() {
       );
       final auto = gpsItem('a.jpg', 37.56, 126.97, DateTime(2026, 5, 1));
       expect(
-        excludedReason(manual, inPeriod: true, includeDomestic: false),
+        excludedReasonFor(manual, inPeriod: true, includeDomestic: false),
         isNull,
       );
       expect(

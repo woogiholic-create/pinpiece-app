@@ -131,7 +131,7 @@ void main() {
       );
       expect(item.borderNeedsReview, isTrue);
       expect(item.borderFarFromCity, isFalse);
-      expect(item.borderOtherPlace, contains('이탈리아'));
+      expect(item.borderOtherPlace?.country, '이탈리아');
     });
   });
 

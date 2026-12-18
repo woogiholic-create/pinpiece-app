@@ -5,15 +5,20 @@ import 'dart:math' as math;
 import 'package:exif/exif.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:timezone/data/latest.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
 
+import 'airports.dart';
 import 'billing.dart';
 import 'cities.dart';
 import 'flags.dart';
 import 'names.dart';
 import 'organize_tx.dart';
 
+export 'airports.dart';
 export 'billing.dart';
 export 'organize_tx.dart';
 import 'strings.dart';
@@ -132,6 +137,9 @@ const kSkins = [
 final skinNotifier = ValueNotifier<int>(1); // 기본 그린
 // 스타일: 0 종이 우표(기존), 1 깔끔한 스타일
 final styleNotifier = ValueNotifier<int>(0);
+
+/// MaterialApp locale 동기화용 화면 언어 (#30).
+final uiLangNotifier = ValueNotifier<String>('ko');
 bool get kCleanStyle => styleNotifier.value == 1;
 Skin get kSkin => kSkins[skinNotifier.value.clamp(0, kSkins.length - 1)];
 
@@ -607,57 +615,60 @@ const kHomeCountry = '한국';
 
 /// 국내 판정 기준 국가 (설정에서 변경, 기본은 기기 지역).
 /// PhotoItem.isDomestic과 도시 추정이 이 값을 쓴다.
+/// 빈 문자열이면 "목록에 없음" — 모든 나라를 해외로 본다 (#31).
 String homeCountry = kHomeCountry;
 
-/// 기기 지역 코드 → 한국어 나라명 (거주 국가 기본값용, 주요 국가만).
-const _localeCountryNames = {
-  'KR': '한국',
-  'JP': '일본',
-  'US': '미국',
-  'CN': '중국',
-  'TW': '대만',
-  'HK': '홍콩',
-  'VN': '베트남',
-  'TH': '태국',
-  'PH': '필리핀',
-  'ID': '인도네시아',
-  'MY': '말레이시아',
-  'SG': '싱가포르',
-  'AU': '호주',
-  'NZ': '뉴질랜드',
-  'GB': '영국',
-  'FR': '프랑스',
-  'DE': '독일',
-  'ES': '스페인',
-  'IT': '이탈리아',
-  'CA': '캐나다',
-};
+/// 기기 지역 코드 → 한국어 나라명 (거주 국가 기본값용).
+/// 데이터셋 나라 전체를 ISO 코드 표(kCountryIso) 역방향으로 찾는다.
+/// 데이터에 없는 나라(예: SA)면 null — 임의로 '한국'을 고르지 않고
+/// 첫 실행 확인 흐름에서 직접 고르게 한다 (#31).
+String? homeCountryForLocaleCode(String? code) {
+  final upper = (code ?? '').toUpperCase();
+  if (upper.isEmpty) return null;
+  for (final e in kCountryIso.entries) {
+    if (e.value == upper) return e.key;
+  }
+  return null;
+}
 
-/// 기기 지역 코드로 정하는 거주 국가 기본값 (신규 사용자 확인 흐름용).
-String homeCountryForLocaleCode(String? code) =>
-    _localeCountryNames[(code ?? '').toUpperCase()] ?? kHomeCountry;
-
-/// 설정에 거주 국가가 없을 때 기기 지역으로 정하는 기본값.
-String defaultHomeCountry() => homeCountryForLocaleCode(
+/// 설정에 거주 국가가 없을 때 기기 지역으로 정하는 기본값 (없으면 null).
+String? defaultHomeCountry() => homeCountryForLocaleCode(
   WidgetsBinding.instance.platformDispatcher.locale.countryCode,
 );
 
-/// 거주 국가 결정 (N-2).
+/// 화면 언어 결정 (#30).
 ///
-/// - 저장된 값이 있으면 그 값.
+/// - 저장된 언어가 있으면 그 언어.
+/// - 기존 사용자(설정 파일 있음, 저장값 없음)는 한국어 유지.
+/// - 신규 사용자는 기기 언어가 ko/en/ja면 그 언어, 아니면 영어.
+String resolveUiLang({
+  required String? saved,
+  required bool hasSettingsFile,
+  required String? deviceLanguageCode,
+}) {
+  if (saved != null && AppStrings.supported.contains(saved)) return saved;
+  if (hasSettingsFile) return 'ko';
+  final device = (deviceLanguageCode ?? '').toLowerCase();
+  return AppStrings.supported.contains(device) ? device : 'en';
+}
+
+/// 거주 국가 결정 (N-2, #31).
+///
+/// - 저장된 값이 있으면 그 값 (빈 문자열 = 목록에 없음 선택).
 /// - 기존 설정 파일이 있는데 저장값이 없으면(업데이트 사용자) '한국'
 ///   유지. 폰 언어를 English(US)로 쓰는 한국 사용자가 업데이트만으로
 ///   미국으로 바뀌어 한국 사진이 해외로 분류되는 일을 막는다.
 /// - 신규 사용자(설정 파일 없음)는 기기 지역 기본값을 쓰되, 첫 실행
-///   확인 흐름에서 기본값을 보여주고 바꿀 수 있게 한다.
+///   확인 흐름에서 기본값을 보여주고 바꿀 수 있게 한다. 기기 지역이
+///   데이터에 없으면 빈 값으로 두고 직접 고르게 한다.
 String resolveHomeCountry({
   required String? saved,
   required bool hasSettingsFile,
-  required String localeDefault,
+  required String? localeDefault,
 }) {
-  if (saved != null && saved.isNotEmpty) return saved;
+  if (saved != null) return saved;
   if (hasSettingsFile) return kHomeCountry;
-  return localeDefault;
+  return localeDefault ?? '';
 }
 
 /// 저장된 거주 국가를 한 번 다시 확인해야 하는지 (R-8).
@@ -743,9 +754,20 @@ bool isOrganizedAlbum({
   return name.toLowerCase().contains('pinpiece');
 }
 
-/// 선택 가능한 거주 국가 목록 (도시 데이터셋의 나라들).
+/// 선택 가능한 거주 국가 목록 (도시 데이터셋의 나라들, 한국어순).
 List<String> get homeCountryOptions =>
     kCities.map((c) => c.country).toSet().toList()..sort();
+
+/// 화면 언어 표기 기준 정렬한 거주 국가 목록 (#31).
+/// 기기 지역 나라가 있으면 맨 위에 둔다.
+List<String> homeCountryOptionsFor(String lang, {String? deviceCountry}) {
+  final options = homeCountryOptions
+    ..sort((a, b) => countryNameIn(a, lang).compareTo(countryNameIn(b, lang)));
+  if (deviceCountry != null && options.remove(deviceCountry)) {
+    options.insert(0, deviceCountry);
+  }
+  return options;
+}
 // 무료 한도 kFreeLimit(2,000장)과 평생 이용권 상품 ID는 billing.dart 참고.
 
 /// GPS 없는 사진 위치 추정 신뢰도. 낮음은 타일에 '추정 낮음'으로 표시한다.
@@ -753,6 +775,109 @@ enum InferenceConfidence { high, medium, low }
 
 /// 해외 여행 시작/종료에 붙는 국내 사진 구분 (공항 사진 등).
 enum TripEdgeKind { departure, arrival }
+
+/// GPS 없는 사진 위치 추정 이유 종류 (#32: 표시 문구는 언어별로 만든다).
+enum RecommendReasonKind {
+  sameAlbumTrip,
+  timeNeighborsSameCity,
+  timeMoving,
+  timeNearest,
+  filenameCity,
+}
+
+/// 구조화된 추정 이유. 도시명은 표시 시점에 화면 언어로 바꾼다.
+class RecommendReason {
+  final RecommendReasonKind kind;
+  final bool fromAlbum;
+  final CityInfo? city;
+  final CityInfo? fromCity;
+  final CityInfo? toCity;
+  final CityInfo? chosenCity;
+  final Duration? gap;
+  const RecommendReason(
+    this.kind, {
+    this.fromAlbum = false,
+    this.city,
+    this.fromCity,
+    this.toCity,
+    this.chosenCity,
+    this.gap,
+  });
+
+  RecommendReason asFromAlbum() => RecommendReason(
+    kind,
+    fromAlbum: true,
+    city: city,
+    fromCity: fromCity,
+    toCity: toCity,
+    chosenCity: chosenCity,
+    gap: gap,
+  );
+}
+
+String recommendReasonLabel(RecommendReason reason, AppStrings strings) {
+  String city(CityInfo? c) => c == null ? '' : cityNameIn(c.city, strings.lang);
+  final inner = switch (reason.kind) {
+    RecommendReasonKind.sameAlbumTrip => strings.recommendSameAlbumTrip,
+    RecommendReasonKind.timeNeighborsSameCity => strings.recommendTimeNeighbors(
+      city(reason.city),
+      reason.gap!,
+    ),
+    RecommendReasonKind.timeMoving => strings.recommendTimeMoving(
+      city(reason.fromCity),
+      city(reason.toCity),
+      city(reason.chosenCity),
+      reason.gap!,
+    ),
+    RecommendReasonKind.timeNearest => strings.recommendTimeNearest(
+      city(reason.city),
+      reason.gap!,
+    ),
+    RecommendReasonKind.filenameCity => strings.recommendFilenameCity(
+      city(reason.city),
+    ),
+  };
+  return reason.fromAlbum && reason.kind != RecommendReasonKind.sameAlbumTrip
+      ? strings.recommendSameAlbum(inner)
+      : inner;
+}
+
+/// 정리에서 빠지는 이유 종류 (#32).
+enum ExcludedReasonCode {
+  outsidePeriod,
+  sampleNoFile,
+  noTakenDate,
+  domestic,
+  noLocationInferred,
+  noLocation,
+}
+
+class ExcludedReason {
+  final ExcludedReasonCode code;
+  final CityInfo? inferredCity;
+  final bool lowConfidence;
+  const ExcludedReason(
+    this.code, {
+    this.inferredCity,
+    this.lowConfidence = false,
+  });
+}
+
+String excludedReasonLabel(ExcludedReason reason, AppStrings strings) =>
+    switch (reason.code) {
+      ExcludedReasonCode.outsidePeriod => strings.excludedOutsidePeriod,
+      ExcludedReasonCode.sampleNoFile => strings.excludedSample,
+      ExcludedReasonCode.noTakenDate => strings.excludedNoTakenDate,
+      ExcludedReasonCode.domestic => strings.excludedDomestic,
+      ExcludedReasonCode.noLocationInferred =>
+        strings.excludedNoLocationInferred(
+          reason.inferredCity == null
+              ? ''
+              : cityNameIn(reason.inferredCity!.city, strings.lang),
+          reason.lowConfidence,
+        ),
+      ExcludedReasonCode.noLocation => strings.excludedNoLocation,
+    };
 
 class PhotoItem {
   String path;
@@ -766,17 +891,18 @@ class PhotoItem {
   final double? lat;
   final double? lng;
   final DateTime? takenAt;
+  final Duration? utcOffset; // EXIF OffsetTimeOriginal (#27 UTC 비교)
   CityInfo? place;
   final double? distanceKm;
   CityInfo? recommended;
   String? tripLabel;
   String? segmentDate;
-  String? recommendReason;
+  RecommendReason? recommendReason;
   InferenceConfidence? inferenceConfidence; // 추정 신뢰도 (수동 재배치 시 해제)
   bool manualPick; // 직접 고른 사진은 국내여도 정리
   bool inferredPlace = false; // GPS 없이 날짜로 추정 분류됨
   bool borderNeedsReview = false; // 국경 근처/먼 도시: 확인 필요 표시 (#18)
-  String? borderOtherPlace; // 경합하는 다른 나라 도시 (표시용, 먼 도시면 null)
+  CityInfo? borderOtherPlace; // 경합하는 다른 나라 도시 (표시용, 먼 도시면 null)
   bool borderFarFromCity = false; // 가장 가까운 도시가 멀어 분류가 흔들릴 수 있음
   TripEdgeKind? tripEdge; // 출국/귀국일 국내(공항) 사진으로 여행에 포함
   CityInfo? tripEdgePlace; // 합류할 여행 기준 도시 (폴더 결정용)
@@ -796,6 +922,7 @@ class PhotoItem {
     this.lat,
     this.lng,
     this.takenAt,
+    this.utcOffset,
     this.place,
     this.distanceKm,
     this.manualPick = false,
@@ -887,6 +1014,8 @@ bool isInPeriod(DateTime? takenAt, DateTime start, DateTime end) {
 }
 
 /// 목록 표시 여부: 국내 사진은 기본 제외 (직접 고른 사진·옵션 켠 경우 포함).
+/// 가장 가까운 도시가 100km 넘게 먼 사진은 거주국 판정이어도 숨기지
+/// 않는다 — 국경·섬 사진이 조용히 사라지지 않게 확인 필요로 보인다 (#29).
 /// 출국·귀국일 국내 사진(tripEdge)은 여행 사진으로 포함한다.
 /// 날짜 방식에서는 GPS를 확인하지 않으므로 국내·무GPS 사진도 모두 포함.
 bool isVisiblePhoto(
@@ -895,7 +1024,11 @@ bool isVisiblePhoto(
   required bool dateOnly,
 }) {
   if (dateOnly) return true;
-  return includeDomestic || p.manualPick || p.tripEdge != null || !p.isDomestic;
+  return includeDomestic ||
+      p.manualPick ||
+      p.tripEdge != null ||
+      p.borderFarFromCity ||
+      !p.isDomestic;
 }
 
 /// 여행 기간을 설정했을 때 그 기간 사진을 폴더로 만드는 방식.
@@ -926,28 +1059,43 @@ bool isOrganizeTarget(PhotoItem p, {required bool dateOnly}) {
 /// 정리에서 빠지는 이유 (없으면 null). 순수 함수라 단위 테스트 가능.
 /// 날짜 방식(dateOnly)에서는 국내·무GPS 사진도 빠지지 않는다
 /// (GPS를 확인하지 않기로 한 방식이라 국내 판정 자체를 하지 않음).
-String? excludedReason(
+/// 먼 도시 사진(borderFarFromCity)은 거주국 판정이어도 국내로 빼지
+/// 않는다 (#29).
+ExcludedReason? excludedReasonFor(
   PhotoItem p, {
   required bool inPeriod,
   required bool includeDomestic,
   bool dateOnly = false,
 }) {
-  if (!inPeriod) return '기간 밖이라 제외';
+  if (!inPeriod) return const ExcludedReason(ExcludedReasonCode.outsidePeriod);
   if (dateOnly) {
-    if (p.path.isEmpty && p.uri.isEmpty) return '샘플이라 실제 파일 없음';
-    if (p.takenAt == null) return '촬영날짜 없음 (날짜 폴더에 넣을 수 없음)';
+    if (p.path.isEmpty && p.uri.isEmpty) {
+      return const ExcludedReason(ExcludedReasonCode.sampleNoFile);
+    }
+    if (p.takenAt == null) {
+      return const ExcludedReason(ExcludedReasonCode.noTakenDate);
+    }
     return null;
   }
-  if (!includeDomestic && !p.manualPick && p.tripEdge == null && p.isDomestic) {
-    return '국내 사진이라 제외 (설정에서 포함 가능)';
+  if (!includeDomestic &&
+      !p.manualPick &&
+      p.tripEdge == null &&
+      !p.borderFarFromCity &&
+      p.isDomestic) {
+    return const ExcludedReason(ExcludedReasonCode.domestic);
   }
   if (p.place == null) {
     return p.recommended != null
-        ? '위치 없음 (추정: ${p.recommended!.city}'
-              '${p.inferenceConfidence == InferenceConfidence.low ? ', 신뢰도 낮음' : ''}, 적용 안 됨)'
-        : '위치 없음 (GPS 없음, 추정도 안 됨)';
+        ? ExcludedReason(
+            ExcludedReasonCode.noLocationInferred,
+            inferredCity: p.recommended,
+            lowConfidence: p.inferenceConfidence == InferenceConfidence.low,
+          )
+        : const ExcludedReason(ExcludedReasonCode.noLocation);
   }
-  if (p.path.isEmpty && p.uri.isEmpty) return '샘플이라 실제 파일 없음';
+  if (p.path.isEmpty && p.uri.isEmpty) {
+    return const ExcludedReason(ExcludedReasonCode.sampleNoFile);
+  }
   return null;
 }
 
@@ -1140,6 +1288,23 @@ Future<PhotoItem> _readPhotoFile(
   return _photoFromBytes(bytes, name, path: path, manualPick: manualPick);
 }
 
+/// EXIF OffsetTimeOriginal("+09:00", "-08:00") 파싱 (#27).
+/// 형식이 틀리거나 현실 범위(-12:00~+14:00) 밖이면 null.
+Duration? parseUtcOffset(String? raw) {
+  if (raw == null) return null;
+  final m = RegExp(r'^([+-])(\d{2}):(\d{2})$').firstMatch(raw.trim());
+  if (m == null) return null;
+  final hours = int.parse(m.group(2)!);
+  final minutes = int.parse(m.group(3)!);
+  if (minutes >= 60) return null;
+  var total = Duration(hours: hours, minutes: minutes);
+  if (m.group(1) == '-') total = -total;
+  if (total < const Duration(hours: -12) || total > const Duration(hours: 14)) {
+    return null;
+  }
+  return total;
+}
+
 Future<PhotoItem> _photoFromBytes(
   List<int> bytes,
   String name, {
@@ -1150,6 +1315,7 @@ Future<PhotoItem> _photoFromBytes(
   double? nativeLat,
   double? nativeLng,
   String? nativeDate,
+  String? nativeOffset,
   bool manualPick = false,
   String? albumId,
   bool isVideo = false,
@@ -1158,7 +1324,8 @@ Future<PhotoItem> _photoFromBytes(
   double? lat = nativeLat;
   double? lng = nativeLng;
   DateTime? takenAt = _parseExifDate(nativeDate);
-  if (!isVideo && (lat == null || takenAt == null)) {
+  Duration? utcOffset = parseUtcOffset(nativeOffset);
+  if (!isVideo && (lat == null || takenAt == null || utcOffset == null)) {
     try {
       final tags = await readExifFromBytes(bytes);
       lat ??= _dmsToDecimal(
@@ -1173,6 +1340,7 @@ Future<PhotoItem> _photoFromBytes(
         tags['EXIF DateTimeOriginal']?.printable ??
             tags['Image DateTime']?.printable,
       );
+      utcOffset ??= parseUtcOffset(tags['EXIF OffsetTimeOriginal']?.printable);
     } catch (_) {}
   }
   // 깨진 GPS 값(범위 밖·NaN·한쪽만 있음)은 위치 없음으로 취급한다.
@@ -1193,7 +1361,7 @@ Future<PhotoItem> _photoFromBytes(
   CityInfo? place;
   double? km;
   var borderNeedsReview = false;
-  String? borderOtherPlace;
+  CityInfo? borderOtherPlace;
   var borderFarFromCity = false;
   if (lat != null && lng != null) {
     final near = nearestCityCheck(lat, lng);
@@ -1204,7 +1372,7 @@ Future<PhotoItem> _photoFromBytes(
     // 다른 나라 도시와 경합할 때만 그 도시를 안내한다. 먼 도시
     // 표시만 있는 경우 경합 안내는 하지 않는다.
     if (near.secondKm - near.km <= kBorderAmbiguityKm) {
-      borderOtherPlace = '${near.secondCity.country} ${near.secondCity.city}';
+      borderOtherPlace = near.secondCity;
     }
   }
   final item = PhotoItem(
@@ -1215,6 +1383,7 @@ Future<PhotoItem> _photoFromBytes(
     lat: lat,
     lng: lng,
     takenAt: takenAt ?? fallbackDate,
+    utcOffset: utcOffset,
     place: place,
     distanceKm: km,
     manualPick: manualPick,
@@ -1238,6 +1407,7 @@ Future<PhotoItem> photoItemFromBytes(
   double? nativeLat,
   double? nativeLng,
   String? nativeDate,
+  String? nativeOffset,
   bool manualPick = false,
   String? albumId,
   bool isVideo = false,
@@ -1251,6 +1421,7 @@ Future<PhotoItem> photoItemFromBytes(
   nativeLat: nativeLat,
   nativeLng: nativeLng,
   nativeDate: nativeDate,
+  nativeOffset: nativeOffset,
   manualPick: manualPick,
   albumId: albumId,
   isVideo: isVideo,
@@ -1261,14 +1432,8 @@ Future<PhotoItem> photoItemFromBytes(
 typedef _TimeInference = ({
   CityInfo place,
   InferenceConfidence confidence,
-  String reason,
+  RecommendReason reason,
 });
-
-String _gapLabel(Duration d) {
-  if (d.inMinutes < 60) return '${d.inMinutes}분';
-  if (d.inHours < 48) return '${d.inHours}시간';
-  return '${(d.inHours / 24).toStringAsFixed(d.inHours % 24 == 0 ? 0 : 1)}일';
-}
 
 /// 촬영시간 앞뒤 GPS 사진으로 위치 추정.
 /// - 앞뒤가 같은 도시면 그 도시로 확정 (여행 중 GPS가 띄엄띄엄해도,
@@ -1313,9 +1478,11 @@ _TimeInference? _inferByTime(DateTime takenAt, List<PhotoItem> gpsSorted) {
       return (
         place: prev.place!,
         confidence: confidence,
-        reason:
-            '앞뒤 GPS 사진이 모두 ${prev.place!.city} '
-            '(가까운 사진과 ${_gapLabel(nearestGap)} 차이)',
+        reason: RecommendReason(
+          RecommendReasonKind.timeNeighborsSameCity,
+          city: prev.place,
+          gap: nearestGap,
+        ),
       );
     }
     // 도시 이동 중: 가까운 쪽 도시. 72시간 넘게 떨어졌거나 거의
@@ -1334,10 +1501,13 @@ _TimeInference? _inferByTime(DateTime takenAt, List<PhotoItem> gpsSorted) {
     return (
       place: chosen.place!,
       confidence: confidence,
-      reason:
-          '${prev.place!.city}→${next.place!.city} 이동 중, '
-          '촬영시간이 가까운 ${chosen.place!.city}로 추정 '
-          '(${_gapLabel(nearestGap)} 차이)',
+      reason: RecommendReason(
+        RecommendReasonKind.timeMoving,
+        fromCity: prev.place,
+        toCity: next.place,
+        chosenCity: chosen.place,
+        gap: nearestGap,
+      ),
     );
   }
 
@@ -1352,9 +1522,11 @@ _TimeInference? _inferByTime(DateTime takenAt, List<PhotoItem> gpsSorted) {
   return (
     place: chosen.place!,
     confidence: confidence,
-    reason:
-        '촬영시간이 가장 가까운 GPS 사진이 ${chosen.place!.city} '
-        '(${_gapLabel(nearestGap)} 차이)',
+    reason: RecommendReason(
+      RecommendReasonKind.timeNearest,
+      city: chosen.place,
+      gap: nearestGap,
+    ),
   );
 }
 
@@ -1423,7 +1595,7 @@ void computeRecommendations(List<PhotoItem> photos) {
       if (byTime != null) {
         p.recommended = byTime.place;
         p.inferenceConfidence = byTime.confidence;
-        p.recommendReason = '같은 앨범 · ${byTime.reason}';
+        p.recommendReason = byTime.reason.asFromAlbum();
       } else {
         // 촬영시간이 수신일로 밀렸거나 없는 경우: 앨범 대표 나라의
         // 시간상 가장 가까운(없으면 첫) GPS 사진으로 붙인다.
@@ -1440,7 +1612,10 @@ void computeRecommendations(List<PhotoItem> photos) {
         }
         p.recommended = nearest.place;
         p.inferenceConfidence = InferenceConfidence.medium;
-        p.recommendReason = '같은 앨범의 GPS 사진과 같은 여행으로 추정';
+        p.recommendReason = const RecommendReason(
+          RecommendReasonKind.sameAlbumTrip,
+          fromAlbum: true,
+        );
       }
       p.recommendedFromAlbum = true;
     }
@@ -1468,7 +1643,10 @@ void computeRecommendations(List<PhotoItem> photos) {
       if (p.name.contains(c.city)) {
         p.recommended = c;
         p.inferenceConfidence = InferenceConfidence.medium;
-        p.recommendReason = '파일명에 "${c.city}"';
+        p.recommendReason = RecommendReason(
+          RecommendReasonKind.filenameCity,
+          city: c,
+        );
         break;
       }
     }
@@ -1572,40 +1750,94 @@ const kTripEdgeRadiusKm = 4.0;
 double tripEdgeRadiusKm = kTripEdgeRadiusKm;
 int tripEdgeWindowHours = 24;
 
-/// 국내 주요 공항 좌표 (공항 사진 판정용).
-const kAirports = <({String name, double lat, double lng})>[
-  (name: '인천국제공항', lat: 37.4602, lng: 126.4407),
-  (name: '김포국제공항', lat: 37.5583, lng: 126.7906),
-  (name: '김해국제공항', lat: 35.1796, lng: 128.9382),
-  (name: '제주국제공항', lat: 33.5113, lng: 126.4930),
-  (name: '대구국제공항', lat: 35.8941, lng: 128.6589),
-  (name: '청주국제공항', lat: 36.7166, lng: 127.4990),
-  (name: '무안국제공항', lat: 34.9914, lng: 126.3828),
-  (name: '양양국제공항', lat: 38.0613, lng: 128.6691),
-  (name: '광주공항', lat: 35.1264, lng: 126.8089),
-  (name: '울산공항', lat: 35.5935, lng: 129.3517),
-  (name: '포항경주공항', lat: 35.9879, lng: 129.4205),
-  (name: '여수공항', lat: 34.8423, lng: 127.6169),
-  (name: '사천공항', lat: 35.0886, lng: 128.0703),
-  (name: '군산공항', lat: 35.9038, lng: 126.6158),
-  (name: '원주공항', lat: 37.4381, lng: 127.9603),
-];
-
-/// 가장 가까운 공항까지 거리(km). GPS가 없으면 null.
-double? nearestAirportKm(PhotoItem p) {
+/// 가장 가까운 공항과 거리(km). GPS가 없으면 null.
+/// 공항 목록은 airports.dart의 전 세계 주요 국제공항 (#27).
+({AirportInfo airport, double km})? nearestAirport(PhotoItem p) {
   if (p.lat == null || p.lng == null) return null;
-  var best = double.infinity;
+  AirportInfo? best;
+  var bestKm = double.infinity;
   for (final a in kAirports) {
     final km = _haversineKm(p.lat!, p.lng!, a.lat, a.lng);
-    if (km < best) best = km;
+    if (km < bestKm) {
+      bestKm = km;
+      best = a;
+    }
   }
-  return best;
+  return best == null ? null : (airport: best, km: bestKm);
 }
 
-/// 공항 반경 안 GPS 사진인지 (공항 사진 판정).
+/// 가장 가까운 공항까지 거리(km). GPS가 없으면 null.
+double? nearestAirportKm(PhotoItem p) => nearestAirport(p)?.km;
+
+/// 거주 국가 공항 반경 안 GPS 사진인지 (공항 사진 판정).
+/// 부지가 큰 공항은 airports.dart의 개별 반경을 쓴다.
 bool isAirportPhoto(PhotoItem p, {double radiusKm = kTripEdgeRadiusKm}) {
-  final km = nearestAirportKm(p);
-  return km != null && km <= radiusKm;
+  final near = nearestAirport(p);
+  if (near == null || near.airport.country != homeCountry) return false;
+  return near.km <= (near.airport.radiusKm ?? radiusKm);
+}
+
+bool _tzInitialized = false;
+
+void _ensureTimeZones() {
+  if (_tzInitialized) return;
+  tz_data.initializeTimeZones();
+  _tzInitialized = true;
+}
+
+/// 벽시계 촬영시각을 UTC instant로 바꾼다 (#27).
+///
+/// 우선순위: EXIF OffsetTimeOriginal → 촬영 위치와 같은 나라의
+/// 가장 가까운 공항 시간대(750km 이내) → 경도/15 어림.
+/// 폴더 날짜·화면 표시는 기존 현지 날짜를 그대로 쓴다.
+DateTime? photoUtcInstant(PhotoItem p) {
+  final taken = p.takenAt;
+  if (taken == null) return null;
+  final wallAsUtc = DateTime.utc(
+    taken.year,
+    taken.month,
+    taken.day,
+    taken.hour,
+    taken.minute,
+    taken.second,
+    taken.millisecond,
+    taken.microsecond,
+  );
+  if (p.utcOffset != null) return wallAsUtc.subtract(p.utcOffset!);
+  if (p.lat != null && p.lng != null) {
+    AirportInfo? best;
+    var bestKm = double.infinity;
+    for (final a in kAirports) {
+      if (p.place != null && a.country != p.place!.country) continue;
+      final km = _haversineKm(p.lat!, p.lng!, a.lat, a.lng);
+      if (km < bestKm) {
+        bestKm = km;
+        best = a;
+      }
+    }
+    if (best != null && bestKm <= 750) {
+      try {
+        _ensureTimeZones();
+        final zoned = tz.TZDateTime(
+          tz.getLocation(best.tz),
+          taken.year,
+          taken.month,
+          taken.day,
+          taken.hour,
+          taken.minute,
+          taken.second,
+          taken.millisecond,
+          taken.microsecond,
+        );
+        return zoned.toUtc();
+      } catch (_) {
+        // 시간대 데이터에 없는 이름이면 경도 어림으로 폴백한다.
+      }
+    }
+    final approxHours = (p.lng! / 15).round().clamp(-12, 14);
+    return wallAsUtc.subtract(Duration(hours: approxHours));
+  }
+  return wallAsUtc;
 }
 
 /// 해외 여행 구간(21일 간격 묶음, [assignTrips]와 같은 기준)의
@@ -1613,11 +1845,17 @@ bool isAirportPhoto(PhotoItem p, {double radiusKm = kTripEdgeRadiusKm}) {
 ///
 /// - 여행 구간은 해외 GPS 사진(추정 분류 제외)만으로 정한다.
 ///   촬영시간이 수신일로 밀렸을 수 있는 추정 사진은 기준이 되지 않는다.
-/// - 공항 반경([radiusKm]) 안 국내 GPS 사진만 대상이다. 공항 밖
-///   국내 사진은 시간 범위 안이어도 기본 제외를 유지한다 (집 사진 방지).
+/// - 거주 국가 공항 반경([radiusKm], 큰 공항은 개별 반경) 안 국내
+///   GPS 사진만 대상이다. 공항 밖 국내 사진은 시간 범위 안이어도
+///   기본 제외를 유지한다 (집 사진 방지). 국내선 환승으로 여러
+///   공항을 거친 사진도 시간 창 안이면 모두 포함한다.
+/// - 시간 비교는 UTC로 한다 (#27). 현지 벽시계로 비교하면 장거리
+///   노선에서 출국 사진이 첫 해외 사진보다 뒤로 보이거나, 귀국
+///   사진이 마지막 해외 사진보다 앞으로 보인다.
 /// - 표시된 사진은 국내 제외 규칙에서 빠져 여행 폴더로 정리되고,
 ///   무료 장수도 다른 정리 사진과 똑같이 차감된다.
 /// - 여행 중간(첫~마지막 해외 사진 사이) 사진은 표시하지 않는다.
+/// - 해외 사진이 없으면 국내 여행에는 적용하지 않는다.
 /// - 재계산 시 옛 표시를 먼저 지워 거주 국가·설정 변경에도 맞게 다시 붙인다.
 void markTripEdgeDomesticPhotos(
   List<PhotoItem> items, {
@@ -1637,21 +1875,38 @@ void markTripEdgeDomesticPhotos(
                 p.takenAt != null &&
                 !p.inferredPlace,
           )
+          .map((p) => (photo: p, utc: photoUtcInstant(p)!))
           .toList()
-        ..sort(_byTakenAtThenName);
+        ..sort((a, b) {
+          final byUtc = a.utc.compareTo(b.utc);
+          return byUtc != 0 ? byUtc : _byTakenAtThenName(a.photo, b.photo);
+        });
   if (foreign.isEmpty) return;
-  // 해외 사진만으로 여행 구간 나누기 (간격 21일 초과면 다른 여행).
-  final trips = <(PhotoItem, PhotoItem)>[]; // (첫 해외 사진, 마지막 해외 사진)
+  // 해외 사진만으로 여행 구간 나누기 (UTC 간격 21일 초과면 다른 여행).
+  final trips =
+      <
+        ({PhotoItem first, DateTime firstUtc, PhotoItem last, DateTime lastUtc})
+      >[];
   var first = foreign.first;
   var prev = foreign.first;
-  for (final p in foreign.skip(1)) {
-    if (p.takenAt!.difference(prev.takenAt!) > const Duration(days: 21)) {
-      trips.add((first, prev));
-      first = p;
+  for (final entry in foreign.skip(1)) {
+    if (entry.utc.difference(prev.utc) > const Duration(days: 21)) {
+      trips.add((
+        first: first.photo,
+        firstUtc: first.utc,
+        last: prev.photo,
+        lastUtc: prev.utc,
+      ));
+      first = entry;
     }
-    prev = p;
+    prev = entry;
   }
-  trips.add((first, prev));
+  trips.add((
+    first: first.photo,
+    firstUtc: first.utc,
+    last: prev.photo,
+    lastUtc: prev.utc,
+  ));
 
   for (final p in items) {
     if (p.place == null ||
@@ -1661,22 +1916,22 @@ void markTripEdgeDomesticPhotos(
         !isAirportPhoto(p, radiusKm: radiusKm)) {
       continue;
     }
-    for (final (tripFirst, tripLast) in trips) {
-      final t = p.takenAt!;
-      if (!t.isAfter(tripFirst.takenAt!) &&
-          tripFirst.takenAt!.difference(t) <= window) {
+    final utc = photoUtcInstant(p)!;
+    for (final trip in trips) {
+      if (!utc.isAfter(trip.firstUtc) &&
+          trip.firstUtc.difference(utc) <= window) {
         p.tripEdge = TripEdgeKind.departure;
-        p.tripEdgePlace = tripFirst.place;
-        p.tripLabel = tripFirst.tripLabel;
-        p.segmentDate = tripFirst.segmentDate;
+        p.tripEdgePlace = trip.first.place;
+        p.tripLabel = trip.first.tripLabel;
+        p.segmentDate = trip.first.segmentDate;
         break;
       }
-      if (!t.isBefore(tripLast.takenAt!) &&
-          t.difference(tripLast.takenAt!) <= window) {
+      if (!utc.isBefore(trip.lastUtc) &&
+          utc.difference(trip.lastUtc) <= window) {
         p.tripEdge = TripEdgeKind.arrival;
-        p.tripEdgePlace = tripLast.place;
-        p.tripLabel = tripLast.tripLabel;
-        p.segmentDate = tripLast.segmentDate;
+        p.tripEdgePlace = trip.last.place;
+        p.tripLabel = trip.last.tripLabel;
+        p.segmentDate = trip.last.segmentDate;
         break;
       }
     }
@@ -1899,7 +2154,10 @@ class TravelPhotoApp extends StatelessWidget {
     valueListenable: skinNotifier,
     builder: (context, _, _) => ValueListenableBuilder<int>(
       valueListenable: styleNotifier,
-      builder: (context, _, _) => _buildApp(context),
+      builder: (context, _, _) => ValueListenableBuilder<String>(
+        valueListenable: uiLangNotifier,
+        builder: (context, _, _) => _buildApp(context),
+      ),
     ),
   );
 
@@ -1907,6 +2165,13 @@ class TravelPhotoApp extends StatelessWidget {
     return MaterialApp(
       title: 'PinPiece',
       debugShowCheckedModeBanner: false,
+      locale: Locale(uiLangNotifier.value),
+      supportedLocales: const [Locale('ko'), Locale('en'), Locale('ja')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       theme: ThemeData(
         useMaterial3: true,
         fontFamily: 'Pretendard',
@@ -2650,59 +2915,111 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// 신규 사용자 첫 실행: 기기 지역으로 잡은 거주 국가 기본값을
-  /// 보여주고 확인/변경받는다 (N-2).
+  /// 보여주고 확인/변경받는다 (N-2). 목록은 화면 언어 표기순으로
+  /// 정렬하고 기기 지역 나라를 맨 위에 두며, 검색할 수 있다 (#31).
+  /// 기기 지역이 데이터에 없으면 기본 선택 없이 시작해, 고르기
+  /// 전에는 확인 버튼이 비활성이다.
   Future<void> _confirmHomeCountry() async {
     _needsHomeCountryConfirm = false;
-    var selected = homeCountryOptions.contains(homeCountry)
+    String? selected = homeCountryOptions.contains(homeCountry)
         ? homeCountry
-        : kHomeCountry;
+        : null;
+    var query = '';
+    final deviceCountry = defaultHomeCountry();
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialog) => AlertDialog(
-          title: Text(_s.homeCountryConfirmTitle),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                _homeCountryReconfirm
-                    ? _s.homeCountryReconfirmBody(
-                        countryNameIn(selected, _s.lang),
-                      )
-                    : _s.homeCountryConfirmBody(
-                        countryNameIn(selected, _s.lang),
+        builder: (ctx, setDialog) {
+          final options = homeCountryOptionsFor(
+            _s.lang,
+            deviceCountry: deviceCountry,
+          );
+          final q = query.trim().toLowerCase();
+          bool matches(String c) =>
+              q.isEmpty ||
+              c.toLowerCase().contains(q) ||
+              countryNameIn(c, 'en').toLowerCase().contains(q) ||
+              countryNameIn(c, 'ja').toLowerCase().contains(q) ||
+              countryNameIn(c, _s.lang).toLowerCase().contains(q);
+          final filtered = options.where(matches).toList();
+          final showNone =
+              q.isEmpty || _s.homeCountryNone.toLowerCase().contains(q);
+          return AlertDialog(
+            title: Text(_s.homeCountryConfirmTitle),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    selected == null
+                        ? _s.homeCountryChooseBody
+                        : _homeCountryReconfirm
+                        ? _s.homeCountryReconfirmBody(
+                            countryNameIn(selected!, _s.lang),
+                          )
+                        : _s.homeCountryConfirmBody(
+                            countryNameIn(selected!, _s.lang),
+                          ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    decoration: InputDecoration(
+                      hintText: _s.homeCountrySearch,
+                      prefixIcon: const Icon(Icons.search),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
                       ),
-              ),
-              const SizedBox(height: 12),
-              DropdownButton<String>(
-                value: selected,
-                isExpanded: true,
-                items: [
-                  for (final c in homeCountryOptions)
-                    DropdownMenuItem(
-                      value: c,
-                      child: Text(countryNameIn(c, _s.lang)),
                     ),
+                    onChanged: (v) => setDialog(() => query = v),
+                  ),
+                  const SizedBox(height: 8),
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: [
+                        for (final c in filtered)
+                          ListTile(
+                            dense: true,
+                            leading: Text(flagEmoji(c)),
+                            title: Text(countryNameIn(c, _s.lang)),
+                            trailing: selected == c
+                                ? const Icon(Icons.check_circle)
+                                : null,
+                            selected: selected == c,
+                            onTap: () => setDialog(() => selected = c),
+                          ),
+                        if (showNone)
+                          ListTile(
+                            dense: true,
+                            leading: const Icon(Icons.public),
+                            title: Text(_s.homeCountryNone),
+                            trailing: selected == ''
+                                ? const Icon(Icons.check_circle)
+                                : null,
+                            selected: selected == '',
+                            onTap: () => setDialog(() => selected = ''),
+                          ),
+                      ],
+                    ),
+                  ),
                 ],
-                onChanged: (v) {
-                  if (v != null) setDialog(() => selected = v);
-                },
+              ),
+            ),
+            actions: [
+              FilledButton(
+                onPressed: selected == null ? null : () => Navigator.pop(ctx),
+                child: Text(_s.ok),
               ),
             ],
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(_s.ok),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
-    if (!mounted) return;
-    setState(() => homeCountry = selected);
+    if (!mounted || selected == null) return;
+    setState(() => homeCountry = selected!);
     _homeCountryConfirmed = true;
     _homeCountryReconfirm = false;
     _saveSettings();
@@ -2715,18 +3032,40 @@ class _HomePageState extends State<HomePage> {
     try {
       final f = await _settingsFile();
       if (!await f.exists()) {
-        // 신규 사용자: 기기 지역 기본값을 첫 실행 확인 흐름에서 보여준다.
-        homeCountry = defaultHomeCountry();
+        // 신규 사용자: 기기 언어로 시작하고(#30), 기기 지역 기본값을
+        // 첫 실행 확인 흐름에서 보여준다. 데이터에 없는 지역이면
+        // 빈 값으로 두고 직접 고르게 한다(#31).
+        final lang = resolveUiLang(
+          saved: null,
+          hasSettingsFile: false,
+          deviceLanguageCode:
+              WidgetsBinding.instance.platformDispatcher.locale.languageCode,
+        );
+        if (mounted) {
+          setState(() {
+            _s = AppStrings(lang);
+            uiLangNotifier.value = lang;
+          });
+        }
+        homeCountry = resolveHomeCountry(
+          saved: null,
+          hasSettingsFile: false,
+          localeDefault: defaultHomeCountry(),
+        );
         _needsHomeCountryConfirm = true;
         return;
       }
       final m = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
       if (!mounted) return;
       setState(() {
-        final ui = m['uiLang'] as String?;
-        if (ui != null && AppStrings.supported.contains(ui)) {
-          _s = AppStrings(ui);
-        }
+        final lang = resolveUiLang(
+          saved: m['uiLang'] as String?,
+          hasSettingsFile: true,
+          deviceLanguageCode:
+              WidgetsBinding.instance.platformDispatcher.locale.languageCode,
+        );
+        _s = AppStrings(lang);
+        uiLangNotifier.value = lang;
         _folderLang = FolderLang.values.firstWhere(
           (e) => e.name == m['folderLang'],
           orElse: () => FolderLang.followUi,
@@ -3550,6 +3889,7 @@ class _HomePageState extends State<HomePage> {
         double? nativeLat;
         double? nativeLng;
         String? nativeDate;
+        String? nativeOffset;
         try {
           final exif = await _saf.invokeMapMethod<String, dynamic>('readExif', {
             'uri': uri,
@@ -3558,6 +3898,7 @@ class _HomePageState extends State<HomePage> {
           nativeLat = (exif?['lat'] as num?)?.toDouble();
           nativeLng = (exif?['lng'] as num?)?.toDouble();
           nativeDate = exif?['date'] as String?;
+          nativeOffset = exif?['offset'] as String?;
           durationMs ??= (exif?['duration'] as num?)?.toInt();
         } catch (_) {}
         List<int> head = const [];
@@ -3588,6 +3929,7 @@ class _HomePageState extends State<HomePage> {
           nativeLat: nativeLat,
           nativeLng: nativeLng,
           nativeDate: nativeDate,
+          nativeOffset: nativeOffset,
           albumId: m['albumId']?.toString(),
           isVideo: isVideo,
           durationMs: durationMs,
@@ -3605,7 +3947,7 @@ class _HomePageState extends State<HomePage> {
       _closeClassifyDialog();
     }
     if (classifyCancelled) {
-      _toast('분류를 취소했어요');
+      _toast(_s.classifyCancelled);
       return;
     }
     _setPhotos(items, sample: false);
@@ -3634,6 +3976,7 @@ class _HomePageState extends State<HomePage> {
             double? nativeLat;
             double? nativeLng;
             String? nativeDate;
+            String? nativeOffset;
             int? durationMs;
             try {
               final meta = await _saf.invokeMapMethod<String, dynamic>(
@@ -3643,6 +3986,7 @@ class _HomePageState extends State<HomePage> {
               nativeLat = (meta?['lat'] as num?)?.toDouble();
               nativeLng = (meta?['lng'] as num?)?.toDouble();
               nativeDate = meta?['date'] as String?;
+              nativeOffset = meta?['offset'] as String?;
               durationMs = (meta?['duration'] as num?)?.toInt();
             } catch (_) {}
             String? thumb;
@@ -3665,6 +4009,7 @@ class _HomePageState extends State<HomePage> {
                 nativeLat: nativeLat,
                 nativeLng: nativeLng,
                 nativeDate: nativeDate,
+                nativeOffset: nativeOffset,
                 manualPick: true,
                 isVideo: true,
                 durationMs: durationMs,
@@ -3680,7 +4025,7 @@ class _HomePageState extends State<HomePage> {
         _closeClassifyDialog();
       }
       if (classifyCancelled) {
-        _toast('분류를 취소했어요');
+        _toast(_s.classifyCancelled);
         return;
       }
       _setPhotos(items, sample: false);
@@ -3983,13 +4328,13 @@ class _HomePageState extends State<HomePage> {
     final out = <(PhotoItem, String)>[];
     final periodSet = _period != null;
     for (final p in _photos) {
-      final reason = excludedReason(
+      final reason = excludedReasonFor(
         p,
         inPeriod: !periodSet || _periodPhotos.contains(p),
         includeDomestic: _includeDomestic,
         dateOnly: _dateOnlyActive,
       );
-      if (reason != null) out.add((p, reason));
+      if (reason != null) out.add((p, excludedReasonLabel(reason, _s)));
     }
     return out;
   }
@@ -4043,7 +4388,7 @@ class _HomePageState extends State<HomePage> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('정리에서 빠지는 ${items.length}개'),
+        title: Text(_s.excludedTitle(items.length)),
         content: SizedBox(
           width: double.maxFinite,
           child: ListView.builder(
@@ -4214,7 +4559,7 @@ class _HomePageState extends State<HomePage> {
                         _showExcludedDetail();
                       },
                       child: Text(
-                        '빠지는 ${_excludedItems().length}개 이유 보기 ›',
+                        _s.excludedReasonsLink(_excludedItems().length),
                         style: TextStyle(
                           color: kCoral,
                           fontSize: 13,
@@ -4234,7 +4579,7 @@ class _HomePageState extends State<HomePage> {
                     return Padding(
                       padding: const EdgeInsets.only(top: 2),
                       child: Text(
-                        '중복 파일명 $dup종은 뒤에 (1) 붙여 저장돼요',
+                        _s.duplicateNamesNote(dup),
                         style: TextStyle(color: kMuted, fontSize: 12),
                       ),
                     );
@@ -4556,7 +4901,7 @@ class _HomePageState extends State<HomePage> {
     final storageFull = batch.storageFull;
     for (final (p, e) in batch.failures) {
       firstError ??= e.toString();
-      failures.add((p, '복사 실패: $e'));
+      failures.add((p, _s.copyFailedReason(e)));
       _log('정리 실패 ${p.name}: $e');
     }
     if (copiedForDelete.isNotEmpty) {
@@ -4711,11 +5056,7 @@ class _HomePageState extends State<HomePage> {
         ? '${_destTreeName ?? ''} / ${_fs.rootFolder}'
         : 'Pictures/PinPiece/${_fs.rootFolder}';
     final cancelNote = cancelled
-        ? '${_s.lang == 'en'
-              ? '$done photo(s) already moved stay as they are. ${targets.length - done - skippedAlready} photo(s) were not moved.'
-              : _s.lang == 'ja'
-              ? 'すでに移動した$done枚はそのままです。残り${targets.length - done - skippedAlready}枚は移動していません。'
-              : '이미 옮긴 $done장은 그대로 있고, 나머지 ${targets.length - done - skippedAlready}장은 옮기지 않았어요.'}\n\n'
+        ? '${_s.organizeCancelledNote(done, targets.length - done - skippedAlready)}\n\n'
         : '';
     if (!mounted) return;
     final excluded = _excludedItems();
@@ -4734,11 +5075,7 @@ class _HomePageState extends State<HomePage> {
       builder: (ctx) => AlertDialog(
         title: Text(
           cancelled
-              ? (_s.lang == 'en'
-                    ? 'Organizing cancelled'
-                    : _s.lang == 'ja'
-                    ? '整理をキャンセルしました'
-                    : '정리를 취소했어요')
+              ? _s.organizeCancelledTitle
               : failed == 0
               ? _s.doneTitle
               : _s.resultTitle,
@@ -4767,7 +5104,7 @@ class _HomePageState extends State<HomePage> {
                 if (failures.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Text(
-                    '실패한 ${failures.length}개',
+                    _s.failedItemsTitle(failures.length),
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                   for (final f in failures) _photoReasonRow(f.$1, f.$2),
@@ -4775,23 +5112,23 @@ class _HomePageState extends State<HomePage> {
                 if (deleteFailures.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Text(
-                    '복사는 됐지만 원본이 남은 ${deleteFailures.length}개',
+                    _s.copiedOriginalsLeftTitle(deleteFailures.length),
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                   for (final f in deleteFailures)
-                    _photoReasonRow(f, '원본이 그대로 있어요'),
+                    _photoReasonRow(f, _s.originalStillThere),
                 ],
                 if (excluded.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Text(
-                    '정리에서 빠진 ${excluded.length}개',
+                    _s.excludedItemsTitle(excluded.length),
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                   for (final e in excluded.take(50))
                     _photoReasonRow(e.$1, e.$2),
                   if (excluded.length > 50)
                     Text(
-                      '… 외 ${excluded.length - 50}개',
+                      _s.moreItems(excluded.length - 50),
                       style: const TextStyle(fontSize: 12),
                     ),
                 ],
@@ -4803,7 +5140,7 @@ class _HomePageState extends State<HomePage> {
           if (failures.isNotEmpty)
             TextButton(
               onPressed: () => Navigator.pop(ctx, 'retry'),
-              child: const Text('실패한 것만 다시 시도'),
+              child: Text(_s.retryFailedOnly),
             ),
           if (retryableDelete.isNotEmpty)
             TextButton(
@@ -5359,7 +5696,10 @@ class _HomePageState extends State<HomePage> {
                             label: Text(label),
                             selected: _s.lang == code,
                             onSelected: (_) {
-                              setState(() => _s = AppStrings(code));
+                              setState(() {
+                                _s = AppStrings(code);
+                                uiLangNotifier.value = code;
+                              });
                               setSheet(() {});
                               _saveSettings();
                             },
@@ -5369,20 +5709,20 @@ class _HomePageState extends State<HomePage> {
                   ),
                   SizedBox(height: 18),
                   Text(
-                    '스타일',
+                    _s.styleTitle,
                     style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                   ),
                   SizedBox(height: 4),
                   Text(
-                    '바탕과 카드 모양이 바뀌어요. 로고는 그대로예요.',
+                    _s.styleHint,
                     style: TextStyle(fontSize: 12.5, color: kMuted),
                   ),
                   const SizedBox(height: 10),
                   Row(
                     children: [
-                      for (final (value, label) in const [
-                        (0, '종이 우표'),
-                        (1, '깔끔한 스타일'),
+                      for (final (value, label) in [
+                        (0, _s.styleStamp),
+                        (1, _s.styleClean),
                       ])
                         Expanded(
                           child: Padding(
@@ -5501,12 +5841,12 @@ class _HomePageState extends State<HomePage> {
                   ),
                   SizedBox(height: 18),
                   Text(
-                    '스킨 색',
+                    _s.skinColorTitle,
                     style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                   ),
                   SizedBox(height: 4),
                   Text(
-                    '버튼·칩·스위치 색이 함께 바뀌어요.',
+                    _s.skinColorHint,
                     style: TextStyle(fontSize: 12.5, color: kMuted),
                   ),
                   const SizedBox(height: 10),
@@ -5571,7 +5911,7 @@ class _HomePageState extends State<HomePage> {
                             ),
                             SizedBox(height: 5),
                             Text(
-                              kSkins[i].label,
+                              _s.skinName(kSkins[i].id),
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: selected
@@ -5665,15 +6005,20 @@ class _HomePageState extends State<HomePage> {
                     title: Text(_s.homeCountry),
                     subtitle: Text(_s.homeCountryHint),
                     trailing: DropdownButton<String>(
-                      value: homeCountryOptions.contains(homeCountry)
-                          ? homeCountry
-                          : kHomeCountry,
+                      value: homeCountry,
                       items: [
-                        for (final c in homeCountryOptions)
+                        for (final c in homeCountryOptionsFor(
+                          _s.lang,
+                          deviceCountry: defaultHomeCountry(),
+                        ))
                           DropdownMenuItem(
                             value: c,
                             child: Text(countryNameIn(c, _s.lang)),
                           ),
+                        DropdownMenuItem(
+                          value: '',
+                          child: Text(_s.homeCountryNone),
+                        ),
                       ],
                       onChanged: (v) {
                         if (v == null) return;
@@ -5974,7 +6319,7 @@ class _HomePageState extends State<HomePage> {
                       Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          'PinPiece 0.5.21\n'
+                          'PinPiece 0.5.22\n'
                           'organized=$_organizedCount lifetime=$_lifetimeOwned '
                           'phase=${_entitlementPhase.name} '
                           'price=${_lifetimePrice ?? '-'} '
@@ -6057,17 +6402,16 @@ class _HomePageState extends State<HomePage> {
 
   /// 스크린샷 하단 바: 홈 · 지도 · 폴더 · 스탬프
   Widget _bottomIconBar() {
-    final ko = _s.lang == 'ko';
     final items = <(IconData, String, bool, VoidCallback)>[
       (
         Icons.home_outlined,
-        ko ? '홈' : 'Home',
+        _s.navHome,
         _appMode == AppMode.organize,
         () => _setAppMode(AppMode.organize),
       ),
       (
         Icons.map_outlined,
-        ko ? '지도' : 'Map',
+        _s.navMap,
         _appMode == AppMode.view && _viewTab == 0,
         () => setState(() {
           _appMode = AppMode.view;
@@ -6076,7 +6420,7 @@ class _HomePageState extends State<HomePage> {
       ),
       (
         Icons.folder_outlined,
-        ko ? '폴더' : 'Folders',
+        _s.navFolders,
         _appMode == AppMode.view && _viewTab == 1,
         () => setState(() {
           _appMode = AppMode.view;
@@ -6085,7 +6429,7 @@ class _HomePageState extends State<HomePage> {
       ),
       (
         Icons.local_post_office_outlined,
-        ko ? '스탬프' : 'Stamps',
+        _s.navStamps,
         _appMode == AppMode.view && _viewTab == 2,
         () => setState(() {
           _appMode = AppMode.view;
@@ -6344,14 +6688,7 @@ class _HomePageState extends State<HomePage> {
         b.month,
         b.day,
       ).difference(DateTime(a.year, a.month, a.day)).inDays;
-      dateLine =
-          '${a.year}년 ${a.month}월 ${a.day}일 – ${b.month}월 ${b.day}일'
-          '${days > 0 ? ' · ${_s.nightsDays(days, days + 1)}' : ''}';
-      if (_s.lang != 'ko') {
-        dateLine =
-            '${a.year}.${a.month}.${a.day} – ${b.year}.${b.month}.${b.day}'
-            '${days > 0 ? ' · ${_s.nightsDays(days, days + 1)}' : ''}';
-      }
+      dateLine = _s.tripDateRange(a, b, days);
     }
     final memo = _memos['$country/$tripLabel'];
     return Card(
@@ -7079,17 +7416,10 @@ class _HomePageState extends State<HomePage> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              summaryChip(
-                Icons.public,
-                _s.lang == 'ko'
-                    ? '나라 $countryCount'
-                    : '$countryCount countries',
-              ),
+              summaryChip(Icons.public, _s.countriesCount(countryCount)),
               summaryChip(
                 Icons.location_city_outlined,
-                _s.lang == 'ko'
-                    ? '도시 ${cityMap.length}'
-                    : '${cityMap.length} cities',
+                _s.cityCountChip(cityMap.length),
               ),
               summaryChip(Icons.photo_outlined, _countLabel(filtered)),
             ],
@@ -7114,7 +7444,7 @@ class _HomePageState extends State<HomePage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    _s.lang == 'ko' ? '지도에 기록된 앨범' : 'Albums on the map',
+                    _s.albumsOnMap,
                     style: const TextStyle(
                       fontSize: 19,
                       fontWeight: FontWeight.w800,
@@ -8096,9 +8426,7 @@ class _HomePageState extends State<HomePage> {
                     border: Border.all(color: kBorder),
                   ),
                   child: Text(
-                    _s.lang == 'ko'
-                        ? '아직 분류할 사진이 선택되지 않았어요.'
-                        : 'No photos selected yet.',
+                    _s.noPhotosSelectedYet,
                     textAlign: TextAlign.center,
                     style: TextStyle(color: kMuted),
                   ),
@@ -8125,7 +8453,7 @@ class _HomePageState extends State<HomePage> {
             padding: const EdgeInsets.fromLTRB(20, 16, 10, 24),
             children: [
               Text(
-                _s.lang == 'ko' ? '폴더 구성' : 'Folder setup',
+                _s.folderComposition,
                 style: const TextStyle(
                   fontSize: 21,
                   fontWeight: FontWeight.w800,
@@ -8166,7 +8494,7 @@ class _HomePageState extends State<HomePage> {
             padding: const EdgeInsets.fromLTRB(16, 16, 20, 24),
             children: [
               Text(
-                _s.lang == 'ko' ? '이렇게 정리돼요' : _s.resultPreview,
+                _s.resultPreview,
                 style: const TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.w800,
@@ -8805,11 +9133,20 @@ class _PlacePickerSheetState extends State<_PlacePickerSheet> {
   Widget build(BuildContext context) {
     final s = widget.strings;
     final photo = widget.photo;
+    final q = _query.toLowerCase();
     final filtered = _query.isEmpty
         ? kCities
         : kCities
               .where(
-                (c) => c.city.contains(_query) || c.country.contains(_query),
+                (c) =>
+                    c.city.toLowerCase().contains(q) ||
+                    c.country.toLowerCase().contains(q) ||
+                    cityNameIn(c.city, 'en').toLowerCase().contains(q) ||
+                    cityNameIn(c.city, 'ja').toLowerCase().contains(q) ||
+                    cityNameIn(c.city, s.lang).toLowerCase().contains(q) ||
+                    countryNameIn(c.country, 'en').toLowerCase().contains(q) ||
+                    countryNameIn(c.country, 'ja').toLowerCase().contains(q) ||
+                    countryNameIn(c.country, s.lang).toLowerCase().contains(q),
               )
               .toList();
     return DraggableScrollableSheet(
@@ -8829,14 +9166,14 @@ class _PlacePickerSheetState extends State<_PlacePickerSheet> {
             SizedBox(height: 4),
             Text(
               photo.place != null
-                  ? '${photo.place!.country} ${photo.place!.city}'
+                  ? '${countryNameIn(photo.place!.country, s.lang)} ${cityNameIn(photo.place!.city, s.lang)}'
                   : s.noLocation,
               style: TextStyle(color: kMuted),
             ),
             if (photo.borderNeedsReview) ...[
               const SizedBox(height: 6),
               Text(
-                '${s.needsReview}: ${photo.borderOtherPlace != null ? s.borderReviewNote(photo.borderOtherPlace!) : s.farCityNote((photo.distanceKm ?? 0).round())}',
+                '${s.needsReview}: ${photo.borderOtherPlace != null ? s.borderReviewNote('${countryNameIn(photo.borderOtherPlace!.country, s.lang)} ${cityNameIn(photo.borderOtherPlace!.city, s.lang)}') : s.farCityNote((photo.distanceKm ?? 0).round())}',
                 style: TextStyle(color: kCoral, fontSize: 13),
               ),
             ],
@@ -8846,8 +9183,8 @@ class _PlacePickerSheetState extends State<_PlacePickerSheet> {
                 onPressed: () => Navigator.pop(ctx, photo.recommended),
                 icon: const Icon(Icons.auto_awesome),
                 label: Text(
-                  '${s.applyRecommendation}: ${photo.recommended!.country} ${photo.recommended!.city}'
-                  '${photo.recommendReason != null ? ' (${photo.recommendReason})' : ''}',
+                  '${s.applyRecommendation}: ${countryNameIn(photo.recommended!.country, s.lang)} ${cityNameIn(photo.recommended!.city, s.lang)}'
+                  '${photo.recommendReason != null ? ' (${recommendReasonLabel(photo.recommendReason!, s)})' : ''}',
                 ),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(48),
@@ -8880,7 +9217,9 @@ class _PlacePickerSheetState extends State<_PlacePickerSheet> {
                   return ListTile(
                     dense: true,
                     leading: Text(flagEmoji(c.country)),
-                    title: Text('${c.city} · ${c.country}'),
+                    title: Text(
+                      '${cityNameIn(c.city, s.lang)} · ${countryNameIn(c.country, s.lang)}',
+                    ),
                     onTap: () => Navigator.pop(ctx, c),
                   );
                 },
@@ -8914,7 +9253,7 @@ class _PhotoTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = photo.place != null
-        ? '${photo.borderNeedsReview
+        ? '${photo.tripEdge != null ? '${photo.tripEdge == TripEdgeKind.departure ? strings.departureDay : strings.returnDay} · ' : ''}${photo.borderNeedsReview
               ? '${strings.needsReview} · '
               : photo.inferredPlace
               ? '${photo.inferenceConfidence == InferenceConfidence.low ? strings.inferredLow : strings.inferred} · '
@@ -9074,13 +9413,7 @@ class _PhotoViewerPageState extends State<_PhotoViewerPage> {
                           if (ok != true && mounted) {
                             messenger.showSnackBar(
                               SnackBar(
-                                content: Text(
-                                  widget.strings.lang == 'en'
-                                      ? 'Could not open the video.'
-                                      : widget.strings.lang == 'ja'
-                                      ? '動画を開けませんでした。'
-                                      : '영상을 열 수 없어요.',
-                                ),
+                                content: Text(widget.strings.videoOpenFailed),
                               ),
                             );
                           }

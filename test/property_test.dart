@@ -122,7 +122,7 @@ void main() {
                   );
               final isTarget =
                   visible && isOrganizeTarget(p, dateOnly: dateOnly);
-              final reason = excludedReason(
+              final reason = excludedReasonFor(
                 p,
                 inPeriod: inPeriod,
                 includeDomestic: includeDomestic,

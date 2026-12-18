@@ -898,6 +898,7 @@ class MainActivity : FlutterActivity() {
         var lat: Double? = null
         var lng: Double? = null
         var date: String? = null
+        var offset: String? = null
 
         fun tryParse(u: Uri) {
             try {
@@ -913,6 +914,12 @@ class MainActivity : FlutterActivity() {
                     if (date == null) {
                         date = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
                             ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+                    }
+                    if (offset == null && Build.VERSION.SDK_INT >= 24) {
+                        // 촬영시각 UTC 변환용 OffsetTimeOriginal (#27)
+                        offset = exif.getAttribute(
+                            ExifInterface.TAG_OFFSET_TIME_ORIGINAL
+                        )
                     }
                 }
             } catch (_: Exception) {
@@ -935,8 +942,8 @@ class MainActivity : FlutterActivity() {
                 if (lat == null) tryParse(mediaUri)
             }
         }
-        if (lat == null || date == null) tryParse(uri)
-        return mapOf("lat" to lat, "lng" to lng, "date" to date)
+        if (lat == null || date == null || offset == null) tryParse(uri)
+        return mapOf("lat" to lat, "lng" to lng, "date" to date, "offset" to offset)
     }
 
     /**
