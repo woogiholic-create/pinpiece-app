@@ -58,8 +58,8 @@ for i in $(seq 0 39); do
   adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
     -d "file:///sdcard/Pictures/ci-k1/ci_k1_$i.jpg" >/dev/null || true
 done
-adb shell content call --uri content://media --method scan_volume \
-  --arg external_primary >/dev/null 2>&1 || true
+timeout 20 adb shell content call --uri content://media \
+  --method scan_volume --arg external_primary >/dev/null 2>&1 || true
 # 미디어 스캔이 반영될 시간을 준다.
 sleep 8
 flutter test integration_test/app_test.dart \
