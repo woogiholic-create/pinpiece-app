@@ -618,6 +618,31 @@ const kHomeCountry = '한국';
 /// 빈 문자열이면 "목록에 없음" — 모든 나라를 해외로 본다 (#31).
 String homeCountry = kHomeCountry;
 
+/// 해외 영토 → 본국 (Park 결정 2026-12-18).
+///
+/// 괌·사이판(북마리아나제도)·푸에르토리코는 미국과 같은 나라로
+/// 판정하고, 폴더·화면 이름 표기만 영토 이름 그대로 쓴다. 같은
+/// 원칙으로 데이터셋의 다른 영토(아루바·버뮤다·홍콩·마카오)도
+/// 본국과 동일 취급한다. 국내/해외 판정, 거주 국가 비교, 공항
+/// 판정, 국경 경합 판정 같은 나라 단위 로직은 이 매핑을 거친다.
+const kTerritorySovereign = <String, String>{
+  '괌': '미국',
+  '북마리아나제도': '미국',
+  '푸에르토리코': '미국',
+  '아루바': '네덜란드',
+  '버뮤다': '영국',
+  '홍콩': '중국',
+  '마카오': '중국',
+};
+
+/// 영토면 본국 이름, 아니면 그대로. 표시 이름은 바꾸지 않는다.
+String sovereignCountry(String country) =>
+    kTerritorySovereign[country] ?? country;
+
+/// 두 나라 표기가 본국 기준으로 같은 나라인지 (괌 == 미국).
+bool sameSovereignCountry(String a, String b) =>
+    a.isNotEmpty && sovereignCountry(a) == sovereignCountry(b);
+
 /// 기기 지역 코드 → 한국어 나라명 (거주 국가 기본값용).
 /// 데이터셋 나라 전체를 ISO 코드 표(kCountryIso) 역방향으로 찾는다.
 /// 데이터에 없는 나라(예: SA)면 null — 임의로 '한국'을 고르지 않고
@@ -905,6 +930,7 @@ class PhotoItem {
   CityInfo? borderOtherPlace; // 경합하는 다른 나라 도시 (표시용, 먼 도시면 null)
   bool borderFarFromCity = false; // 가장 가까운 도시가 멀어 분류가 흔들릴 수 있음
   TripEdgeKind? tripEdge; // 출국/귀국일 국내(공항) 사진으로 여행에 포함
+  bool farDomesticTrip = false; // 거주지에서 먼 국내 여행 사진 (#33)
   CityInfo? tripEdgePlace; // 합류할 여행 기준 도시 (폴더 결정용)
   final String? albumId; // 직접 고른 앨범 id (앨범 단위 추정 분류용)
   bool recommendedFromAlbum = false; // 같은 앨범 GPS 사진 기준 추정
@@ -934,7 +960,11 @@ class PhotoItem {
   });
 
   bool get hasGps => lat != null && lng != null;
-  bool get isDomestic => place?.country == homeCountry;
+
+  /// 국내 판정은 본국 기준: 거주국이 미국이면 괌·사이판·
+  /// 푸에르토리코 사진도 국내다 (이름 표기는 영토 그대로).
+  bool get isDomestic =>
+      place != null && sameSovereignCountry(place!.country, homeCountry);
 
   /// 폴더 결정용 나라/도시. 출국·귀국일 국내 사진은 합류할 여행의
   /// 기준 도시를 쓴다 (타일 표시의 실제 촬영지는 place 그대로).
@@ -1027,6 +1057,7 @@ bool isVisiblePhoto(
   return includeDomestic ||
       p.manualPick ||
       p.tripEdge != null ||
+      p.farDomesticTrip ||
       p.borderFarFromCity ||
       !p.isDomestic;
 }
@@ -1036,16 +1067,24 @@ bool isVisiblePhoto(
 /// gps: 기존 방식 — GPS 나라/도시 분류 + 무GPS 추정.
 enum PeriodFolderMode { gps, dateOnly }
 
-/// 날짜 방식 폴더 이름: 기간 범위를 기존 날짜 표기(yy.m.d)로.
-/// 예: 26.1.3-1.10 / 같은 날이면 26.1.3 / 해가 바뀌면 25.12.28-26.1.3
+/// 날짜 폴더 표기용 두 자리 숫자 (월·일 0 채움, #34).
+/// 이름순 정렬이 날짜순과 같아지게 모든 날짜 폴더명에 쓴다.
+String _pad2(int v) => v.toString().padLeft(2, '0');
+
+/// 날짜 방식 폴더 이름: 기간 범위를 yy.mm.dd 표기(월·일 0 채움)로.
+/// 예: 26.01.03-01.10 / 같은 날이면 26.01.03 / 해가 바뀌면
+/// 25.12.28-26.01.03. 기존 폴더는 그대로 두고 새 정리부터 적용.
 String dateRangeFolderName(DateTime start, DateTime end) {
-  String ymd(DateTime d) => '${d.year % 100}.${d.month}.${d.day}';
+  String ymd(DateTime d) =>
+      '${_pad2(d.year % 100)}.${_pad2(d.month)}.${_pad2(d.day)}';
   final sameDay =
       start.year == end.year &&
       start.month == end.month &&
       start.day == end.day;
   if (sameDay) return ymd(start);
-  if (start.year == end.year) return '${ymd(start)}-${end.month}.${end.day}';
+  if (start.year == end.year) {
+    return '${ymd(start)}-${_pad2(end.month)}.${_pad2(end.day)}';
+  }
   return '${ymd(start)}-${ymd(end)}';
 }
 
@@ -1080,6 +1119,7 @@ ExcludedReason? excludedReasonFor(
   if (!includeDomestic &&
       !p.manualPick &&
       p.tripEdge == null &&
+      !p.farDomesticTrip &&
       !p.borderFarFromCity &&
       p.isDomestic) {
     return const ExcludedReason(ExcludedReasonCode.domestic);
@@ -1159,7 +1199,7 @@ nearestCityCheck(double lat, double lng) {
   CityInfo other = best;
   double otherKm = double.infinity;
   for (final c in kCities) {
-    if (c.country == best.country) continue;
+    if (sameSovereignCountry(c.country, best.country)) continue;
     final km = _haversineKm(lat, lng, c.lat, c.lng);
     if (km < otherKm) {
       otherKm = km;
@@ -1569,8 +1609,9 @@ void computeRecommendations(List<PhotoItem> photos) {
     if (gpsInAlbum.isEmpty) return;
     final countryCount = <String, int>{};
     for (final g in gpsInAlbum) {
-      countryCount[g.place!.country] =
-          (countryCount[g.place!.country] ?? 0) + 1;
+      // 영토와 본국은 같은 나라로 센다 (괌+미국 앨범도 한 여행).
+      final key = sovereignCountry(g.place!.country);
+      countryCount[key] = (countryCount[key] ?? 0) + 1;
     }
     final sortedCountries = countryCount.entries.toList()
       ..sort((a, b) {
@@ -1584,7 +1625,7 @@ void computeRecommendations(List<PhotoItem> photos) {
       return;
     }
     final dominantGps = gpsInAlbum
-        .where((g) => g.place!.country == dominant.key)
+        .where((g) => sovereignCountry(g.place!.country) == dominant.key)
         .toList();
     for (final p in albumPhotos) {
       if (p.place != null) continue;
@@ -1655,7 +1696,7 @@ void computeRecommendations(List<PhotoItem> photos) {
 
 /// 여행 묶음: 날짜 간격 21일 초과면 다른 여행. 이어진 여행은 한 폴더로 합침.
 void assignTrips(List<PhotoItem> items) {
-  String ym(DateTime d) => '${d.year % 100}.${d.month}';
+  String ym(DateTime d) => '${_pad2(d.year % 100)}.${_pad2(d.month)}';
   final placed = items.where((p) => p.place != null).toList();
   // 추정 분류된 항목은 촬영시간이 수신일로 밀렸을 수 있어 여행 구간을
   // 스스로 만들지 않고, 아래에서 같은 앨범/도시 GPS 사진의 구간을 따른다.
@@ -1689,7 +1730,9 @@ void assignTrips(List<PhotoItem> items) {
     final d = segStart['${tripOf[p]}/${p.place!.country}']!;
     p.tripLabel = ym(d);
     final label = '${ym(d)}_${p.place!.country}';
-    p.segmentDate = (labelCount[label] ?? 0) > 1 ? '${ym(d)}.${d.day}' : ym(d);
+    p.segmentDate = (labelCount[label] ?? 0) > 1
+        ? '${ym(d)}.${_pad2(d.day)}'
+        : ym(d);
   }
   for (final p in placed.where((p) => p.takenAt == null || p.inferredPlace)) {
     final sameAlbum = dated.where(
@@ -1726,6 +1769,7 @@ void assignTrips(List<PhotoItem> items) {
     p.tripLabel = ref?.tripLabel;
     p.segmentDate = ref?.segmentDate;
   }
+  markFarDomesticTrips(items);
   markTripEdgeDomesticPhotos(
     items,
     radiusKm: tripEdgeRadiusKm,
@@ -1750,6 +1794,126 @@ const kTripEdgeRadiusKm = 4.0;
 double tripEdgeRadiusKm = kTripEdgeRadiusKm;
 int tripEdgeWindowHours = 24;
 
+/// 먼 국내 여행도 정리할지 (설정, 기본 켜짐 — Park 결정 #33).
+bool farDomesticTripEnabled = true;
+
+/// 거주지에서 이 거리(km)를 넘게 떨어진 국내 사진 묶음은 여행으로
+/// 본다 (#33). 뉴욕→호놀룰루·도쿄→오키나와·서울→제주/부산은 넘고,
+/// 도쿄→요코하마·서울→강릉 같은 일상 이동은 넘지 않는 기준.
+const kFarDomesticKm = 300.0;
+
+/// 거주지를 추정할 수 없을 때(여행 앨범만 고른 경우) 그 자체로
+/// 먼 국내 여행으로 보는 지역 도시. 비행기로 가는 섬·먼 지역만
+/// 넣어 일상 사진이 딸려 들어가지 않게 한다.
+const kFarDomesticRegionCities = <String>{
+  '호놀룰루', // 하와이
+  '앵커리지', // 알래스카
+  '오키나와',
+  '이시가키',
+  '미야코지마',
+  '요나구니',
+  '삿포로', // 홋카이도
+  '제주',
+  '서귀포',
+};
+
+/// 거주지 기준 도시 추정: 국내 GPS 사진이 가장 많은 촬영일 수로
+/// 찍힌 도시. 촬영일이 8일 이상이거나 기간이 90일 이상 벌어져
+/// 있어야 거주지로 인정한다 (여행 앨범만 고르면 거주지 없음).
+CityInfo? inferHomeCity(List<PhotoItem> items) {
+  final days = <String, Set<String>>{};
+  final first = <String, DateTime>{};
+  final last = <String, DateTime>{};
+  final cityOf = <String, CityInfo>{};
+  for (final p in items) {
+    if (p.place == null || !p.isDomestic || p.takenAt == null) continue;
+    if (p.inferredPlace) continue;
+    final key = '${p.place!.country}/${p.place!.city}';
+    cityOf[key] = p.place!;
+    final d = p.takenAt!;
+    days.putIfAbsent(key, () => {}).add('${d.year}-${d.month}-${d.day}');
+    if (first[key] == null || d.isBefore(first[key]!)) first[key] = d;
+    if (last[key] == null || d.isAfter(last[key]!)) last[key] = d;
+  }
+  String? bestKey;
+  var bestDays = 0;
+  days.forEach((key, set) {
+    if (set.length > bestDays) {
+      bestDays = set.length;
+      bestKey = key;
+    }
+  });
+  if (bestKey == null) return null;
+  final span = last[bestKey]!.difference(first[bestKey]!);
+  if (bestDays < 8 && span < const Duration(days: 90)) return null;
+  return cityOf[bestKey];
+}
+
+/// 먼 국내 여행 사진에 farDomesticTrip 표시를 붙인다 (#33).
+///
+/// - 거주지(위 [inferHomeCity])에서 [kFarDomesticKm] 넘게 떨어진
+///   국내 GPS 사진은 여행으로 분류한다. 일상 국내 사진은 기존대로
+///   제외된다.
+/// - 거주지를 추정할 수 없으면 [kFarDomesticRegionCities]의 섬·먼
+///   지역 사진만, 촬영일이 21일 이내·기간 45일 이내인 묶음일 때
+///   여행으로 본다 (그 지역에 사는 사람의 일상 사진 방지).
+/// - 한 도시에서 30일 이상·90일 이상 기간으로 찍힌 사진은 두 번째
+///   거주지로 보고 여행으로 보지 않는다.
+/// - 표시된 사진은 국내 제외를 빠져 여행 폴더로 정리되고, 무료
+///   장수도 해외 여행과 똑같이 차감된다. 출국·귀국 공항 사진
+///   규칙([markTripEdgeDomesticPhotos])도 이 여행 구간에 붙는다.
+void markFarDomesticTrips(List<PhotoItem> items) {
+  for (final p in items) {
+    p.farDomesticTrip = false;
+  }
+  if (!farDomesticTripEnabled || homeCountry.isEmpty) return;
+  final domestic = items
+      .where(
+        (p) =>
+            p.place != null &&
+            p.isDomestic &&
+            p.takenAt != null &&
+            !p.inferredPlace &&
+            p.hasGps,
+      )
+      .toList();
+  if (domestic.isEmpty) return;
+  // 도시별 촬영일/기간 (거주지성 판정용).
+  final cityDays = <String, Set<String>>{};
+  final cityFirst = <String, DateTime>{};
+  final cityLast = <String, DateTime>{};
+  for (final p in domestic) {
+    final key = '${p.place!.country}/${p.place!.city}';
+    final d = p.takenAt!;
+    cityDays.putIfAbsent(key, () => {}).add('${d.year}-${d.month}-${d.day}');
+    if (cityFirst[key] == null || d.isBefore(cityFirst[key]!)) {
+      cityFirst[key] = d;
+    }
+    if (cityLast[key] == null || d.isAfter(cityLast[key]!)) cityLast[key] = d;
+  }
+  bool residenceLike(String key) =>
+      (cityDays[key]?.length ?? 0) >= 30 &&
+      cityLast[key]!.difference(cityFirst[key]!) >= const Duration(days: 90);
+  final home = inferHomeCity(items);
+  for (final p in domestic) {
+    final key = '${p.place!.country}/${p.place!.city}';
+    if (residenceLike(key)) continue;
+    if (home != null) {
+      if (p.place!.city == home.city &&
+          sameSovereignCountry(p.place!.country, home.country)) {
+        continue;
+      }
+      final km = _haversineKm(p.lat!, p.lng!, home.lat, home.lng);
+      if (km > kFarDomesticKm) p.farDomesticTrip = true;
+    } else if (kFarDomesticRegionCities.contains(p.place!.city) &&
+        (cityDays[key]?.length ?? 0) <= 21 &&
+        cityLast[key]!.difference(cityFirst[key]!) <=
+            const Duration(days: 45)) {
+      p.farDomesticTrip = true;
+    }
+  }
+}
+
 /// 가장 가까운 공항과 거리(km). GPS가 없으면 null.
 /// 공항 목록은 airports.dart의 전 세계 주요 국제공항 (#27).
 ({AirportInfo airport, double km})? nearestAirport(PhotoItem p) {
@@ -1773,7 +1937,10 @@ double? nearestAirportKm(PhotoItem p) => nearestAirport(p)?.km;
 /// 부지가 큰 공항은 airports.dart의 개별 반경을 쓴다.
 bool isAirportPhoto(PhotoItem p, {double radiusKm = kTripEdgeRadiusKm}) {
   final near = nearestAirport(p);
-  if (near == null || near.airport.country != homeCountry) return false;
+  if (near == null ||
+      !sameSovereignCountry(near.airport.country, homeCountry)) {
+    return false;
+  }
   return near.km <= (near.airport.radiusKm ?? radiusKm);
 }
 
@@ -1808,7 +1975,10 @@ DateTime? photoUtcInstant(PhotoItem p) {
     AirportInfo? best;
     var bestKm = double.infinity;
     for (final a in kAirports) {
-      if (p.place != null && a.country != p.place!.country) continue;
+      if (p.place != null &&
+          !sameSovereignCountry(a.country, p.place!.country)) {
+        continue;
+      }
       final km = _haversineKm(p.lat!, p.lng!, a.lat, a.lng);
       if (km < bestKm) {
         bestKm = km;
@@ -1866,12 +2036,13 @@ void markTripEdgeDomesticPhotos(
     p.tripEdge = null;
     p.tripEdgePlace = null;
   }
+  // 여행 구간 기준: 해외 사진 + 먼 국내 여행 사진 (#33 국내선 포함).
   final foreign =
       items
           .where(
             (p) =>
                 p.place != null &&
-                !p.isDomestic &&
+                (!p.isDomestic || p.farDomesticTrip) &&
                 p.takenAt != null &&
                 !p.inferredPlace,
           )
@@ -1911,6 +2082,7 @@ void markTripEdgeDomesticPhotos(
   for (final p in items) {
     if (p.place == null ||
         !p.isDomestic ||
+        p.farDomesticTrip ||
         p.takenAt == null ||
         p.inferredPlace ||
         !isAirportPhoto(p, radiusKm: radiusKm)) {
@@ -3093,6 +3265,7 @@ class _HomePageState extends State<HomePage> {
         }
         styleNotifier.value = m['style'] == 'clean' ? 1 : 0;
         _includeDomestic = m['includeDomestic'] == true;
+        farDomesticTripEnabled = m['farDomesticTrip'] != false;
         tripEdgeRadiusKm =
             ((m['tripEdgeRadiusKm'] as num?)?.toDouble() ?? kTripEdgeRadiusKm)
                 .clamp(1, 10);
@@ -3373,6 +3546,7 @@ class _HomePageState extends State<HomePage> {
           'folderLang': _folderLang.name,
           'depth': _depth.name,
           'includeDomestic': _includeDomestic,
+          'farDomesticTrip': farDomesticTripEnabled,
           'homeCountry': homeCountry,
           'homeCountryConfirmedV2': _homeCountryConfirmed,
           'tripEdgeRadiusKm': tripEdgeRadiusKm,
@@ -4152,7 +4326,7 @@ class _HomePageState extends State<HomePage> {
       path: '',
       name: 'demo.jpg',
       place: const CityInfo('아테네', '그리스', 37.97, 23.72),
-    )..segmentDate = '26.1';
+    )..segmentDate = '26.01';
     final segs = _destSegments(demo).join('/');
     return '$segs/  ($greece · $athens)';
   }
@@ -6040,6 +6214,18 @@ class _HomePageState extends State<HomePage> {
                       _saveSettings();
                     },
                   ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(_s.farDomesticTrip),
+                    subtitle: Text(_s.farDomesticTripHint),
+                    value: farDomesticTripEnabled,
+                    onChanged: (v) {
+                      setState(() => farDomesticTripEnabled = v);
+                      setSheet(() {});
+                      _assignTrips(_photos);
+                      _saveSettings();
+                    },
+                  ),
                   const SizedBox(height: 8),
                   Text(
                     _s.tripEdgeTitle,
@@ -6319,7 +6505,7 @@ class _HomePageState extends State<HomePage> {
                       Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          'PinPiece 0.5.22\n'
+                          'PinPiece 0.5.23\n'
                           'organized=$_organizedCount lifetime=$_lifetimeOwned '
                           'phase=${_entitlementPhase.name} '
                           'price=${_lifetimePrice ?? '-'} '
@@ -8562,6 +8748,9 @@ class _HomePageState extends State<HomePage> {
       countryCoords.putIfAbsent(p.place!.country, () => []).add(p);
       final iso = kCountryIso[p.place!.country];
       if (iso != null) visitedIso.add(iso);
+      // 영토 사진은 본국도 방문한 나라로 칠한다 (괌 → 미국).
+      final sovereignIso = kCountryIso[sovereignCountry(p.place!.country)];
+      if (sovereignIso != null) visitedIso.add(sovereignIso);
       final key = '${p.place!.country}/${p.place!.city}';
       if (seenCity.add(key)) {
         pins.add(MapPin(p.place!.lat, p.place!.lng, p.place!.city));
@@ -9625,7 +9814,7 @@ class _DevComparePageState extends State<_DevComparePage> {
                 '위치 없음 (GPS 없음, 촬영시간 ${dateLabel ?? '없음'}) — 추정 분류 안 되면 제외됨';
           } else {
             final near = nearestCity(lat, lng);
-            if (near.city.country == homeCountry) {
+            if (sameSovereignCountry(near.city.country, homeCountry)) {
               reason =
                   '국내 사진 제외 가능 (${near.city.city}, ${dateLabel ?? '날짜 없음'})';
             } else {

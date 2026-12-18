@@ -346,6 +346,18 @@ class AppStrings {
         'in your gallery.',
     'ja': '表紙$n枚を変更できませんでした。ギャラリーに前の表紙が残っている場合があります。',
   });
+  String get farDomesticTrip => _t({
+    'ko': '먼 국내 여행도 정리하기',
+    'en': 'Include far home-country trips',
+    'ja': '遠い国内旅行も整理する',
+  });
+  String get farDomesticTripHint => _t({
+    'ko':
+        '거주지에서 300km 넘게 떨어진 국내 여행(하와이·오키나와·제주 등)은 여행 폴더로 정리해요. 일상 국내 사진은 제외돼요.',
+    'en':
+        'Home-country trips over 300km from where you live (Hawaii, Okinawa, Jeju...) go into trip folders. Everyday home photos stay excluded.',
+    'ja': '居住地から300km以上離れた国内旅行（ハワイ・沖縄・済州など）は旅行フォルダに整理します。日常の国内写真は除きます。',
+  });
   String get includeDomesticHint => _t({
     'ko': '끄면 국내 사진은 빼고 정리해요. 직접 고른 사진은 항상 정리해요.',
     'en': 'Off skips home photos. Hand-picked photos are always included.',

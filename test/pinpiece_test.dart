@@ -447,18 +447,18 @@ void main() {
     });
   });
   group('여행 기간 폴더 방식 (0.5.15)', () {
-    test('날짜 폴더 이름: 기간 범위 yy.m.d 표기', () {
+    test('날짜 폴더 이름: 기간 범위 yy.mm.dd 표기', () {
       expect(
         dateRangeFolderName(DateTime(2026, 1, 3), DateTime(2026, 1, 10)),
-        '26.1.3-1.10',
+        '26.01.03-01.10',
       );
       expect(
         dateRangeFolderName(DateTime(2026, 1, 3), DateTime(2026, 1, 3)),
-        '26.1.3',
+        '26.01.03',
       );
       expect(
         dateRangeFolderName(DateTime(2025, 12, 28), DateTime(2026, 1, 3)),
-        '25.12.28-26.1.3',
+        '25.12.28-26.01.03',
       );
     });
 
@@ -530,7 +530,7 @@ void main() {
             body: PeriodFolderModeSheet(
               strings: const AppStrings('ko'),
               current: PeriodFolderMode.gps,
-              folderName: '26.1.3-1.10',
+              folderName: '26.01.03-01.10',
               onPick: (m) => picked = m,
             ),
           ),
@@ -539,7 +539,7 @@ void main() {
       expect(find.text('이 기간 사진, 어떻게 폴더로 만들까요?'), findsOneWidget);
       expect(find.text('촬영날짜로 만들기'), findsOneWidget);
       expect(find.text('GPS 일치·추정으로 만들기'), findsOneWidget);
-      expect(find.textContaining('26.1.3-1.10'), findsOneWidget);
+      expect(find.textContaining('26.01.03-01.10'), findsOneWidget);
       await tester.tap(find.text('촬영날짜로 만들기'));
       expect(picked, PeriodFolderMode.dateOnly);
       await tester.tap(find.text('GPS 일치·추정으로 만들기'));
