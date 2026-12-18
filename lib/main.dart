@@ -29,7 +29,7 @@ import 'world_map.dart';
 void main() => runApp(const TravelPhotoApp());
 
 /// 앱 내 버전 표기. pubspec.yaml version과 함께 올린다.
-const kAppVersion = '0.5.27';
+const kAppVersion = '0.5.28';
 
 /// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
 /// 비어 있으면 설정 화면에서 "준비 중" 안내만 띄운다.
@@ -178,7 +178,58 @@ Color get kMuted =>
     kCleanStyle ? const Color(0xFF8E8E93) : const Color(0xFF8A7D6B);
 Color get kBorder => kCleanStyle ? const Color(0xFFE5E5EA) : kSkin.border;
 
-/// 우표 톱니 테두리 카드
+/// 우표 퍼포레이션(톱니) 실루엣 경로.
+///
+/// 네 변 모두 반원 홈이 안쪽으로 파인 진짜 우표 테두리다. 배경색 원을
+/// 덧칠하는 방식이 아니라 경로 자체가 물결 모양이라 어떤 배경 위에서도
+/// 테두리가 그대로 보인다.
+Path stampOutlinePath(Size size) {
+  const r = 6.5; // 홈 반지름
+  const targetStep = 19.0; // 홈 간격 목표
+  const margin = 15.0; // 모서리 평탄 구간
+  final w = size.width, h = size.height;
+  int count(double len) =>
+      math.max(1, ((len - margin * 2) / targetStep).floor());
+  final nx = count(w), ny = count(h);
+  final stepX = (w - margin * 2) / nx;
+  final stepY = (h - margin * 2) / ny;
+  final p = Path()..moveTo(margin, 0);
+  // 위쪽: 왼쪽 → 오른쪽, 홈은 아래로 파임
+  for (var i = 0; i < nx; i++) {
+    final cx = margin + stepX * (i + 0.5);
+    p.lineTo(cx - r, 0);
+    p.arcToPoint(Offset(cx + r, 0),
+        radius: const Radius.circular(r), clockwise: false);
+  }
+  p.lineTo(w, 0);
+  // 오른쪽: 위 → 아래, 홈은 왼쪽으로 파임
+  for (var i = 0; i < ny; i++) {
+    final cy = margin + stepY * (i + 0.5);
+    p.lineTo(w, cy - r);
+    p.arcToPoint(Offset(w, cy + r),
+        radius: const Radius.circular(r), clockwise: false);
+  }
+  p.lineTo(w, h);
+  // 아래쪽: 오른쪽 → 왼쪽, 홈은 위로 파임
+  for (var i = nx - 1; i >= 0; i--) {
+    final cx = margin + stepX * (i + 0.5);
+    p.lineTo(cx + r, h);
+    p.arcToPoint(Offset(cx - r, h),
+        radius: const Radius.circular(r), clockwise: false);
+  }
+  p.lineTo(0, h);
+  // 왼쪽: 아래 → 위, 홈은 오른쪽으로 파임
+  for (var i = ny - 1; i >= 0; i--) {
+    final cy = margin + stepY * (i + 0.5);
+    p.lineTo(0, cy + r);
+    p.arcToPoint(Offset(0, cy - r),
+        radius: const Radius.circular(r), clockwise: false);
+  }
+  p.close();
+  return p;
+}
+
+/// 우표 톱니 테두리 카드 (종이 우표 스타일)
 class StampCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -207,139 +258,143 @@ class StampCard extends StatelessWidget {
         child: Padding(padding: padding, child: child),
       );
     }
-    return CustomPaint(
-      painter: _StampPainter(kCard, kBorder),
-      child: Padding(padding: padding, child: child),
+    // 스크롤 리스트에서 카드마다 다시 그리지 않도록 경계로 분리
+    return RepaintBoundary(
+      child: CustomPaint(
+        painter: _StampPainter(kCard, kSkin.surface, kBorder),
+        child: Padding(padding: padding, child: child),
+      ),
     );
   }
 }
 
 class _StampPainter extends CustomPainter {
-  final Color fill, edge;
-  _StampPainter(this.fill, this.edge);
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    canvas.drawShadow(
-      Path()..addRRect(RRect.fromRectAndRadius(rect, const Radius.circular(6))),
-      const Color(0x22000000),
-      6,
-      false,
-    );
-    final paint = Paint()..color = fill;
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, const Radius.circular(6)),
-      paint,
-    );
-    // 톱니 구멍: 배경색 원으로 가장자리 파내기
-    final hole = Paint()..color = kCream;
-    const r = 5.0, step = 16.0;
-    for (double x = step / 2; x < size.width; x += step) {
-      canvas.drawCircle(Offset(x, 0), r, hole);
-      canvas.drawCircle(Offset(x, size.height), r, hole);
-    }
-    for (double y = step / 2; y < size.height; y += step) {
-      canvas.drawCircle(Offset(0, y), r, hole);
-      canvas.drawCircle(Offset(size.width, y), r, hole);
-    }
-    // 점선 안쪽 테두리
-    final dash = Paint()
-      ..color = edge
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    final inner = rect.deflate(9);
-    const dashLen = 6.0, gap = 4.0;
-    void line(Offset a, Offset b) {
-      final total = (b - a).distance;
-      final dir = (b - a) / total;
-      for (double d = 0; d < total; d += dashLen + gap) {
-        canvas.drawLine(
-          a + dir * d,
-          a + dir * math.min(d + dashLen, total),
-          dash,
-        );
-      }
-    }
+  final Color fill, fillDeep, edge;
+  _StampPainter(this.fill, this.fillDeep, this.edge);
 
-    line(inner.topLeft, inner.topRight);
-    line(inner.topRight, inner.bottomRight);
-    line(inner.bottomRight, inner.bottomLeft);
-    line(inner.bottomLeft, inner.topLeft);
+  // 크기별 경로 캐시: 스크롤 중 같은 크기 카드는 경로를 재사용한다.
+  static final Map<String, Path> _pathCache = {};
+
+  Path _pathFor(Size size) {
+    final key = '${size.width.round()}x${size.height.round()}';
+    final cached = _pathCache[key];
+    if (cached != null) return cached;
+    if (_pathCache.length > 64) _pathCache.clear();
+    return _pathCache[key] = stampOutlinePath(size);
   }
 
   @override
-  bool shouldRepaint(_StampPainter old) => old.fill != fill || old.edge != edge;
+  void paint(Canvas canvas, Size size) {
+    final path = _pathFor(size);
+    canvas.drawShadow(path, const Color(0x2A3E352C), 7, false);
+    // 우표 종이: 크림 → 연한 베이지 세로 그라데이션
+    final paper = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [fill, Color.lerp(fill, fillDeep, 0.65)!],
+      ).createShader(Offset.zero & size);
+    canvas.drawPath(path, paper);
+    // 테두리 선으로 톱니 실루엣을 또렷하게
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = edge.withValues(alpha: 0.9)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.1,
+    );
+    // 안쪽 얇은 테두리 (참조 이미지의 우표 안쪽 선)
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        (Offset.zero & size).deflate(10),
+        const Radius.circular(12),
+      ),
+      Paint()
+        ..color = edge.withValues(alpha: 0.55)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_StampPainter old) =>
+      old.fill != fill || old.fillDeep != fillDeep || old.edge != edge;
 }
 
-/// 소인(우체국 도장) 장식: 원형 이중 링 + 곡선 "TRAVEL MEMORIES" + 사진 아이콘 + 연.월
+/// 소인(우체국 도장) 장식: 원형 이중 링 + 위쪽 곡선 "TRAVEL MEMORIES"
+/// + 사진 아이콘 + 아래쪽 곡선 날짜. 배경은 비워 사진 위에 겹쳐 찍힌
+/// 도장처럼 보이게 한다.
 class Postmark extends StatelessWidget {
-  final String text; // 예: 2024.03
-  const Postmark({super.key, required this.text});
+  final String text; // 예: 2024.12.17
+  final double size;
+  const Postmark({super.key, required this.text, this.size = 104});
   @override
   Widget build(BuildContext context) {
     if (kCleanStyle) return const SizedBox.shrink();
-    final ink = const Color(0xFF6B5D4F).withValues(alpha: 0.85);
-    return Container(
-      width: 96,
-      height: 96,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: const Color(0xFFF7EFE2).withValues(alpha: 0.88),
-        border: Border.all(color: ink, width: 1.8),
-      ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Container(
-            width: 64,
-            height: 64,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: ink, width: 1.2),
-            ),
-          ),
-          CustomPaint(
-            size: const Size(96, 96),
-            painter: _PostmarkTextPainter(ink),
-          ),
-          Icon(Icons.image_outlined, size: 24, color: ink),
-          Positioned(
-            bottom: 9,
-            child: Text(
-              text,
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w700,
-                color: ink,
-                letterSpacing: 0.6,
+    final ink = const Color(0xFF5A4D3F).withValues(alpha: 0.78);
+    return Transform.rotate(
+      angle: -0.07,
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: ink, width: 2.0),
               ),
             ),
-          ),
-        ],
+            Container(
+              width: size * 0.62,
+              height: size * 0.62,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: ink, width: 1.4),
+              ),
+            ),
+            CustomPaint(
+              size: Size(size, size),
+              painter: _PostmarkTextPainter(ink, text),
+            ),
+            Icon(Icons.image_outlined, size: size * 0.26, color: ink),
+          ],
+        ),
       ),
     );
   }
 }
 
-/// 소인 위쪽 곡선을 따라 "TRAVEL MEMORIES" 글자 배치
+/// 소인 곡선 글자: 위쪽 호에 "TRAVEL MEMORIES", 아래쪽 호에 날짜,
+/// 좌우에 점 하나씩.
 class _PostmarkTextPainter extends CustomPainter {
   final Color ink;
-  _PostmarkTextPainter(this.ink);
-  @override
-  void paint(Canvas canvas, Size size) {
-    const label = 'TRAVEL MEMORIES';
-    final center = Offset(size.width / 2, size.height / 2);
-    const radius = 39.0;
-    const totalAngle = 2.35; // 라디안, 위쪽 호
+  final String date;
+  _PostmarkTextPainter(this.ink, this.date);
+
+  void _arcText(
+    Canvas canvas,
+    Offset center,
+    double radius,
+    String label,
+    double centerAngle,
+    double spread,
+    bool flip,
+  ) {
     final style = TextStyle(
       fontSize: 9.5,
       fontWeight: FontWeight.w800,
       color: ink,
-      letterSpacing: 1.2,
+      letterSpacing: 1.1,
     );
     for (var i = 0; i < label.length; i++) {
       final t = label.length == 1 ? 0.5 : i / (label.length - 1);
-      final angle = -math.pi / 2 - totalAngle / 2 + totalAngle * t;
+      // 위쪽 글자는 왼쪽→오른쪽으로 각도가 커지고, 아래쪽 날짜는
+      // 왼쪽→오른쪽으로 각도가 작아져야 글자가 뒤집히지 않는다.
+      final angle = flip
+          ? centerAngle + spread / 2 - spread * t
+          : centerAngle - spread / 2 + spread * t;
       final tp = TextPainter(
         text: TextSpan(text: label[i], style: style),
         textDirection: TextDirection.ltr,
@@ -349,14 +404,79 @@ class _PostmarkTextPainter extends CustomPainter {
         center.dx + radius * math.cos(angle),
         center.dy + radius * math.sin(angle),
       );
-      canvas.rotate(angle + math.pi / 2);
+      canvas.rotate(flip ? angle - math.pi / 2 : angle + math.pi / 2);
       tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
       canvas.restore();
     }
   }
 
   @override
-  bool shouldRepaint(_PostmarkTextPainter old) => old.ink != ink;
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.width / 2 - 11;
+    _arcText(canvas, center, radius, 'TRAVEL MEMORIES', -math.pi / 2, 2.3,
+        false);
+    if (date.isNotEmpty) {
+      _arcText(canvas, center, radius, date, math.pi / 2, 1.7, true);
+    }
+    final dot = Paint()..color = ink;
+    canvas.drawCircle(Offset(center.dx - radius, center.dy), 2.2, dot);
+    canvas.drawCircle(Offset(center.dx + radius, center.dy), 2.2, dot);
+  }
+
+  @override
+  bool shouldRepaint(_PostmarkTextPainter old) =>
+      old.ink != ink || old.date != date;
+}
+
+/// 소인 물결선 3줄 (참조 이미지 좌측 하단)
+class PostmarkWaves extends StatelessWidget {
+  final double width;
+  const PostmarkWaves({super.key, this.width = 76});
+  @override
+  Widget build(BuildContext context) {
+    if (kCleanStyle) return const SizedBox.shrink();
+    return CustomPaint(
+      size: Size(width, 34),
+      painter: _PostmarkWavesPainter(
+        const Color(0xFF5A4D3F).withValues(alpha: 0.72),
+      ),
+    );
+  }
+}
+
+class _PostmarkWavesPainter extends CustomPainter {
+  final Color ink;
+  _PostmarkWavesPainter(this.ink);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = ink
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round;
+    for (var row = 0; row < 3; row++) {
+      final y0 = 6.0 + row * 11;
+      final path = Path()..moveTo(0, y0);
+      const amp = 3.2;
+      final seg = size.width / 3;
+      for (var i = 0; i < 3; i++) {
+        final x = seg * i;
+        path.cubicTo(
+          x + seg * 0.3,
+          y0 - amp,
+          x + seg * 0.7,
+          y0 + amp,
+          x + seg,
+          y0,
+        );
+      }
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PostmarkWavesPainter old) => old.ink != ink;
 }
 
 /// 여행 기간 설정 시 폴더 방식 선택 시트.
@@ -8701,6 +8821,612 @@ class _HomePageState extends State<HomePage> {
           ],
         ],
       );
+      if (wide) {
+        // 목업 구성: 왼쪽 지도에 기록된 앨범 목록, 오른쪽 지도
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              flex: 4,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _s.albumsOnMap,
+                    style: const TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  right,
+                ],
+              ),
+            ),
+            const SizedBox(width: 20),
+            Expanded(flex: 6, child: map),
+          ],
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          map,
+          SizedBox(height: 12),
+          Text(_s.mapHint, style: TextStyle(color: kMuted, height: 1.55)),
+          const SizedBox(height: 16),
+          right,
+        ],
+      );
+    }
+
+    Widget folderTab() {
+      // 여행 단위 트리: 📁2026 일본 여행 날짜·장수 > 국기 나라 > 📁도시 장수
+      final byTrip = <String, List<PhotoItem>>{};
+      for (final p in filtered.where((p) => p.place != null)) {
+        byTrip.putIfAbsent(p.tripLabel ?? p.segmentDate ?? '', () => []).add(p);
+      }
+      final trips = byTrip.entries.toList()
+        ..sort((a, b) {
+          final da = a.value
+              .map((p) => p.takenAt)
+              .whereType<DateTime>()
+              .fold<DateTime?>(
+                null,
+                (m, d) => m == null || d.isBefore(m) ? d : m,
+              );
+          final db = b.value
+              .map((p) => p.takenAt)
+              .whereType<DateTime>()
+              .fold<DateTime?>(
+                null,
+                (m, d) => m == null || d.isBefore(m) ? d : m,
+              );
+          return (da ?? DateTime(2100)).compareTo(db ?? DateTime(2100));
+        });
+      String fmt(DateTime d) =>
+          '${d.year}.${d.month.toString().padLeft(2, '0')}.${d.day.toString().padLeft(2, '0')}';
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final trip in trips) ...[
+            Builder(
+              builder: (_) {
+                final dates =
+                    trip.value
+                        .map((p) => p.takenAt)
+                        .whereType<DateTime>()
+                        .toList()
+                      ..sort();
+                final countryNames = <String>[];
+                for (final p in trip.value) {
+                  final n = countryNameIn(p.place!.country, _s.lang);
+                  if (!countryNames.contains(n)) countryNames.add(n);
+                }
+                final year = dates.isEmpty ? '' : '${dates.first.year} ';
+                // 폴더(여행/나라/도시)를 누르면 그 폴더 사진 목록을 펼친다
+                Widget folderRow({
+                  required String key,
+                  required double indent,
+                  required Widget label,
+                  required List<PhotoItem> photos,
+                }) {
+                  final open = _folderOpenKey == key;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () =>
+                            setState(() => _folderOpenKey = open ? null : key),
+                        child: Padding(
+                          padding: EdgeInsets.only(
+                            left: indent,
+                            top: 6,
+                            bottom: 6,
+                            right: 8,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                open ? Icons.expand_more : Icons.chevron_right,
+                                size: 20,
+                                color: kMuted,
+                              ),
+                              const SizedBox(width: 4),
+                              Flexible(child: label),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (open) ...[
+                        const SizedBox(height: 6),
+                        Padding(
+                          padding: EdgeInsets.only(left: indent + 24),
+                          child: photoCardGrid(
+                            sortedPhotos(photos),
+                            columns: wide ? 3 : 2,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                    ],
+                  );
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    folderRow(
+                      key: 'trip:${trip.key}',
+                      indent: 0,
+                      photos: trip.value,
+                      label: Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 10,
+                        children: [
+                          Text(
+                            '📁 $year${_s.tripTitle(countryNames.join(' · '))}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 19,
+                            ),
+                          ),
+                          if (dates.isNotEmpty)
+                            Text(
+                              '${fmt(dates.first)} ~ ${fmt(dates.last)} · ${_countLabel(trip.value)}',
+                              style: TextStyle(color: kMuted),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    for (final country in countryNames) ...[
+                      Builder(
+                        builder: (_) {
+                          final countryPhotos = trip.value
+                              .where(
+                                (p) =>
+                                    countryNameIn(p.place!.country, _s.lang) ==
+                                    country,
+                              )
+                              .toList();
+                          final cityPhotos = <String, List<PhotoItem>>{};
+                          for (final p in countryPhotos) {
+                            final city = cityNameIn(p.place!.city, _s.lang);
+                            cityPhotos.putIfAbsent(city, () => []).add(p);
+                          }
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              folderRow(
+                                key: 'country:${trip.key}/$country',
+                                indent: 28,
+                                photos: countryPhotos,
+                                label: Text(
+                                  '${_flagForDisplay(country)} $country · ${_countLabel(countryPhotos)}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                              ),
+                              for (final e in cityPhotos.entries)
+                                folderRow(
+                                  key: 'city:${trip.key}/$country/${e.key}',
+                                  indent: 56,
+                                  photos: e.value,
+                                  label: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 8,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: kMint,
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          '📁 ${e.key}',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Text(
+                                        _countLabel(e.value),
+                                        style: TextStyle(color: kMuted),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+                  ],
+                );
+              },
+            ),
+          ],
+        ],
+      );
+    }
+
+    Widget stampTab() {
+      final shown = _selectedCountry == null
+          ? realCountries
+          : realCountries.where((c) => c == _selectedCountry).toList();
+      // 첨부 사진 양식: 파스텔 그라데이션(보라/민트/하늘 교대) + 큰 대표 이모지
+      const gradients = [
+        [Color(0xFFD8C7F5), Color(0xFF9B7EDE)],
+        [Color(0xFFB8F1E0), Color(0xFF3EC6A7)],
+        [Color(0xFFBDE6FA), Color(0xFF4FA8E0)],
+      ];
+      const countryEmoji = {
+        '일본': '🌸',
+        'Japan': '🌸',
+        '日本': '🌸',
+        '스위스': '🏔️',
+        'Switzerland': '🏔️',
+        'スイス': '🏔️',
+        '그리스': '🏛️',
+        'Greece': '🏛️',
+        'ギリシャ': '🏛️',
+        '뉴질랜드': '🥝',
+        'New Zealand': '🥝',
+        'ニュージーランド': '🥝',
+        '한국': '🏯',
+        '대한민국': '🏯',
+        'South Korea': '🏯',
+        'Korea': '🏯',
+        '韓国': '🏯',
+        '프랑스': '🗼',
+        'France': '🗼',
+        'フランス': '🗼',
+        '이탈리아': '🍕',
+        'Italy': '🍕',
+        'イタリア': '🍕',
+        '스페인': '💃',
+        'Spain': '💃',
+        'スペイン': '💃',
+        '영국': '🎡',
+        'United Kingdom': '🎡',
+        'イギリス': '🎡',
+        '독일': '🏰',
+        'Germany': '🏰',
+        'ドイツ': '🏰',
+        '미국': '🗽',
+        'United States': '🗽',
+        'USA': '🗽',
+        'アメリカ': '🗽',
+        '중국': '🐼',
+        'China': '🐼',
+        '中国': '🐼',
+        '대만': '🧋',
+        'Taiwan': '🧋',
+        '台湾': '🧋',
+        '태국': '🐘',
+        'Thailand': '🐘',
+        'タイ': '🐘',
+        '베트남': '🍜',
+        'Vietnam': '🍜',
+        'ベトナム': '🍜',
+        '호주': '🦘',
+        'Australia': '🦘',
+        'オーストラリア': '🦘',
+        '캐나다': '🍁',
+        'Canada': '🍁',
+        'カナダ': '🍁',
+        '오스트리아': '🎻',
+        'Austria': '🎻',
+        'オーストリア': '🎻',
+        '체코': '🏰',
+        'Czechia': '🏰',
+        'チェコ': '🏰',
+        '네덜란드': '🌷',
+        'Netherlands': '🌷',
+        'オランダ': '🌷',
+        '포르투갈': '🚋',
+        'Portugal': '🚋',
+        'ポルトガル': '🚋',
+        '튀르키예': '🎈',
+        '터키': '🎈',
+        'Turkey': '🎈',
+        'Türkiye': '🎈',
+        'トルコ': '🎈',
+        '아이슬란드': '🌋',
+        'Iceland': '🌋',
+        'アイスランド': '🌋',
+        '노르웨이': '🌌',
+        'Norway': '🌌',
+        'ノルウェー': '🌌',
+        '핀란드': '🦌',
+        'Finland': '🦌',
+        'フィンランド': '🦌',
+        '인도네시아': '🌴',
+        'Indonesia': '🌴',
+        'インドネシア': '🌴',
+        '필리핀': '🏝️',
+        'Philippines': '🏝️',
+        'フィリピン': '🏝️',
+        '싱가포르': '🦁',
+        'Singapore': '🦁',
+        'シンガポール': '🦁',
+        '홍콩': '🌃',
+        'Hong Kong': '🌃',
+        '香港': '🌃',
+        '괌': '🏖️',
+        'Guam': '🏖️',
+        'グアム': '🏖️',
+        '하와이': '🌺',
+        'Hawaii': '🌺',
+        'ハワイ': '🌺',
+      };
+      String fmtDate(DateTime d) =>
+          '${d.year}.${d.month.toString().padLeft(2, '0')}.${d.day.toString().padLeft(2, '0')}';
+      Widget stampCard(int i) {
+        final c = shown[i];
+        final photos = _visiblePhotos
+            .where((p) => p.countryOf(_folderLangCode, _fs) == c)
+            .toList();
+        final cities = <String>[];
+        for (final p in photos.where((p) => p.place != null)) {
+          final n = cityNameIn(p.place!.city, _s.lang);
+          if (!cities.contains(n)) cities.add(n);
+        }
+        final dates =
+            photos.map((p) => p.takenAt).whereType<DateTime>().toList()..sort();
+        final period = dates.isEmpty
+            ? ''
+            : dates.first == dates.last
+            ? fmtDate(dates.first)
+            : '${fmtDate(dates.first)} ~ ${fmtDate(dates.last)}';
+        final flag = _flagForDisplay(c);
+        // 나라 대표 사진 지정값 우선, 없으면 표시 가능한 첫 사진
+        final stampPhoto = representativePhotoOf(photos, _covers, _coverKeyOf);
+        // 사진 영역: 우표 모드는 소인이 사진 모서리에 겹치고 좌측
+        // 하단에 물결선이 걸친다. 깔끔한 스타일은 기존 배치 유지.
+        Widget photoStack() {
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              AspectRatio(
+                aspectRatio: 1.06,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(kCleanStyle ? 18 : 14),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: gradients[i % gradients.length],
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: stampPhoto != null
+                        ? SizedBox.expand(
+                            // 태블릿 큰 카드(약 850dp×DPR)에서도
+                            // 선명하게 전체화면 단계 해상도 사용
+                            child: _thumbOf(stampPhoto, targetPx: 2048),
+                          )
+                        : Text(
+                            countryEmoji[c] ?? (flag.isEmpty ? '📍' : flag),
+                            style: const TextStyle(fontSize: 72),
+                          ),
+                  ),
+                ),
+              ),
+              if (kCleanStyle)
+                Positioned(
+                  left: 16,
+                  bottom: 16,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 9,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      flag.isEmpty ? c : '$flag $c',
+                      style: TextStyle(
+                        color: kInk,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15.5,
+                      ),
+                    ),
+                  ),
+                )
+              else ...[
+                Positioned(
+                  right: -16,
+                  top: -16,
+                  child: Postmark(
+                    text: dates.isEmpty ? '' : fmtDate(dates.first),
+                  ),
+                ),
+                const Positioned(
+                  left: -18,
+                  bottom: 26,
+                  child: PostmarkWaves(),
+                ),
+              ],
+            ],
+          );
+        }
+
+        Widget collectedChip() {
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFD9EBDD),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              _s.collectedCount(
+                photos.length,
+                photos.where((e) => e.isVideo).length,
+              ),
+              style: const TextStyle(
+                color: Color(0xFF4E7A5A),
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          );
+        }
+
+        Widget coverMenu() {
+          return PopupMenuButton<String>(
+            icon: Icon(Icons.more_vert, color: kInk),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            onSelected: (_) => _chooseStampCover(c, photos),
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'cover', child: Text(_s.stampCover)),
+            ],
+          );
+        }
+
+        // 우표 모드 아래쪽: 도시명 크게 + PIN PIECE 번호, 날짜 범위,
+        // 국기+나라 칩과 장수 칩 (참조 이미지 양식)
+        Widget stampCaption() {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(4, 16, 0, 2),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        cities.isEmpty ? c : cities.join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 25,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.5,
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 7),
+                      child: Text(
+                        'PIN PIECE ${(i + 1).toString().padLeft(2, '0')}',
+                        style: TextStyle(
+                          color: kMuted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 1.2,
+                        ),
+                      ),
+                    ),
+                    coverMenu(),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(period, style: TextStyle(color: kMuted, fontSize: 14)),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.4),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: kBorder),
+                      ),
+                      child: Text(
+                        flag.isEmpty ? c : '$flag $c',
+                        style: TextStyle(
+                          color: kInk,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    collectedChip(),
+                  ],
+                ),
+              ],
+            ),
+          );
+        }
+
+        // 깔끔한 스타일 아래쪽: 기존 양식 유지
+        Widget cleanCaption() {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(4, 16, 0, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        cities.isEmpty ? c : cities.join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        period,
+                        style: TextStyle(color: kMuted, fontSize: 13.5),
+                      ),
+                    ],
+                  ),
+                ),
+                collectedChip(),
+                coverMenu(),
+              ],
+            ),
+          );
+        }
+
+        return GestureDetector(
+          onTap: () {
+            selectCountry(c);
+            setState(() => _viewTab = 0);
+          },
+          onLongPress: () => _chooseStampCover(c, photos),
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: StampCard(
+              padding: kCleanStyle
+                  ? const EdgeInsets.fromLTRB(18, 18, 18, 8)
+                  : const EdgeInsets.fromLTRB(20, 20, 20, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  photoStack(),
+                  if (kCleanStyle) cleanCaption() else stampCaption(),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+
       if (wide) {
         // 목업 구성: 왼쪽 지도에 기록된 앨범 목록, 오른쪽 지도
         return Row(
