@@ -20,10 +20,22 @@ enum OrigResult {
 
   /// 원본이 그대로 남아 있음 (복사 모드, 동의 거절, 삭제 실패).
   kept,
+
+  /// 원본 삭제 직전에 기록해 둔 상태 (U-3). 삭제 동의 창이 떠 있는
+  /// 동안 앱이 종료되면 이 상태로 남고, 되돌리기에서 원본을 조회해
+  /// 휴지통이면 복원, 밖에 있으면 kept로 판단한다.
+  unknown,
 }
 
 /// 되돌리기 항목 상태. 중간에 끊겨도 다시 누르면 남은 것만 처리한다.
-enum UndoItemState { pending, done, skippedEdited, skippedMissing, failed }
+enum UndoItemState {
+  pending,
+  done,
+  skippedEdited,
+  skippedMissing,
+  skippedNoCreator,
+  failed,
+}
 
 class UndoItem {
   UndoItem({
@@ -74,10 +86,18 @@ class UndoItem {
   /// 휴지통 복원이 안 돼 새 파일로 다시 복사해 복원했는지 (안내용).
   bool restoredAsNewFile;
 
+  bool get _open =>
+      undo == UndoItemState.pending || undo == UndoItemState.failed;
+
+  /// 복사본 지우기 후보. 이 기록이 만든 파일일 때만 (U-2 분리).
+  bool get needsCopyDelete => created && _open;
+
+  /// 원본 되살리기 후보. created와 무관하다 (U-2): 이동 정리에서
+  /// 이미 있던 복사본을 재사용했어도 원본은 휴지통에서 복원해야 한다.
+  bool get needsOrigRestore => origResult != OrigResult.kept && _open;
+
   /// 실패한 항목도 다시 누르면 재시도 대상이다.
-  bool get undoable =>
-      created &&
-      (undo == UndoItemState.pending || undo == UndoItemState.failed);
+  bool get undoable => needsCopyDelete || needsOrigRestore;
 
   Map<String, dynamic> toJson() => {
     'name': name,
@@ -222,8 +242,10 @@ List<OrganizeJournal> pruneJournals(
   int maxAgeMs = 30 * 24 * 60 * 60 * 1000,
 }) {
   final sorted = [...journals]..sort((a, b) => b.atMs.compareTo(a.atMs));
+  // U-4: 되돌릴 것이 없는 기록(전부 재사용·완료)은 보관 칸을 차지하지
+  // 않게 제외한다. 같은 사진 재실행이 실제 기록을 밀어내지 않는다.
   return sorted
-      .where((j) => nowMs - j.atMs <= maxAgeMs)
+      .where((j) => nowMs - j.atMs <= maxAgeMs && j.hasPending)
       .take(maxRuns)
       .toList();
 }
@@ -320,7 +342,9 @@ OrigRestorePlan planOrigRestore({
     // 사용자가 갤러리 휴지통에서 이미 직접 복원한 경우.
     return OrigRestorePlan.copyOnly;
   }
-  if (item.origResult == OrigResult.trashed && origInTrash) {
+  if ((item.origResult == OrigResult.trashed ||
+          item.origResult == OrigResult.unknown) &&
+      origInTrash) {
     return OrigRestorePlan.trashRestore;
   }
   return OrigRestorePlan.recopy;
@@ -346,6 +370,12 @@ class UndoSummary {
   int restoredAsNewFiles = 0;
   int skippedEdited = 0;
   int skippedMissing = 0;
+
+  /// 원본이 휴지통 밖에 없어 남긴 복사본 (U-1).
+  int keptNoOriginal = 0;
+
+  /// 만든 기록이 보관 기간을 지나 없어 남긴 복사본 (#42).
+  int keptNoCreator = 0;
   int failed = 0;
   bool consentRefused = false;
   bool cancelled = false;
@@ -398,3 +428,88 @@ List<UndoItem> undoableItemsInFolders(
 ) => journal.items
     .where((e) => e.undoable && (folders == null || folders.contains(e.copyRel)))
     .toList();
+
+/// 원본의 현재 상태 (되돌리기 조회 결과).
+enum OrigState { present, inTrash, missing, unknown }
+
+/// 복사본 파일 하나에 걸린 모든 기록 항목 (#42 파일 단위 판정).
+/// 나중 정리가 앞 정리의 복사본을 재사용해도 같은 copyUri로 묶이므로,
+/// 기록 순서(스택) 없이 폴더 단위 원복이 안전하다.
+class FileUndoGroup {
+  FileUndoGroup(this.copyUri, this.copyRel);
+  final String copyUri;
+  final String copyRel;
+  final refs = <(OrganizeJournal, UndoItem)>[];
+
+  bool get hasCreator => refs.any((r) => r.$2.created);
+  UndoItem? get creator {
+    for (final r in refs) {
+      if (r.$2.created) return r.$2;
+    }
+    return null;
+  }
+
+  /// 복사본 확인(크기·해시)에 쓸 기준 항목.
+  UndoItem get checkItem => creator ?? refs.first.$2;
+
+  Iterable<UndoItem> get origRestores =>
+      refs.map((r) => r.$2).where((i) => i.needsOrigRestore);
+}
+
+/// 선택 폴더(null이면 전체)의 복사본 파일별로 모든 기록 항목을 묶는다.
+List<FileUndoGroup> planFileUndo(
+  List<OrganizeJournal> visible,
+  Set<String>? folders,
+) {
+  final byUri = <String, FileUndoGroup>{};
+  for (final j in visible) {
+    for (final i in j.items) {
+      if (!i.undoable) continue;
+      if (folders != null && !folders.contains(i.copyRel)) continue;
+      byUri
+          .putIfAbsent(i.copyUri, () => FileUndoGroup(i.copyUri, i.copyRel))
+          .refs
+          .add((j, i));
+    }
+  }
+  return byUri.values.toList();
+}
+
+/// 복사본을 지워도 되는지 (원본 복원 단계가 끝난 뒤 호출).
+enum CopyDecision {
+  delete,
+  keepNoOriginal,
+  keepNoCreator,
+  keepEdited,
+  alreadyGone,
+}
+
+CopyDecision decideCopy({
+  required FileUndoGroup group,
+  required List<OrigState> origStatesAfterRestore,
+  required CopyCheck copyCheck,
+}) {
+  if (copyCheck == CopyCheck.missing) return CopyDecision.alreadyGone;
+  if (!group.hasCreator) return CopyDecision.keepNoCreator;
+  // U-1: 원본이 하나라도 휴지통 밖에 있을 때만 지운다.
+  if (!origStatesAfterRestore.contains(OrigState.present)) {
+    return CopyDecision.keepNoOriginal;
+  }
+  if (copyCheck == CopyCheck.edited) return CopyDecision.keepEdited;
+  return CopyDecision.delete;
+}
+
+/// 폴더 목록 화면용: 폴더별 복구 가능 파일 수와 원본 복원 수.
+Map<String, ({int files, int origRestores})> folderUndoCounts(
+  List<OrganizeJournal> visible,
+) {
+  final counts = <String, ({int files, int origRestores})>{};
+  for (final g in planFileUndo(visible, null)) {
+    final prev = counts[g.copyRel] ?? (files: 0, origRestores: 0);
+    counts[g.copyRel] = (
+      files: prev.files + 1,
+      origRestores: prev.origRestores + g.origRestores.length,
+    );
+  }
+  return counts;
+}

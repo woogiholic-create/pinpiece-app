@@ -17,9 +17,10 @@ UndoItem item({
   String origRel = 'DCIM/Camera/',
   String album = 'Camera',
   String copyRel = 'Pictures/PinPiece/일본/오사카',
+  String copyUri = 'content://media/external/images/media/11',
 }) => UndoItem(
   name: name,
-  copyUri: 'content://media/external/images/media/11',
+  copyUri: copyUri,
   copyRel: copyRel,
   copySize: size,
   copySha256: sha,
@@ -392,6 +393,189 @@ void main() {
       }
       expect(j.hasPending, isTrue);
       expect(undoableFolderCounts(j), {'Pictures/PinPiece/USA': 1});
+    });
+  });
+
+  group('#41·#42 파일 단위 판정', () {
+    test('U-2: 재사용(created=false) 이동 항목도 원본 복원 대상', () {
+      final j = journal(
+        mode: 'move',
+        items: [item(created: false, orig: OrigResult.trashed)],
+      );
+      expect(j.items[0].needsCopyDelete, isFalse);
+      expect(j.items[0].needsOrigRestore, isTrue);
+      expect(j.pendingCount, 1);
+    });
+
+    test('U-3: unknown 원본은 휴지통이면 복원, 밖에 있으면 복사본만 삭제', () {
+      final u = item(orig: OrigResult.unknown);
+      expect(
+        planOrigRestore(
+          item: u,
+          origInTrash: true,
+          origExistsOutsideTrash: false,
+        ),
+        OrigRestorePlan.trashRestore,
+      );
+      expect(
+        planOrigRestore(
+          item: u,
+          origInTrash: false,
+          origExistsOutsideTrash: true,
+        ),
+        OrigRestorePlan.copyOnly,
+      );
+      expect(
+        planOrigRestore(
+          item: u,
+          origInTrash: false,
+          origExistsOutsideTrash: false,
+        ),
+        OrigRestorePlan.recopy,
+      );
+    });
+
+    test('U-4: 되돌릴 것 없는 기록은 보관 칸을 차지하지 않는다', () {
+      final now = 100 * 24 * 60 * 60 * 1000;
+      final empty = [
+        for (var i = 0; i < 6; i++)
+          journal(atMs: now - i, items: [item(created: false)]),
+      ];
+      final real = journal(atMs: now - 1000);
+      final kept = pruneJournals([...empty, real], nowMs: now);
+      expect(kept.map((j) => j.runId), [real.runId]);
+    });
+
+    test('복사 A + 같은 사진 이동 B는 한 그룹, B가 원본 복원 대상', () {
+      final a = journal(atMs: 1000, items: [item(name: 'a.jpg')]);
+      final b = journal(
+        atMs: 2000,
+        mode: 'move',
+        items: [item(name: 'a.jpg', created: false, orig: OrigResult.trashed)],
+      );
+      final groups = planFileUndo([a, b], null);
+      expect(groups.length, 1);
+      expect(groups[0].hasCreator, isTrue);
+      expect(groups[0].origRestores.length, 1);
+      expect(groups[0].refs.length, 2);
+    });
+
+    test('U-1: 원본이 휴지통에만 있으면 복사본을 남기고, 밖에 있으면 지운다', () {
+      final a = journal(items: [item()]);
+      final g = planFileUndo([a], null).single;
+      expect(
+        decideCopy(
+          group: g,
+          origStatesAfterRestore: [OrigState.inTrash],
+          copyCheck: CopyCheck.same,
+        ),
+        CopyDecision.keepNoOriginal,
+      );
+      expect(
+        decideCopy(
+          group: g,
+          origStatesAfterRestore: [OrigState.missing],
+          copyCheck: CopyCheck.same,
+        ),
+        CopyDecision.keepNoOriginal,
+      );
+      expect(
+        decideCopy(
+          group: g,
+          origStatesAfterRestore: [OrigState.present],
+          copyCheck: CopyCheck.same,
+        ),
+        CopyDecision.delete,
+      );
+      expect(
+        decideCopy(
+          group: g,
+          origStatesAfterRestore: [OrigState.present],
+          copyCheck: CopyCheck.edited,
+        ),
+        CopyDecision.keepEdited,
+      );
+      expect(
+        decideCopy(
+          group: g,
+          origStatesAfterRestore: [OrigState.present],
+          copyCheck: CopyCheck.missing,
+        ),
+        CopyDecision.alreadyGone,
+      );
+    });
+
+    test('만든 기록이 없으면 복사본을 남긴다 (keepNoCreator)', () {
+      final b = journal(
+        mode: 'move',
+        items: [item(created: false, orig: OrigResult.trashed)],
+      );
+      final g = planFileUndo([b], null).single;
+      expect(g.hasCreator, isFalse);
+      expect(
+        decideCopy(
+          group: g,
+          origStatesAfterRestore: [OrigState.present],
+          copyCheck: CopyCheck.same,
+        ),
+        CopyDecision.keepNoCreator,
+      );
+    });
+
+    test('폴더 필터: 선택 안 한 폴더 항목은 그룹에 없고, 오래된 폴더만 골라도 된다', () {
+      final old = journal(
+        atMs: 1000,
+        items: [item(name: 'a.jpg', copyRel: 'Pictures/PinPiece/스위스')],
+      );
+      final newer = journal(
+        atMs: 2000,
+        items: [
+          item(
+            name: 'b.jpg',
+            copyRel: 'Pictures/PinPiece/USA',
+            copyUri: 'content://media/external/images/media/22',
+          ),
+        ],
+      );
+      final groups = planFileUndo([old, newer], {'Pictures/PinPiece/스위스'});
+      expect(groups.length, 1);
+      expect(groups.single.copyRel, 'Pictures/PinPiece/스위스');
+      expect(folderUndoCounts([old, newer]), {
+        'Pictures/PinPiece/스위스': (files: 1, origRestores: 0),
+        'Pictures/PinPiece/USA': (files: 1, origRestores: 0),
+      });
+    });
+
+    test('통합 순서: 복사 → 같은 사진 이동 → 오래된 폴더 복구 판정', () {
+      // 복사 기록 A(created, 원본 kept) 뒤 이동 기록 B(재사용, 원본 trashed).
+      final a = journal(
+        atMs: 1000,
+        items: [item(copyRel: 'Pictures/PinPiece/스위스')],
+      );
+      final b = journal(
+        atMs: 2000,
+        mode: 'move',
+        items: [
+          item(
+            created: false,
+            orig: OrigResult.trashed,
+            copyRel: 'Pictures/PinPiece/스위스',
+          ),
+        ],
+      );
+      final g = planFileUndo([a, b], {'Pictures/PinPiece/스위스'}).single;
+      // 원본 복원 전(휴지통)에는 복사본을 지우면 안 된다.
+      expect(
+        decideCopy(
+          group: g,
+          origStatesAfterRestore: [OrigState.present, OrigState.inTrash],
+          copyCheck: CopyCheck.same,
+        ),
+        CopyDecision.delete,
+      );
+      // A의 원본은 밖에 있으므로 present가 있어 삭제 가능하지만,
+      // 실제 실행은 B 원본 복원을 먼저 한다 (origRestores에 B 포함).
+      expect(g.origRestores.single.origResult, OrigResult.trashed);
     });
   });
 }

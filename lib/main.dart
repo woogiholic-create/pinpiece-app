@@ -31,7 +31,7 @@ import 'world_map.dart';
 void main() => runApp(const TravelPhotoApp());
 
 /// 앱 내 버전 표기. pubspec.yaml version과 함께 올린다.
-const kAppVersion = '0.5.30';
+const kAppVersion = '0.5.31';
 
 /// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
 /// 비어 있으면 설정 화면에서 "준비 중" 안내만 띄운다.
@@ -3554,15 +3554,10 @@ class _HomePageState extends State<HomePage> {
       final tmp = File('${dir.path}/${journal.runId}.json.tmp');
       await tmp.writeAsString(jsonEncode(journal.toJson()), flush: true);
       await tmp.rename('${dir.path}/${journal.runId}.json');
-      final idx = _journals.indexWhere((j) => j.runId == journal.runId);
-      if (idx >= 0) {
-        _journals[idx] = journal;
-      } else {
-        _journals = pruneJournals(
-          [journal, ..._journals],
-          nowMs: DateTime.now().millisecondsSinceEpoch,
-        );
-      }
+      _journals = pruneJournals(
+        [journal, ..._journals.where((j) => j.runId != journal.runId)],
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      );
       if (mounted) setState(() {});
     } catch (e) {
       _log('되돌리기 기록 저장 실패: $e');
@@ -6020,6 +6015,12 @@ class _HomePageState extends State<HomePage> {
       final uriItems = copiedForDelete.where((p) => p.uri.isNotEmpty).toList();
       final pathItems = copiedForDelete.where((p) => p.uri.isEmpty).toList();
       if (uriItems.isNotEmpty) {
+        // U-3: 삭제 동의 창이 떠 있는 동안 앱이 죽어도 기록이 실제와
+        // 어긋나지 않게, 삭제 직전에 unknown으로 바꾸고 전체 저장한다.
+        for (final p in uriItems) {
+          journalItemOf[p]?.origResult = OrigResult.unknown;
+        }
+        await _saveJournal(journal);
         final (deletedUris, trashedUris, refused, sdk) =
             await _deleteOriginalsBatch(
           uriItems,
@@ -6325,6 +6326,10 @@ class _HomePageState extends State<HomePage> {
       await _runOrganize(failures.map((f) => f.$1).toList());
     } else if (action == 'retryDelete' && retryableDelete.isNotEmpty) {
       await _setKeepScreenOn(true);
+      for (final p in retryableDelete) {
+        journalItemOf[p]?.origResult = OrigResult.unknown;
+      }
+      await _saveJournal(journal);
       final (deletedUris, trashedUris, refused, sdk) =
             await _deleteOriginalsBatch(
         retryableDelete,
@@ -6383,190 +6388,150 @@ class _HomePageState extends State<HomePage> {
   /// 정리 기록 목록. 앱을 껐다 켜도 저널 파일에서 다시 읽어 남는다.
   /// 최신 미완료 기록만 폴더를 골라 복구할 수 있고, 오래된 기록은
   /// 차례가 올 때까지 이유와 함께 비활성으로 보여 준다.
+  /// 정리 기록·폴더 복구 화면. 앱을 껐다 켜도 저널 파일에서 다시
+  /// 읽어 남는다. 파일 단위 판정(#42)이라 기록 순서와 관계없이
+  /// 아무 정리 폴더나 골라 복구할 수 있다.
   Future<void> _showUndoHistory() async {
-    final journals = visibleJournals(
+    final visible = visibleJournals(
       _journals,
       pkg: _pkgName,
       installTimeMs: _installTimeMs,
     );
-    if (journals.isEmpty) {
+    final folderCounts = folderUndoCounts(visible);
+    if (folderCounts.isEmpty) {
       _toast(_s.undoNone);
       return;
     }
-    await showModalBottomSheet<void>(
+    final folders = folderCounts.keys.toList()..sort();
+    final selected = <String>{};
+    final picked = await showModalBottomSheet<Set<String>?>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                _s.undoHistory,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(_s.undoHistoryHint, style: TextStyle(color: kMuted)),
-              const SizedBox(height: 12),
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final j in journals)
-                      Builder(
-                        builder: (_) {
-                          final canUndo =
-                              !_undoing &&
-                              isUndoableNow(
-                                _journals,
-                                j,
-                                pkg: _pkgName,
-                                installTimeMs: _installTimeMs,
-                              );
-                          final folderNames = undoableFolderCounts(j).keys
-                              .map(_undoFolderLabel)
-                              .join(', ');
-                          return ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: Icon(
-                              j.hasPending
-                                  ? Icons.folder_outlined
-                                  : Icons.check_circle_outline,
-                            ),
-                            title: Text(
-                              _s.undoRecordSummary(
-                                DateTime.fromMillisecondsSinceEpoch(
-                                  j.atMs,
-                                ).toString().substring(0, 16),
-                                j.pendingCount,
-                                j.isMove,
-                              ),
-                            ),
-                            subtitle: Text(
-                              !j.hasPending
-                                  ? _s.undoDoneLabel
-                                  : canUndo
-                                  ? folderNames
-                                  : '$folderNames\n${_s.undoLatestOnlyNote}',
-                            ),
-                            trailing: canUndo
-                                ? FilledButton(
-                                    onPressed: () {
-                                      Navigator.pop(ctx);
-                                      _showUndoFolderPicker(j);
-                                    },
-                                    child: Text(_s.undoPickFolders),
-                                  )
-                                : null,
-                          );
-                        },
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 복구할 폴더 고르기. 취소하면 아무것도 바꾸지 않는다.
-  /// 고른 뒤에는 _undoOrganize의 확인 창에서 한 번 더 확인한다.
-  Future<void> _showUndoFolderPicker(OrganizeJournal journal) async {
-    final counts = undoableFolderCounts(journal);
-    if (counts.isEmpty) {
-      _toast(_s.undoNone);
-      return;
-    }
-    final selected = counts.keys.toSet();
-    final picked = await showDialog<Set<String>>(
-      context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text(_s.undoPickFolders),
-          content: SingleChildScrollView(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final entry in counts.entries)
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(_undoFolderLabel(entry.key)),
-                    subtitle: Text('${entry.value}'),
-                    value: selected.contains(entry.key),
-                    onChanged: (v) => setDlg(() {
-                      if (v == true) {
-                        selected.add(entry.key);
-                      } else {
-                        selected.remove(entry.key);
-                      }
-                    }),
+                Text(
+                  _s.undoHistory,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
                   ),
+                ),
+                const SizedBox(height: 4),
+                Text(_s.undoHistoryHint, style: TextStyle(color: kMuted)),
+                const SizedBox(height: 12),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final folder in folders)
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          secondary: const Icon(Icons.folder_outlined),
+                          title: Text(_undoFolderLabel(folder)),
+                          subtitle: Text(
+                            _s.undoFolderSummary(
+                              folderCounts[folder]!.files,
+                              folderCounts[folder]!.origRestores,
+                            ),
+                          ),
+                          value: selected.contains(folder),
+                          onChanged: (v) => setSheet(() {
+                            if (v == true) {
+                              selected.add(folder);
+                            } else {
+                              selected.remove(folder);
+                            }
+                          }),
+                        ),
+                      const Divider(),
+                      for (final j in visible)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.history_outlined),
+                          title: Text(
+                            _s.undoRecordSummary(
+                              DateTime.fromMillisecondsSinceEpoch(
+                                j.atMs,
+                              ).toString().substring(0, 16),
+                              j.pendingCount,
+                              j.isMove,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, <String>{}),
+                      child: Text(_s.undoAllFolders),
+                    ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: Text(_s.cancel),
+                    ),
+                    FilledButton(
+                      onPressed: selected.isEmpty
+                          ? null
+                          : () => Navigator.pop(ctx, {...selected}),
+                      child: Text(_s.undoRestore),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(_s.cancel),
-            ),
-            FilledButton(
-              onPressed: selected.isEmpty
-                  ? null
-                  : () => Navigator.pop(ctx, {...selected}),
-              child: Text(_s.undoRestore),
-            ),
-          ],
         ),
       ),
     );
-    if (picked == null || picked.isEmpty || !mounted) return;
-    await _undoOrganize(target: journal, folders: picked);
+    // 취소(null)면 아무것도 바꾸지 않는다. 빈 집합은 전체 복구.
+    if (picked == null || !mounted) return;
+    await _undoOrganize(folders: picked.isEmpty ? null : picked);
   }
 
-  /// 마지막 정리 되돌리기 (#40). 최신 정리부터 차례로만 가능하다.
-  /// - 복사: 이번 정리가 만든 복사본만 지운다 (원본 무접촉).
-  /// - 이동: 휴지통 원본을 복원하고, 없을 때만 다시 복사한다.
-  ///   원본 복원이 확인된 뒤에만 복사본을 지운다.
-  /// - 편집·이동된 복사본은 건너뛰고, 중간에 끊겨도 남은 것만 재시도.
-  /// - 무료 장수는 돌려주지 않는다 (정리 키 유지로 재정리 시 차감 없음).
   Future<void> _undoLastOrganize() => _undoOrganize();
 
-  /// 정리 되돌리기 실행. [target]이 없으면 최신 정리 전체,
-  /// [folders]가 있으면 그 폴더들의 항목만 복구한다.
-  /// 스택 규칙: 최신 미완료 정리만 대상이라 오래된 기록을 골라도
-  /// 여기서 막고 이유를 안내한다.
-  Future<void> _undoOrganize({
-    OrganizeJournal? target,
-    Set<String>? folders,
-  }) async {
-    final journal = target ?? _latestUndoable;
-    if (journal == null || _undoing) {
-      if (journal == null) _toast(_s.undoNone);
-      return;
-    }
-    if (!isUndoableNow(
+  /// 정리 되돌리기 실행 (#41·#42 파일 단위 판정).
+  /// - [folders]가 있으면 그 폴더들의 복사본 파일만, 없으면 전체.
+  /// - 복사본 파일마다 모든 기록 항목을 묶어, 원본 복원을 먼저 하고
+  ///   원본이 휴지통 밖에 있을 때만 복사본을 지운다 (U-1).
+  /// - 재사용(created=false) 항목도 원본 복원 대상이다 (U-2).
+  /// - 만든 기록이 없는 파일·편집된 파일은 남긴다.
+  Future<void> _undoOrganize({Set<String>? folders}) async {
+    if (_undoing) return;
+    final visible = visibleJournals(
       _journals,
-      journal,
       pkg: _pkgName,
       installTimeMs: _installTimeMs,
-    )) {
-      _toast(_s.undoLatestOnlyNote);
+    );
+    final groups = planFileUndo(visible, folders);
+    if (groups.isEmpty) {
+      _toast(_s.undoNone);
       return;
     }
-    if (journal.destKind == 'saf' &&
-        journal.destTreeUri.isNotEmpty &&
-        journal.destTreeUri != _destTreeUri) {
+    // 지정 폴더(SAF) 권한이 지금 폴더와 다르면 막는다 (U-5 출시 후).
+    final safMismatch = groups.any(
+      (g) => g.refs.any(
+        (r) =>
+            r.$1.destKind == 'saf' &&
+            r.$1.destTreeUri.isNotEmpty &&
+            r.$1.destTreeUri != _destTreeUri,
+      ),
+    );
+    if (safMismatch) {
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text(_s.undoLast),
+          title: Text(_s.undoHistory),
           content: Text(_s.undoFolderPermissionNote),
           actions: [
             FilledButton(
@@ -6578,21 +6543,23 @@ class _HomePageState extends State<HomePage> {
       );
       return;
     }
-    final pending = undoableItemsInFolders(journal, folders);
-    final restoreCount = pending
-        .where((e) => e.origResult != OrigResult.kept)
-        .length;
+    final folderNames = groups.map((g) => g.copyRel).toSet().toList()
+      ..sort();
+    final restoreCount = groups.fold<int>(
+      0,
+      (sum, g) => sum + g.origRestores.length,
+    );
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(_s.undoConfirmTitle),
         content: Text(
           [
-            if (folders != null)
-              _s.undoSelectedFolders(
-                folders.map(_undoFolderLabel).join(', '),
-              ),
-            _s.undoConfirmBody(pending.length, restoreCount, journal.isMove),
+            _s.undoFolderConfirmBody(
+              folderNames.map(_undoFolderLabel).join(', '),
+              groups.length,
+              restoreCount,
+            ),
             _s.undoFreeNote,
           ].join('\n\n'),
         ),
@@ -6603,7 +6570,7 @@ class _HomePageState extends State<HomePage> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(_s.undoLast),
+            child: Text(_s.undoRestore),
           ),
         ],
       ),
@@ -6614,9 +6581,14 @@ class _HomePageState extends State<HomePage> {
     _undoCancelRequested = false;
     final summary = UndoSummary();
     final progress = ValueNotifier<int>(0);
+    final affected = <OrganizeJournal>{
+      for (final g in groups) ...g.refs.map((r) => r.$1),
+    };
     await _setKeepScreenOn(true);
-    journal.state = JournalState.undoing;
-    await _saveJournal(journal);
+    for (final j in affected) {
+      j.state = JournalState.undoing;
+      await _saveJournal(j);
+    }
     if (!mounted) {
       _undoing = false;
       await _setKeepScreenOn(false);
@@ -6633,10 +6605,10 @@ class _HomePageState extends State<HomePage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               LinearProgressIndicator(
-                value: pending.isEmpty ? 1 : done / pending.length,
+                value: groups.isEmpty ? 1 : done / groups.length,
               ),
               const SizedBox(height: 10),
-              Text('$done / ${pending.length}'),
+              Text('$done / ${groups.length}'),
             ],
           ),
         ),
@@ -6650,6 +6622,7 @@ class _HomePageState extends State<HomePage> {
     );
 
     Future<Map<String, dynamic>?> mediaInfoOf(String uri) async {
+      if (uri.isEmpty) return null;
       try {
         return await _saf.invokeMapMethod<String, dynamic>('mediaInfo', {
           'uri': uri,
@@ -6659,92 +6632,83 @@ class _HomePageState extends State<HomePage> {
       }
     }
 
-    try {
-      // 1) 복사본 확인: 없으면 건너뜀, 편집됐으면 남김.
-      final ready = <UndoItem>[];
-      for (final item in pending) {
-        if (_undoCancelRequested) {
-          summary.cancelled = true;
-          break;
-        }
-        final info = await mediaInfoOf(item.copyUri);
-        final exists = info?['exists'] == true;
-        final size = (info?['size'] as num?)?.toInt() ?? 0;
-        final modified = (info?['modified'] as num?)?.toInt() ?? 0;
-        var check = checkCopy(
+    Future<OrigState> origStateOf(UndoItem item) async {
+      final info = await mediaInfoOf(item.origUri);
+      if (info == null) return OrigState.unknown;
+      if (info['exists'] != true) return OrigState.missing;
+      return info['isTrashed'] == true
+          ? OrigState.inTrash
+          : OrigState.present;
+    }
+
+    Future<CopyCheck> copyCheckOf(FileUndoGroup g) async {
+      final item = g.checkItem;
+      final info = await mediaInfoOf(g.copyUri);
+      final exists = info?['exists'] == true;
+      final size = (info?['size'] as num?)?.toInt() ?? 0;
+      final modified = (info?['modified'] as num?)?.toInt() ?? 0;
+      var check = checkCopy(
+        item: item,
+        exists: exists,
+        actualSize: size,
+        actualModifiedMs: modified,
+      );
+      if (check == CopyCheck.same &&
+          needsHashCheck(
+            item: item,
+            actualSize: size,
+            actualModifiedMs: modified,
+          )) {
+        String? sha;
+        try {
+          final h = await _saf.invokeMapMethod<String, dynamic>('hashUri', {
+            'uri': g.copyUri,
+          });
+          sha = h?['sha256']?.toString();
+        } catch (_) {}
+        check = checkCopy(
           item: item,
           exists: exists,
           actualSize: size,
           actualModifiedMs: modified,
+          actualSha256: sha,
         );
-        if (check == CopyCheck.same &&
-            needsHashCheck(
-              item: item,
-              actualSize: size,
-              actualModifiedMs: modified,
-            )) {
-          String? sha;
-          try {
-            final h = await _saf.invokeMapMethod<String, dynamic>('hashUri', {
-              'uri': item.copyUri,
-            });
-            sha = h?['sha256']?.toString();
-          } catch (_) {}
-          check = checkCopy(
-            item: item,
-            exists: exists,
-            actualSize: size,
-            actualModifiedMs: modified,
-            actualSha256: sha,
-          );
-        }
-        switch (check) {
-          case CopyCheck.missing:
-            item.undo = UndoItemState.skippedMissing;
-            summary.skippedMissing++;
-          case CopyCheck.edited:
-            item.undo = UndoItemState.skippedEdited;
-            summary.skippedEdited++;
-          case CopyCheck.same:
-            ready.add(item);
-        }
-        progress.value++;
       }
-      await _saveJournal(journal);
+      return check;
+    }
 
-      if (!summary.cancelled) {
-        // 2) 이동 원본 복원 계획.
-        final trashRestore = <UndoItem>[];
-        final recopy = <UndoItem>[];
-        final copyOnly = <UndoItem>[];
-        for (final item in ready) {
-          if (!journal.isMove || item.origResult == OrigResult.kept) {
-            copyOnly.add(item);
-            continue;
-          }
-          final orig = item.origUri.isEmpty
-              ? null
-              : await mediaInfoOf(item.origUri);
-          final inTrash = orig?['isTrashed'] == true;
-          final outside =
-              orig?['exists'] == true && orig?['isTrashed'] != true;
+    try {
+      // 1) 원본 복원 먼저 (U-2: created와 무관). unknown(U-3)은
+      //    조회해 휴지통이면 복원, 밖에 있으면 kept로 판단한다.
+      final trashRestore = <UndoItem>[];
+      final recopy = <(FileUndoGroup, UndoItem)>[];
+      for (final g in groups) {
+        if (_undoCancelRequested) {
+          summary.cancelled = true;
+          break;
+        }
+        for (final item in g.origRestores) {
+          final state = await origStateOf(item);
           switch (planOrigRestore(
             item: item,
-            origInTrash: inTrash,
-            origExistsOutsideTrash: outside,
+            origInTrash: state == OrigState.inTrash,
+            origExistsOutsideTrash: state == OrigState.present,
           )) {
             case OrigRestorePlan.copyOnly:
               item.origResult = OrigResult.kept;
-              copyOnly.add(item);
             case OrigRestorePlan.trashRestore:
               trashRestore.add(item);
             case OrigRestorePlan.recopy:
-              recopy.add(item);
+              recopy.add((g, item));
           }
         }
+      }
+      for (final j in affected) {
+        await _saveJournal(j);
+      }
 
-        // 3) 휴지통 복원 (500장 단위 동의). 거절하면 복사본을 지우지 않는다.
-        final restoredItems = <UndoItem>[];
+      if (!summary.cancelled) {
+        // 2) 휴지통 복원 (500장 단위 동의). 거절하면 복사본을 지우지 않는다.
         for (final chunk in chunkList(trashRestore, kDeleteChunkSize)) {
           if (_undoCancelRequested) {
             summary.cancelled = true;
@@ -6763,11 +6727,13 @@ class _HomePageState extends State<HomePage> {
             for (final item in chunk) {
               if (restored.contains(item.origUri)) {
                 item.origResult = OrigResult.kept;
-                restoredItems.add(item);
                 summary.restoredOriginals++;
               } else {
                 // 복원 안 된 것은 다시 복사로 넘긴다.
-                recopy.add(item);
+                final g = groups.firstWhere(
+                  (g) => g.refs.any((r) => identical(r.$2, item)),
+                );
+                recopy.add((g, item));
               }
             }
             if (res?['consentRefused'] == true) {
@@ -6776,162 +6742,247 @@ class _HomePageState extends State<HomePage> {
             }
           } catch (e) {
             _log('원본 복원 호출 실패: $e');
-            recopy.addAll(chunk);
+            for (final item in chunk) {
+              final g = groups.firstWhere(
+                (g) => g.refs.any((r) => identical(r.$2, item)),
+              );
+              recopy.add((g, item));
+            }
           }
-          await _saveJournal(journal);
+          for (final j in affected) {
+            await _saveJournal(j);
+          }
+        }
+      }
+
+      if (!summary.consentRefused && !summary.cancelled) {
+        // 3) 다시 복사 (휴지통에서 비워졌거나 영구 삭제였던 원본).
+        //    복사본이 없으면 다시 복사할 수 없어 실패로 남긴다.
+        if (recopy.isNotEmpty) {
+          var needed = 0;
+          for (final (_, item) in recopy) {
+            needed += item.copySize;
+          }
+          int? available;
+          try {
+            final docs = await getApplicationDocumentsDirectory();
+            available = await _saf.invokeMethod<int>('availableBytes', {
+              'path': docs.path,
+            });
+          } catch (_) {}
+          if (needed > 0 &&
+              !hasEnoughSpace(
+                availableBytes: available,
+                neededBytes: needed,
+              )) {
+            for (final (_, item) in recopy) {
+              item.undo = UndoItemState.failed;
+              summary.failed++;
+            }
+            recopy.clear();
+            if (mounted) _toast(_s.undoStorageFullNote);
+          }
+        }
+        for (final (g, item) in recopy) {
+          if (_undoCancelRequested) {
+            summary.cancelled = true;
+            break;
+          }
+          if (await copyCheckOf(g) == CopyCheck.missing) {
+            item.undo = UndoItemState.failed;
+            summary.failed++;
+            continue;
+          }
+          try {
+            final (rel, _) = recopyRelPath(item);
+            final res = await _saf.invokeMapMethod<String, dynamic>(
+              'copyToMediaStore',
+              {
+                'src': g.copyUri,
+                'relativePath': rel,
+                'name': sanitizeFolderSegment(item.name),
+                'isVideo': item.isVideo,
+                'takenMs': item.origTakenMs,
+              },
+            );
+            if (res == null || res['sha256'] == null) {
+              throw Exception('복원 복사 검증 결과를 받지 못했어요');
+            }
+            item.origResult = OrigResult.kept;
+            item.restoredAsNewFile = true;
+            summary.restoredOriginals++;
+            summary.restoredAsNewFiles++;
+          } catch (e) {
+            item.undo = UndoItemState.failed;
+            summary.failed++;
+            _log('원본 다시 복사 실패 ${item.name}: $e');
+          }
+        }
+        for (final j in affected) {
+          await _saveJournal(j);
+        }
+      }
+
+      if (!summary.consentRefused && !summary.cancelled) {
+        // 4) 파일마다 복사본 삭제 판정 (U-1: 원본이 밖에 있을 때만).
+        final deletable = <FileUndoGroup>[];
+        for (final g in groups) {
+          if (_undoCancelRequested) {
+            summary.cancelled = true;
+            break;
+          }
+          final check = await copyCheckOf(g);
+          final origStates = <OrigState>[];
+          for (final r in g.refs) {
+            origStates.add(await origStateOf(r.$2));
+          }
+          final decision = decideCopy(
+            group: g,
+            origStatesAfterRestore: origStates,
+            copyCheck: check,
+          );
+          switch (decision) {
+            case CopyDecision.delete:
+              deletable.add(g);
+            case CopyDecision.alreadyGone:
+              summary.skippedMissing++;
+              for (final r in g.refs) {
+                // 원본 복원이 끝난 항목만 완료. 원본도 없으면 실패로 남긴다.
+                r.$2.undo = r.$2.needsOrigRestore
+                    ? UndoItemState.failed
+                    : UndoItemState.done;
+              }
+            case CopyDecision.keepNoOriginal:
+              summary.keptNoOriginal++;
+              for (final r in g.refs) {
+                // 재시도 가능하게 실패로 남긴다 (원본을 되살리면 다시 가능).
+                if (r.$2.needsCopyDelete || r.$2.needsOrigRestore) {
+                  r.$2.undo = UndoItemState.failed;
+                }
+              }
+            case CopyDecision.keepNoCreator:
+              summary.keptNoCreator++;
+              for (final r in g.refs) {
+                r.$2.undo = r.$2.needsOrigRestore
+                    ? UndoItemState.failed
+                    : UndoItemState.skippedNoCreator;
+              }
+            case CopyDecision.keepEdited:
+              summary.skippedEdited++;
+              for (final r in g.refs) {
+                r.$2.undo = r.$2.needsOrigRestore
+                    ? UndoItemState.failed
+                    : UndoItemState.skippedEdited;
+              }
+          }
+          progress.value++;
+        }
+        for (final j in affected) {
+          await _saveJournal(j);
         }
 
-        if (!summary.consentRefused && !summary.cancelled) {
-          // 4) 다시 복사 (휴지통에서 비워졌거나 영구 삭제였던 원본).
-          if (recopy.isNotEmpty) {
-            var needed = 0;
-            for (final item in recopy) {
-              needed += item.copySize;
-            }
-            int? available;
-            try {
-              final docs = await getApplicationDocumentsDirectory();
-              available = await _saf.invokeMethod<int>('availableBytes', {
-                'path': docs.path,
-              });
-            } catch (_) {}
-            if (needed > 0 &&
-                !hasEnoughSpace(
-                  availableBytes: available,
-                  neededBytes: needed,
-                )) {
-              for (final item in recopy) {
-                item.undo = UndoItemState.failed;
-                summary.failed++;
-              }
-              recopy.clear();
-              if (mounted) _toast(_s.undoStorageFullNote);
-            }
-          }
-          for (final item in recopy) {
+        // 5) 삭제 확정 파일만 지운다.
+        if (!summary.cancelled && deletable.isNotEmpty) {
+          final needConsent = <FileUndoGroup>[];
+          for (final g in deletable) {
             if (_undoCancelRequested) {
               summary.cancelled = true;
               break;
             }
-            try {
-              final (rel, _) = recopyRelPath(item);
-              final res = await _saf.invokeMapMethod<String, dynamic>(
-                'copyToMediaStore',
-                {
-                  'src': item.copyUri,
-                  'relativePath': rel,
-                  'name': sanitizeFolderSegment(item.name),
-                  'isVideo': item.isVideo,
-                  'takenMs': item.origTakenMs,
-                },
-              );
-              if (res == null || res['sha256'] == null) {
-                throw Exception('복원 복사 검증 결과를 받지 못했어요');
+            var removed = false;
+            final destKind = g.creator == null
+                ? 'mediastore'
+                : g.refs.firstWhere((r) => r.$2.created).$1.destKind;
+            if (destKind == 'mediastore') {
+              try {
+                removed =
+                    await _saf.invokeMethod<bool>('trashOwn', {
+                      'uri': g.copyUri,
+                    }) ??
+                    false;
+              } catch (_) {}
+            }
+            if (removed) {
+              summary.removedCopies++;
+              for (final r in g.refs) {
+                r.$2.undo = UndoItemState.done;
               }
-              item.origResult = OrigResult.kept;
-              item.restoredAsNewFile = true;
-              restoredItems.add(item);
-              summary.restoredOriginals++;
-              summary.restoredAsNewFiles++;
-            } catch (e) {
-              item.undo = UndoItemState.failed;
-              summary.failed++;
-              _log('원본 다시 복사 실패 ${item.name}: $e');
+            } else {
+              needConsent.add(g);
             }
           }
-          await _saveJournal(journal);
-
-          // 5) 원본이 확인된 항목만 복사본 삭제.
-          if (!summary.cancelled) {
-            final deletable = [...copyOnly, ...restoredItems];
-            final needConsent = <UndoItem>[];
-            for (final item in deletable) {
-              if (_undoCancelRequested) {
-                summary.cancelled = true;
-                break;
-              }
-              var removed = false;
-              if (journal.destKind == 'mediastore') {
-                try {
-                  removed =
-                      await _saf.invokeMethod<bool>('trashOwn', {
-                        'uri': item.copyUri,
-                      }) ??
-                      false;
-                } catch (_) {}
-              }
-              if (removed) {
-                item.undo = UndoItemState.done;
+          if (needConsent.isNotEmpty && !summary.cancelled) {
+            final (deleted, _, refused, _) = await _deleteUrisBatch(
+              needConsent.map((e) => e.copyUri).toList(),
+            );
+            if (refused) summary.consentRefused = true;
+            for (final g in needConsent) {
+              if (deleted.contains(g.copyUri)) {
                 summary.removedCopies++;
+                for (final r in g.refs) {
+                  r.$2.undo = UndoItemState.done;
+                }
               } else {
-                needConsent.add(item);
-              }
-            }
-            if (needConsent.isNotEmpty && !summary.cancelled) {
-              final (deleted, _, refused, _) = await _deleteUrisBatch(
-                needConsent.map((e) => e.copyUri).toList(),
-              );
-              if (refused) summary.consentRefused = true;
-              for (final item in needConsent) {
-                if (deleted.contains(item.copyUri)) {
-                  item.undo = UndoItemState.done;
+                final info = await mediaInfoOf(g.copyUri);
+                if (info?['exists'] != true || info?['isTrashed'] == true) {
                   summary.removedCopies++;
+                  for (final r in g.refs) {
+                    r.$2.undo = UndoItemState.done;
+                  }
                 } else {
-                  // 이미 없어진 경우도 완료로 본다 (중복 삭제 방지).
-                  final info = await mediaInfoOf(item.copyUri);
-                  if (info?['exists'] != true ||
-                      info?['isTrashed'] == true) {
-                    item.undo = UndoItemState.done;
-                    summary.removedCopies++;
-                  } else {
-                    item.undo = UndoItemState.failed;
-                    summary.failed++;
+                  summary.failed++;
+                  for (final r in g.refs) {
+                    if (r.$2.needsCopyDelete) {
+                      r.$2.undo = UndoItemState.failed;
+                    } else if (!r.$2.needsOrigRestore) {
+                      r.$2.undo = UndoItemState.done;
+                    }
                   }
                 }
               }
             }
-            await _saveJournal(journal);
+          }
+          for (final j in affected) {
+            await _saveJournal(j);
+          }
 
-            // 6) SAF 빈 폴더 정리 (자식이 없을 때만, 깊은 폴더부터).
-            if (journal.destKind == 'saf' &&
-                journal.destTreeUri.isNotEmpty) {
-              final dirs =
-                  deletable
-                      .where((e) => e.undo == UndoItemState.done)
-                      .map((e) => e.copyRel)
-                      .toSet()
-                      .toList()
-                    ..sort((a, b) => b.length.compareTo(a.length));
-              for (final dir in dirs) {
-                final segments = dir.split('/');
-                for (var i = segments.length; i >= 1; i--) {
-                  try {
-                    await _saf.invokeMethod<bool>('deleteDirIfEmpty', {
-                      'treeUri': journal.destTreeUri,
-                      'segments': segments.sublist(0, i),
-                    });
-                  } catch (_) {}
-                }
-              }
+          // 6) SAF 빈 폴더 정리 (자식이 없을 때만, 깊은 폴더부터).
+          final safGroups = deletable.where(
+            (g) => g.refs.any(
+              (r) =>
+                  r.$2.undo == UndoItemState.done &&
+                  r.$1.destKind == 'saf' &&
+                  r.$1.destTreeUri.isNotEmpty,
+            ),
+          );
+          for (final g in safGroups) {
+            final journal = g.refs
+                .firstWhere((r) => r.$1.destKind == 'saf')
+                .$1;
+            final segments = g.copyRel.split('/');
+            for (var i = segments.length; i >= 1; i--) {
+              try {
+                await _saf.invokeMethod<bool>('deleteDirIfEmpty', {
+                  'treeUri': journal.destTreeUri,
+                  'segments': segments.sublist(0, i),
+                });
+              } catch (_) {}
             }
           }
         }
       }
     } finally {
-      journal.state = journal.hasPending
-          ? JournalState.partial
-          : JournalState.undone;
-      await _saveJournal(journal);
+      for (final j in affected) {
+        j.state = j.hasPending ? JournalState.partial : JournalState.undone;
+        await _saveJournal(j);
+      }
       // 되돌리기로 지워진(또는 이미 없는) 복사본은 지도에서도 뺀다.
-      // 편집돼 남긴 복사본(skippedEdited)은 그대로 표시한다.
-      final removedUris = journal.items
-          .where(
-            (e) =>
-                e.undo == UndoItemState.done ||
-                e.undo == UndoItemState.skippedMissing,
-          )
-          .map((e) => e.copyUri)
-          .toSet();
+      // 남긴 복사본(편집·원본 없음·기록 지남)은 그대로 표시한다.
+      final removedUris = <String>{
+        for (final g in groups)
+          if (g.refs.every((r) => r.$2.undo == UndoItemState.done))
+            g.copyUri,
+      };
       if (removedUris.isNotEmpty) {
         _setLibrary(removeFromLibrary(_library, removedUris));
         await _saveLibrary();
@@ -6958,6 +7009,8 @@ class _HomePageState extends State<HomePage> {
               edited: summary.skippedEdited,
               missing: summary.skippedMissing,
               failed: summary.failed,
+              keptNoOriginal: summary.keptNoOriginal,
+              keptNoCreator: summary.keptNoCreator,
             ),
             _s.undoFreeNote,
           ].join('\n\n'),
@@ -6971,7 +7024,6 @@ class _HomePageState extends State<HomePage> {
       ),
     );
   }
-
   Future<void> _placeManually(PhotoItem photo) async {
     final chosen = await showModalBottomSheet<CityInfo>(
       context: context,
@@ -8034,6 +8086,13 @@ class _HomePageState extends State<HomePage> {
                         installTimeMs: _installTimeMs,
                       );
                       final j = _latestUndoable;
+                      final folderCounts = folderUndoCounts(
+                        visibleJournals(
+                          _journals,
+                          pkg: _pkgName,
+                          installTimeMs: _installTimeMs,
+                        ),
+                      );
                       return ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.undo_outlined),
@@ -8051,8 +8110,8 @@ class _HomePageState extends State<HomePage> {
                                   j.isMove,
                                 ),
                         ),
-                        enabled: journals.isNotEmpty && !_undoing,
-                        onTap: journals.isEmpty
+                        enabled: folderCounts.isNotEmpty && !_undoing,
+                        onTap: folderCounts.isEmpty
                             ? null
                             : () {
                                 Navigator.pop(ctx);

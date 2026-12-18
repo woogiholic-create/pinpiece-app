@@ -1203,6 +1203,8 @@ class AppStrings {
     required int edited,
     required int missing,
     required int failed,
+    int keptNoOriginal = 0,
+    int keptNoCreator = 0,
   }) {
     final parts = <String>[
       _t({
@@ -1233,6 +1235,18 @@ class AppStrings {
           'ko': '이미 없어 건너뜀 $missing장',
           'en': '$missing already gone, skipped',
           'ja': 'すでに無いためスキップ$missing枚',
+        }),
+      if (keptNoOriginal > 0)
+        _t({
+          'ko': '원본이 없어 남긴 복사본 $keptNoOriginal장',
+          'en': '$keptNoOriginal copies kept (original not found)',
+          'ja': '原本が無いため残したコピー$keptNoOriginal枚',
+        }),
+      if (keptNoCreator > 0)
+        _t({
+          'ko': '기록이 지난 사진이라 남김 $keptNoCreator장',
+          'en': '$keptNoCreator kept (organize record expired)',
+          'ja': '履歴期間を過ぎたため残した$keptNoCreator枚',
         }),
       if (failed > 0)
         _t({
@@ -1303,6 +1317,37 @@ class AppStrings {
     'ko': '선택한 폴더: $names',
     'en': 'Selected folders: $names',
     'ja': '選択したフォルダ: $names',
+  });
+  String undoFolderConfirmBody(
+    String folderNames,
+    int files,
+    int restore,
+  ) => _t({
+    'ko':
+        '$folderNames 폴더에서 PinPiece가 만든 사진 $files장을 지우고, '
+        '이동했던 원본 $restore장을 원래 앨범으로 돌려놓아요. '
+        '원본이 없거나 편집한 사진은 지우지 않고 남겨요. '
+        '지운 사진은 휴지통에 30일 보관돼요.',
+    'en':
+        'Remove $files photos PinPiece created in $folderNames and '
+        'return $restore moved originals to their albums. Photos whose '
+        'original is missing or that were edited are kept. Removed '
+        'photos stay in the trash for 30 days.',
+    'ja':
+        '$folderNames フォルダでPinPieceが作った写真$files枚を消し、'
+        '移動した原本$restore枚を元のアルバムに戻します。'
+        '原本が無い写真や編集した写真は消さずに残します。'
+        '消した写真はゴミ箱に30日保管されます。',
+  });
+  String get undoAllFolders => _t({
+    'ko': '전체 폴더 복구',
+    'en': 'Restore all folders',
+    'ja': '全フォルダを復元',
+  });
+  String undoFolderSummary(int files, int restore) => _t({
+    'ko': '복구할 사진 $files장 · 원래 앨범으로 돌릴 원본 $restore장',
+    'en': '$files photos · $restore originals to return',
+    'ja': '復元対象$files枚・元のアルバムに戻す原本$restore枚',
   });
   String get interruptedOrganizeNote => _t({
     'ko': '중단된 정리가 있어요. 설정에서 되돌릴 수 있어요.',
