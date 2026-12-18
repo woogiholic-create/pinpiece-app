@@ -274,7 +274,7 @@ void main() {
   group('네이티브 회귀 방지 (소스 스캔)', () {
     test('listAlbums: 조회 컬럼에 없는 컬럼을 getColumnIndexOrThrow로 읽지 않음', () {
       final kt = File(
-        'android/app/src/main/kotlin/com/park/travel_photo/MainActivity.kt',
+        'android/app/src/main/kotlin/app/pinpiece/MainActivity.kt',
       ).readAsStringSync();
       final start = kt.indexOf('private fun listAlbums()');
       final end = kt.indexOf('private fun listAlbumPhotos');

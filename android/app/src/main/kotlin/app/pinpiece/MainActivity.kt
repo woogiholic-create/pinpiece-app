@@ -1,4 +1,4 @@
-package com.park.travel_photo
+package app.pinpiece
 
 import android.Manifest
 import android.app.Activity

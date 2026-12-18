@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "com.park.travel_photo"
+    namespace = "app.pinpiece"
     compileSdk = flutter.compileSdkVersion
     // ndkVersion removed: no native compile, prebuilt Flutter engine
 
@@ -21,7 +21,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.park.travel_photo"
+        applicationId = "app.pinpiece"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
