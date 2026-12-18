@@ -311,7 +311,9 @@ void main() {
         multiLine: true,
       ).firstMatch(pubspec)!.group(1)!;
       final main = File('lib/main.dart').readAsStringSync();
-      expect(main, contains('PinPiece $version'));
+      // 앱 내 표기는 kAppVersion 상수를 쓰고, 상수가 pubspec과 같아야 한다.
+      expect(main, contains("const kAppVersion = '$version'"));
+      expect(main, contains(r'PinPiece $kAppVersion'));
     });
   });
 }

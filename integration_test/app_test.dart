@@ -87,14 +87,69 @@ void main() {
       'wAARCAABAAEDASIAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/'
       'xAAUAQEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AvwH/2Q==';
 
+  // EXIF DateTimeOriginal을 넣은 JPEG. MediaStore DATE_TAKEN은 삽입
+  // 값보다 파일 EXIF를 우선하므로, 기간 쿼리 검증에는 EXIF가 필요하다.
+  List<int> jpegWithExifDate(DateTime dt) {
+    String p2(int v) => v.toString().padLeft(2, '0');
+    final stamp =
+        '${dt.year}:${p2(dt.month)}:${p2(dt.day)} '
+        '${p2(dt.hour)}:${p2(dt.minute)}:${p2(dt.second)}\x00';
+    final stampBytes = stamp.codeUnits; // 20바이트
+    // TIFF(리틀엔디언): 헤더 8 + IFD0(2+2*12+4) + ExifIFD(2+12+4) + 문자열 2개
+    const ifd0Off = 8;
+    const exifIfdOff = ifd0Off + 2 + 2 * 12 + 4; // 38
+    const str0Off = exifIfdOff + 2 + 12 + 4; // 56
+    const str1Off = str0Off + 20; // 76
+    final tiff = <int>[];
+    void u16(int v) => tiff.addAll([v & 0xff, (v >> 8) & 0xff]);
+    void u32(int v) => tiff.addAll([
+      v & 0xff,
+      (v >> 8) & 0xff,
+      (v >> 16) & 0xff,
+      (v >> 24) & 0xff,
+    ]);
+    void entry(int tag, int type, int count, int value) {
+      u16(tag);
+      u16(type);
+      u32(count);
+      u32(value);
+    }
+
+    tiff.addAll('II'.codeUnits);
+    u16(42);
+    u32(ifd0Off);
+    u16(2); // IFD0 항목 수
+    entry(0x0132, 2, 20, str0Off); // DateTime
+    entry(0x8769, 4, 1, exifIfdOff); // ExifIFD 포인터
+    u32(0); // 다음 IFD 없음
+    u16(1); // ExifIFD 항목 수
+    entry(0x9003, 2, 20, str1Off); // DateTimeOriginal
+    u32(0);
+    tiff.addAll(stampBytes);
+    tiff.addAll(stampBytes);
+    final app1Len = 2 + 6 + tiff.length;
+    final app1 = <int>[
+      0xff, 0xe1, (app1Len >> 8) & 0xff, app1Len & 0xff,
+      ...'Exif\x00\x00'.codeUnits,
+      ...tiff,
+    ];
+    final jpeg = base64Decode(tinyJpeg);
+    return [...jpeg.sublist(0, 2), ...app1, ...jpeg.sublist(2)];
+  }
+
   Future<void> insertPhoto(
     MethodChannel channel,
     String name,
     String relativePath,
-    int takenMs,
-  ) async {
+    int takenMs, {
+    bool withExifDate = false,
+  }) async {
     final tmp = File('${Directory.systemTemp.path}/$name');
-    await tmp.writeAsBytes(base64Decode(tinyJpeg));
+    await tmp.writeAsBytes(
+      withExifDate
+          ? jpegWithExifDate(DateTime.fromMillisecondsSinceEpoch(takenMs))
+          : base64Decode(tinyJpeg),
+    );
     final res = await channel.invokeMapMethod<String, dynamic>(
       'copyToMediaStore',
       {
@@ -133,6 +188,7 @@ void main() {
         'ci_k1_$i.jpg',
         'Pictures/PinPiece/ci-k1',
         base.add(Duration(days: i * 18)).millisecondsSinceEpoch,
+        withExifDate: true,
       );
     }
     final albumId = await albumIdByName(channel, 'ci-k1');
@@ -148,6 +204,8 @@ void main() {
     expect((all?['total'] as num?)?.toInt(), greaterThanOrEqualTo(40));
     expect((all?['photos'] as List?)?.length, 5);
     expect(all?['truncated'], isTrue);
+    // ignore: avoid_print
+    print('K1_SAMPLE newest=${(all?['photos'] as List?)?.first}');
 
     final oldest = await channel.invokeMapMethod<String, dynamic>(
       'listAlbumPhotos',
