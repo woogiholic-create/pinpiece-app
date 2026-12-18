@@ -751,6 +751,9 @@ List<String> get homeCountryOptions =>
 /// GPS 없는 사진 위치 추정 신뢰도. 낮음은 타일에 '추정 낮음'으로 표시한다.
 enum InferenceConfidence { high, medium, low }
 
+/// 해외 여행 시작/종료에 붙는 국내 사진 구분 (공항 사진 등).
+enum TripEdgeKind { departure, arrival }
+
 class PhotoItem {
   String path;
   String uri;
@@ -775,6 +778,8 @@ class PhotoItem {
   bool borderNeedsReview = false; // 국경 근처/먼 도시: 확인 필요 표시 (#18)
   String? borderOtherPlace; // 경합하는 다른 나라 도시 (표시용, 먼 도시면 null)
   bool borderFarFromCity = false; // 가장 가까운 도시가 멀어 분류가 흔들릴 수 있음
+  TripEdgeKind? tripEdge; // 출국/귀국일 국내(공항) 사진으로 여행에 포함
+  CityInfo? tripEdgePlace; // 합류할 여행 기준 도시 (폴더 결정용)
   final String? albumId; // 직접 고른 앨범 id (앨범 단위 추정 분류용)
   bool recommendedFromAlbum = false; // 같은 앨범 GPS 사진 기준 추정
   final bool isVideo;
@@ -803,10 +808,19 @@ class PhotoItem {
 
   bool get hasGps => lat != null && lng != null;
   bool get isDomestic => place?.country == homeCountry;
-  String countryOf(String lang, AppStrings fs) =>
-      place == null ? fs.noLocation : countryNameIn(place!.country, lang);
-  String cityOf(String lang, AppStrings fs) =>
-      place == null ? fs.noGpsPhotos : cityNameIn(place!.city, lang);
+
+  /// 폴더 결정용 나라/도시. 출국·귀국일 국내 사진은 합류할 여행의
+  /// 기준 도시를 쓴다 (타일 표시의 실제 촬영지는 place 그대로).
+  String countryOf(String lang, AppStrings fs) => tripEdgePlace != null
+      ? countryNameIn(tripEdgePlace!.country, lang)
+      : place == null
+      ? fs.noLocation
+      : countryNameIn(place!.country, lang);
+  String cityOf(String lang, AppStrings fs) => tripEdgePlace != null
+      ? cityNameIn(tripEdgePlace!.city, lang)
+      : place == null
+      ? fs.noGpsPhotos
+      : cityNameIn(place!.city, lang);
 }
 
 /// 대표 썸네일 선택: 사용자가 대표 사진으로 지정한 사진이 목록 안에 있으면
@@ -873,6 +887,7 @@ bool isInPeriod(DateTime? takenAt, DateTime start, DateTime end) {
 }
 
 /// 목록 표시 여부: 국내 사진은 기본 제외 (직접 고른 사진·옵션 켠 경우 포함).
+/// 출국·귀국일 국내 사진(tripEdge)은 여행 사진으로 포함한다.
 /// 날짜 방식에서는 GPS를 확인하지 않으므로 국내·무GPS 사진도 모두 포함.
 bool isVisiblePhoto(
   PhotoItem p, {
@@ -880,7 +895,7 @@ bool isVisiblePhoto(
   required bool dateOnly,
 }) {
   if (dateOnly) return true;
-  return includeDomestic || p.manualPick || !p.isDomestic;
+  return includeDomestic || p.manualPick || p.tripEdge != null || !p.isDomestic;
 }
 
 /// 여행 기간을 설정했을 때 그 기간 사진을 폴더로 만드는 방식.
@@ -923,7 +938,7 @@ String? excludedReason(
     if (p.takenAt == null) return '촬영날짜 없음 (날짜 폴더에 넣을 수 없음)';
     return null;
   }
-  if (!includeDomestic && !p.manualPick && p.isDomestic) {
+  if (!includeDomestic && !p.manualPick && p.tripEdge == null && p.isDomestic) {
     return '국내 사진이라 제외 (설정에서 포함 가능)';
   }
   if (p.place == null) {
@@ -1533,6 +1548,139 @@ void assignTrips(List<PhotoItem> items) {
     p.tripLabel = ref?.tripLabel;
     p.segmentDate = ref?.segmentDate;
   }
+  markTripEdgeDomesticPhotos(
+    items,
+    radiusKm: tripEdgeRadiusKm,
+    window: Duration(hours: tripEdgeWindowHours),
+  );
+}
+
+/// 출국·귀국일 공항 사진을 여행에 포함시키는 기본 시간 범위 (Park 확정).
+///
+/// 첫 해외 사진 촬영 시각 기준 앞 24시간, 마지막 해외 사진 기준 뒤
+/// 24시간 안의 공항 사진만 그 여행 폴더에 포함한다. 공항 이동·대기
+/// (2~4시간)에 장거리 비행(유럽·미주 10~14시간)과 도착 후 첫 사진
+/// 까지의 간격을 더하면 18시간으로는 밤 출발·다음 날 오후 첫 사진
+/// 같은 경우를 놓칠 수 있어 24시간으로 잡았다.
+const kTripEdgeWindow = Duration(hours: 24);
+
+/// 공항 사진 판정 반경 기본값 (Park 확정): 인천공항 두 터미널을
+/// 함께 덮는 4km. 반경 밖 국내 사진(집 사진 등)은 기본 제외 유지.
+const kTripEdgeRadiusKm = 4.0;
+
+/// 설정에서 바꾸는 공항 반경/시간 범위 (기본값은 위 상수).
+double tripEdgeRadiusKm = kTripEdgeRadiusKm;
+int tripEdgeWindowHours = 24;
+
+/// 국내 주요 공항 좌표 (공항 사진 판정용).
+const kAirports = <({String name, double lat, double lng})>[
+  (name: '인천국제공항', lat: 37.4602, lng: 126.4407),
+  (name: '김포국제공항', lat: 37.5583, lng: 126.7906),
+  (name: '김해국제공항', lat: 35.1796, lng: 128.9382),
+  (name: '제주국제공항', lat: 33.5113, lng: 126.4930),
+  (name: '대구국제공항', lat: 35.8941, lng: 128.6589),
+  (name: '청주국제공항', lat: 36.7166, lng: 127.4990),
+  (name: '무안국제공항', lat: 34.9914, lng: 126.3828),
+  (name: '양양국제공항', lat: 38.0613, lng: 128.6691),
+  (name: '광주공항', lat: 35.1264, lng: 126.8089),
+  (name: '울산공항', lat: 35.5935, lng: 129.3517),
+  (name: '포항경주공항', lat: 35.9879, lng: 129.4205),
+  (name: '여수공항', lat: 34.8423, lng: 127.6169),
+  (name: '사천공항', lat: 35.0886, lng: 128.0703),
+  (name: '군산공항', lat: 35.9038, lng: 126.6158),
+  (name: '원주공항', lat: 37.4381, lng: 127.9603),
+];
+
+/// 가장 가까운 공항까지 거리(km). GPS가 없으면 null.
+double? nearestAirportKm(PhotoItem p) {
+  if (p.lat == null || p.lng == null) return null;
+  var best = double.infinity;
+  for (final a in kAirports) {
+    final km = _haversineKm(p.lat!, p.lng!, a.lat, a.lng);
+    if (km < best) best = km;
+  }
+  return best;
+}
+
+/// 공항 반경 안 GPS 사진인지 (공항 사진 판정).
+bool isAirportPhoto(PhotoItem p, {double radiusKm = kTripEdgeRadiusKm}) {
+  final km = nearestAirportKm(p);
+  return km != null && km <= radiusKm;
+}
+
+/// 해외 여행 구간(21일 간격 묶음, [assignTrips]와 같은 기준)의
+/// 시작 직전·종료 직후 공항 사진에 tripEdge 표시를 붙인다.
+///
+/// - 여행 구간은 해외 GPS 사진(추정 분류 제외)만으로 정한다.
+///   촬영시간이 수신일로 밀렸을 수 있는 추정 사진은 기준이 되지 않는다.
+/// - 공항 반경([radiusKm]) 안 국내 GPS 사진만 대상이다. 공항 밖
+///   국내 사진은 시간 범위 안이어도 기본 제외를 유지한다 (집 사진 방지).
+/// - 표시된 사진은 국내 제외 규칙에서 빠져 여행 폴더로 정리되고,
+///   무료 장수도 다른 정리 사진과 똑같이 차감된다.
+/// - 여행 중간(첫~마지막 해외 사진 사이) 사진은 표시하지 않는다.
+/// - 재계산 시 옛 표시를 먼저 지워 거주 국가·설정 변경에도 맞게 다시 붙인다.
+void markTripEdgeDomesticPhotos(
+  List<PhotoItem> items, {
+  double radiusKm = kTripEdgeRadiusKm,
+  Duration window = kTripEdgeWindow,
+}) {
+  for (final p in items) {
+    p.tripEdge = null;
+    p.tripEdgePlace = null;
+  }
+  final foreign =
+      items
+          .where(
+            (p) =>
+                p.place != null &&
+                !p.isDomestic &&
+                p.takenAt != null &&
+                !p.inferredPlace,
+          )
+          .toList()
+        ..sort(_byTakenAtThenName);
+  if (foreign.isEmpty) return;
+  // 해외 사진만으로 여행 구간 나누기 (간격 21일 초과면 다른 여행).
+  final trips = <(PhotoItem, PhotoItem)>[]; // (첫 해외 사진, 마지막 해외 사진)
+  var first = foreign.first;
+  var prev = foreign.first;
+  for (final p in foreign.skip(1)) {
+    if (p.takenAt!.difference(prev.takenAt!) > const Duration(days: 21)) {
+      trips.add((first, prev));
+      first = p;
+    }
+    prev = p;
+  }
+  trips.add((first, prev));
+
+  for (final p in items) {
+    if (p.place == null ||
+        !p.isDomestic ||
+        p.takenAt == null ||
+        p.inferredPlace ||
+        !isAirportPhoto(p, radiusKm: radiusKm)) {
+      continue;
+    }
+    for (final (tripFirst, tripLast) in trips) {
+      final t = p.takenAt!;
+      if (!t.isAfter(tripFirst.takenAt!) &&
+          tripFirst.takenAt!.difference(t) <= window) {
+        p.tripEdge = TripEdgeKind.departure;
+        p.tripEdgePlace = tripFirst.place;
+        p.tripLabel = tripFirst.tripLabel;
+        p.segmentDate = tripFirst.segmentDate;
+        break;
+      }
+      if (!t.isBefore(tripLast.takenAt!) &&
+          t.difference(tripLast.takenAt!) <= window) {
+        p.tripEdge = TripEdgeKind.arrival;
+        p.tripEdgePlace = tripLast.place;
+        p.tripLabel = tripLast.tripLabel;
+        p.segmentDate = tripLast.segmentDate;
+        break;
+      }
+    }
+  }
 }
 
 String _partValueFor(
@@ -1542,7 +1690,13 @@ String _partValueFor(
   AppStrings fs,
 ) => switch (part) {
   NamePart.date => p.segmentDate ?? fs.unknownDate,
-  NamePart.flag => p.place == null ? '' : flagEmoji(p.place!.country),
+  // 출국·귀국일 국내 사진은 합류할 여행 나라의 국기를 쓴다.
+  NamePart.flag =>
+    p.tripEdgePlace != null
+        ? flagEmoji(p.tripEdgePlace!.country)
+        : p.place == null
+        ? ''
+        : flagEmoji(p.place!.country),
   NamePart.country => p.countryOf(folderLang, fs),
   NamePart.city => p.cityOf(folderLang, fs),
 };
@@ -2078,6 +2232,88 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
+/// 파란 그라데이션 실행 버튼. onPressed가 null이면 비활성(민트색)으로
+/// 보인다. 정리 완료 상태에서는 비활성 + '정리 완료' 라벨로 쓴다.
+class GradientActionButton extends StatelessWidget {
+  final VoidCallback? onPressed;
+  final IconData icon;
+  final String label;
+  final double height;
+  const GradientActionButton({
+    super.key,
+    required this.onPressed,
+    required this.icon,
+    required this.label,
+    this.height = 54,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(14),
+      child: Ink(
+        decoration: BoxDecoration(
+          gradient: enabled ? kBlueGradient : null,
+          color: enabled ? null : kMint,
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: enabled
+              ? [
+                  BoxShadow(
+                    color: kSkin.accent.withValues(alpha: 0.35),
+                    blurRadius: 16,
+                    offset: const Offset(0, 6),
+                  ),
+                ]
+              : null,
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onPressed,
+          child: SizedBox(
+            height: height,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 21, color: Colors.white),
+                const SizedBox(width: 8),
+                Text(
+                  label,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 정리 완료 판정용 대상 키: 사진 식별자 + 목적지 폴더 + 복사/이동 +
+/// 저장 위치. 선택이나 미리보기(폴더 구조 등)가 바뀌면 키가 달라져
+/// 정리 버튼이 다시 활성화된다.
+String organizeTargetKey(
+  PhotoItem p, {
+  required String destPath,
+  required String mode,
+  required String destChoice,
+  String? destTreeUri,
+}) =>
+    '${p.uri}|${p.path}|${p.name}|'
+    '${p.takenAt?.millisecondsSinceEpoch ?? 0}|'
+    '$destPath|$mode|$destChoice|${destTreeUri ?? ''}';
+
+/// 현재 대상이 전부 이미 정리 완료됐는지 (버튼 비활성화 판정).
+bool allTargetsOrganized(List<String> targetKeys, Set<String> completedKeys) =>
+    targetKeys.isNotEmpty && targetKeys.every(completedKeys.contains);
+
 class _HomePageState extends State<HomePage> {
   final _picker = ImagePicker();
   List<PhotoItem> _photos = [];
@@ -2095,6 +2331,10 @@ class _HomePageState extends State<HomePage> {
   bool _organizeCancelRequested = false;
   int _organizeDone = 0;
   int _organizeTotal = 0;
+
+  /// 이번 선택에서 정리 완료된 대상 키. 현재 대상이 전부 여기 있으면
+  /// 정리 버튼을 '정리 완료'로 비활성화한다. 새 선택을 불러오면 비운다.
+  final Set<String> _completedOrganizeKeys = {};
   bool _isSample = false;
   OrganizeMode _mode = OrganizeMode.copy;
   FolderLang _folderLang = FolderLang.followUi;
@@ -2514,6 +2754,11 @@ class _HomePageState extends State<HomePage> {
         }
         styleNotifier.value = m['style'] == 'clean' ? 1 : 0;
         _includeDomestic = m['includeDomestic'] == true;
+        tripEdgeRadiusKm =
+            ((m['tripEdgeRadiusKm'] as num?)?.toDouble() ?? kTripEdgeRadiusKm)
+                .clamp(1, 10);
+        tripEdgeWindowHours =
+            ((m['tripEdgeWindowHours'] as num?)?.toInt() ?? 24).clamp(6, 48);
         // 기존 설정 파일이 있으면 저장값이 없어도 '한국' 유지 (N-2).
         homeCountry = resolveHomeCountry(
           saved: m['homeCountry'] as String?,
@@ -2791,6 +3036,8 @@ class _HomePageState extends State<HomePage> {
           'includeDomestic': _includeDomestic,
           'homeCountry': homeCountry,
           'homeCountryConfirmedV2': _homeCountryConfirmed,
+          'tripEdgeRadiusKm': tripEdgeRadiusKm,
+          'tripEdgeWindowHours': tripEdgeWindowHours,
           'inferredMode': _inferredModeChosen ? _inferredMode.name : null,
           'showRoute': _showRoute,
           'mode': _mode.name,
@@ -2834,6 +3081,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _setPhotos(List<PhotoItem> items, {required bool sample}) {
+    // 새 선택을 불러오면 정리 완료 상태는 초기화한다 (버튼 재활성화).
+    _completedOrganizeKeys.clear();
     computeRecommendations(items);
     var inferred = items
         .where((p) => p.place == null && p.recommended != null)
@@ -3589,6 +3838,21 @@ class _HomePageState extends State<HomePage> {
       .where((p) => isOrganizeTarget(p, dateOnly: _dateOnlyActive))
       .toList();
 
+  String _organizeKeyOf(PhotoItem p) => organizeTargetKey(
+    p,
+    destPath: _destSegments(p).join('/'),
+    mode: _mode.name,
+    destChoice: _destChoice.name,
+    destTreeUri: _destTreeUri,
+  );
+
+  /// 현재 선택·미리보기 그대로 이미 정리 완료됐는지.
+  /// 완료면 정리 버튼을 '정리 완료'로 비활성화한다.
+  bool get _organizeDoneForCurrentTargets => allTargetsOrganized(
+    _targets.map(_organizeKeyOf).toList(),
+    _completedOrganizeKeys,
+  );
+
   String? get _organizeBlockReason {
     if (_photos.isEmpty) return _s.reasonNoPhotos;
     if (_isSample) return _s.reasonSample;
@@ -3796,6 +4060,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _organize() async {
+    // 이미 정리 완료된 선택은 다시 실행하지 않는다 (버튼도 비활성).
+    if (_organizeDoneForCurrentTargets) return;
     final reason = _organizeBlockReason;
     if (reason != null) {
       _toast(reason);
@@ -3922,6 +4188,21 @@ class _HomePageState extends State<HomePage> {
                     child: Text(
                       _s.partialTripsPreviewNote(deferredTrips, deferredPhotos),
                       style: TextStyle(color: kCoral, fontSize: 12.5),
+                    ),
+                  ),
+                if (targets.any((p) => p.tripEdge != null))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      _s.tripEdgeIncludedNote(
+                        targets
+                            .where((p) => p.tripEdge == TripEdgeKind.departure)
+                            .length,
+                        targets
+                            .where((p) => p.tripEdge == TripEdgeKind.arrival)
+                            .length,
+                      ),
+                      style: TextStyle(color: kTealDark, fontSize: 12.5),
                     ),
                   ),
                 if (_excludedItems().isNotEmpty)
@@ -4415,6 +4696,15 @@ class _HomePageState extends State<HomePage> {
       setState(() {
         _busy = false;
         _organizing = false;
+        // 전부 성공했을 때만 완료로 표시해 정리 버튼을 비활성화한다.
+        // 취소·복사 실패·원본 삭제 실패·표지 실패가 있으면 다시
+        // 실행할 수 있게 버튼을 남긴다.
+        if (!cancelled &&
+            failed == 0 &&
+            deleteFailed == 0 &&
+            coverFailed == 0) {
+          _completedOrganizeKeys.addAll(targets.map(_organizeKeyOf));
+        }
       });
     }
     final destDesc = toPicked
@@ -5405,6 +5695,66 @@ class _HomePageState extends State<HomePage> {
                       _saveSettings();
                     },
                   ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _s.tripEdgeTitle,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    _s.tripEdgeHint,
+                    style: TextStyle(fontSize: 12, color: kMuted),
+                  ),
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 110,
+                        child: Text(
+                          _s.tripEdgeRadiusLabel(tripEdgeRadiusKm),
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          value: tripEdgeRadiusKm,
+                          min: 1,
+                          max: 10,
+                          divisions: 9,
+                          onChanged: (v) {
+                            setState(() => tripEdgeRadiusKm = v);
+                            setSheet(() {});
+                            _assignTrips(_photos);
+                            _saveSettings();
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 110,
+                        child: Text(
+                          _s.tripEdgeWindowLabel(tripEdgeWindowHours),
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          value: tripEdgeWindowHours.toDouble(),
+                          min: 6,
+                          max: 48,
+                          divisions: 7,
+                          onChanged: (v) {
+                            setState(() => tripEdgeWindowHours = v.round());
+                            setSheet(() {});
+                            _assignTrips(_photos);
+                            _saveSettings();
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Row(
@@ -5656,52 +6006,12 @@ class _HomePageState extends State<HomePage> {
     required IconData icon,
     required String label,
     double height = 54,
-  }) {
-    final enabled = onPressed != null;
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(14),
-      child: Ink(
-        decoration: BoxDecoration(
-          gradient: enabled ? kBlueGradient : null,
-          color: enabled ? null : kMint,
-          borderRadius: BorderRadius.circular(14),
-          boxShadow: enabled
-              ? [
-                  BoxShadow(
-                    color: kSkin.accent.withValues(alpha: 0.35),
-                    blurRadius: 16,
-                    offset: Offset(0, 6),
-                  ),
-                ]
-              : null,
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: onPressed,
-          child: SizedBox(
-            height: height,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, size: 21, color: Colors.white),
-                const SizedBox(width: 8),
-                Text(
-                  label,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16.5,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  }) => GradientActionButton(
+    onPressed: onPressed,
+    icon: icon,
+    label: label,
+    height: height,
+  );
 
   Widget _modeSwitch() {
     final items = [
@@ -8110,6 +8420,13 @@ class _HomePageState extends State<HomePage> {
                             ),
                           ),
                         ],
+                      )
+                    else if (_organizeDoneForCurrentTargets)
+                      // 정리 완료: 선택·미리보기가 바뀌기 전까지 비활성.
+                      GradientActionButton(
+                        onPressed: null,
+                        icon: Icons.check_circle_outline,
+                        label: '${_s.doneTitle} (${_targets.length})',
                       )
                     else
                       _gradientButton(

@@ -209,6 +209,28 @@ class AppStrings {
   String get uiLang => _t({'ko': '앱 언어', 'en': 'App language'});
   String get includeDomestic =>
       _t({'ko': '국내 사진도 정리하기', 'en': 'Include home-country photos'});
+  String get tripEdgeTitle => _t({
+    'ko': '출국·귀국 공항 사진 포함',
+    'en': 'Include departure/arrival airport photos',
+    'ja': '出発・帰国の空港写真を含める',
+  });
+  String get tripEdgeHint => _t({
+    'ko': '해외 여행 시작 전·종료 후 시간 범위 안의 공항 사진을 여행 폴더에 포함해요. 공항 밖 국내 사진은 제외돼요.',
+    'en':
+        'Airport photos within the window before/after a trip go into the '
+        'trip folder. Other home-country photos stay excluded.',
+    'ja': '旅行の開始前・終了後の時間範囲内の空港写真を旅行フォルダに含めます。空港以外の国内写真は除きます。',
+  });
+  String tripEdgeRadiusLabel(double km) => _t({
+    'ko': '공항 반경 ${km.toStringAsFixed(0)}km',
+    'en': 'Airport radius ${km.toStringAsFixed(0)}km',
+    'ja': '空港半径 ${km.toStringAsFixed(0)}km',
+  });
+  String tripEdgeWindowLabel(int hours) => _t({
+    'ko': '시간 범위 $hours시간',
+    'en': 'Time window ${hours}h',
+    'ja': '時間範囲$hours時間',
+  });
   String get homeCountry =>
       _t({'ko': '거주 국가 (국내 기준)', 'en': 'Home country', 'ja': '居住国（国内の基準）'});
   String get homeCountryHint => _t({
@@ -528,7 +550,30 @@ class AppStrings {
   });
   String get keepOriginals =>
       _t({'ko': '그대로 두기', 'en': 'Keep them', 'ja': 'そのままにする'});
-  String get doneTitle => _t({'ko': '정리 완료', 'en': 'Done'});
+  String get doneTitle => _t({'ko': '정리 완료', 'en': 'Done', 'ja': '整理完了'});
+  // 출국·귀국일 국내(공항) 사진 포함 안내 (미리보기).
+  String tripEdgeIncludedNote(int departure, int arrival) {
+    final parts = <String>[
+      if (departure > 0)
+        _t({
+          'ko': '출국일 공항 사진 $departure장',
+          'en': '$departure departure-day airport photo(s)',
+          'ja': '出発日の空港写真$departure枚',
+        }),
+      if (arrival > 0)
+        _t({
+          'ko': '귀국일 공항 사진 $arrival장',
+          'en': '$arrival arrival-day airport photo(s)',
+          'ja': '帰国日の空港写真$arrival枚',
+        }),
+    ];
+    return _t({
+      'ko': '${parts.join(' · ')}을 여행 폴더에 포함해요.',
+      'en': 'Includes ${parts.join(' and ')} in the trip folder.',
+      'ja': '${parts.join('・')}を旅行フォルダに含めます。',
+    });
+  }
+
   String get resultTitle => _t({'ko': '정리 결과', 'en': 'Result'});
   String doneBody(int done, int failed) => _t({
     'ko': '$done장 정리했어요${failed > 0 ? ', $failed장은 못 했어요' : ''}',
