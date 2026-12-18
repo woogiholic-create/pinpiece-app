@@ -258,9 +258,17 @@ void main() {
       expect(equator.hasGps, isTrue);
     });
 
-    test('파일명 날짜가 EXIF 날짜와 다르면 파일명 날짜 우선 (기존 규칙)', () async {
+    test('파일명 날짜와 EXIF가 다르면 EXIF 촬영일 우선 (#19)', () async {
       final p = await photoItemFromBytes(
         exifJpeg(dateTime: '2026:06:01 09:30:00'),
+        'IMG_20260602_101010.jpg',
+      );
+      expect(p.takenAt, DateTime(2026, 6, 1, 9, 30));
+    });
+
+    test('EXIF가 없으면 파일명 날짜 폴백 (#19)', () async {
+      final p = await photoItemFromBytes(
+        const [],
         'IMG_20260602_101010.jpg',
       );
       expect(p.takenAt, DateTime(2026, 6, 2));

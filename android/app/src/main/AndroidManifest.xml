@@ -7,6 +7,10 @@
          API 32 이하는 READ_EXTERNAL_STORAGE 사용. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <!-- Android 14+ 부분 접근(고른 사진만 허용). 선언이 없으면 부분 허용
+         선택지가 뜨지 않고, 허용해도 앱이 고른 사진을 볼 수 없다. -->
+    <uses-permission
+        android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />

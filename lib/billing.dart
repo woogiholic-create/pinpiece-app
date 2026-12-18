@@ -25,17 +25,26 @@ enum OrganizeGate {
   /// 다음 실행부터 결제 안내를 띄운다.
   allowedOverLimit,
 
-  /// 남은 무료 장수가 0이라 실행을 막고 결제 창을 띄운다.
+  /// 실행을 막고 결제 창을 띄운다. 남은 장수가 0이거나, 한 번의
+  /// 실행이 넘을 수 있는 상한(남은 장수 + [kFreeOverLimitAllowance])을
+  /// 초과한 경우다. 부분 실행으로 여행을 자르지 않기 위해 실행
+  /// 자체를 막는다.
   blockedPaywall,
 }
+
+/// 한 번의 실행에서 무료 한도를 넘겨 허용하는 최대 초과 장수.
+/// 남은 1장으로 2만 장을 무료 정리하는 허점을 막되, 여행 하나가
+/// 한도를 조금 넘는 경우는 중간에서 자르지 않는다.
+const kFreeOverLimitAllowance = 500;
 
 /// 정리 실행 가능 여부 판정.
 ///
 /// - 이용권 보유 시 항상 허용.
 /// - 새로 셀 고유 사진이 0장(전부 이미 정리됨)이면 한도와 무관하게 허용.
 /// - 남은 장수가 0이면 차단.
-/// - 남은 장수가 조금이라도 있으면 이번 실행은 끝까지 허용
-///   (한도를 넘겨도 여행 중간에서 자르지 않음).
+/// - 남은 장수가 있으면 남은 장수 + 500장까지는 이번 실행을 끝까지
+///   허용 (한도를 넘겨도 여행 중간에서 자르지 않음).
+/// - 그 상한을 넘는 대량 실행은 실행 전에 차단하고 결제 안내.
 OrganizeGate decideOrganizeGate({
   required bool lifetimeOwned,
   required int organizedCount,
@@ -46,6 +55,9 @@ OrganizeGate decideOrganizeGate({
   if (newUniqueCount <= 0) return OrganizeGate.allowed;
   final remaining = freeLimit - organizedCount;
   if (remaining <= 0) return OrganizeGate.blockedPaywall;
+  if (newUniqueCount > remaining + kFreeOverLimitAllowance) {
+    return OrganizeGate.blockedPaywall;
+  }
   if (newUniqueCount > remaining) return OrganizeGate.allowedOverLimit;
   return OrganizeGate.allowed;
 }
@@ -166,31 +178,58 @@ class FreeCounterSnapshot {
 const kBlockStoreCountKey = 'pinpiece_free_count';
 const kBlockStoreKeysPrefix = 'pinpiece_free_keys_';
 
-/// Block Store 항목 하나에 담을 최대 문자 수.
-/// (Block Store 항목 크기 제한보다 충분히 작게 잡는다.)
-const kBlockStoreChunkChars = 6000;
+/// Block Store 항목 하나의 최대 바이트 수.
+/// Block Store 제한은 항목당 4KB(4,096바이트)이므로 그 아래로 잡는다.
+/// (0.5.18의 6,000자는 제한을 초과해 저장이 실패할 수 있었다.)
+const kBlockStoreChunkBytes = 4000;
+
+/// Block Store 전체 항목 상한 (제한 16개 = 카운트 1 + 키 청크 15).
+const kBlockStoreMaxEntries = 16;
+const kBlockStoreMaxChunks = kBlockStoreMaxEntries - 1;
+
+/// 청크에 들어가는 키 개수 상한 (13자 키 + 쉼표 기준).
+/// 15청크 × 285개 = 4,275개까지 저장할 수 있다.
+int get kBlockStoreMaxKeys {
+  const keyBytes = 13; // shortOrganizedKey 길이
+  final perChunk = (kBlockStoreChunkBytes + 1) ~/ (keyBytes + 1);
+  return perChunk * kBlockStoreMaxChunks;
+}
 
 /// 스냅샷을 Block Store 항목 맵으로 인코딩한다.
 /// 카운트는 별도 항목으로 먼저 저장돼, 키 항목이 일부 실패해도
 /// 카운트만큼은 재설치 후 복원된다.
+///
+/// 키가 상한(4,275개)을 넘으면 오래된 키부터 버리고 최근 키만
+/// 저장한다. 키 집합은 삽입 순서를 유지하므로 뒤쪽이 최근 키다.
+/// 카운트 자체는 항상 저장되므로 무료 한도 판정은 유지되고,
+/// 버려진 옛 사진을 다시 정리하면 새 사진으로 셀 수 있는 점만
+/// 감수한다 (그 시점엔 보통 한도를 이미 넘겨 결제 안내가 뜬다).
 Map<String, String> encodeCounterEntries(FreeCounterSnapshot snap) {
   final entries = <String, String>{kBlockStoreCountKey: '${snap.count}'};
-  // Block Store는 항목 최대 16개까지라, 키가 아주 많으면(평생 이용권 등)
-  // 카운트 항목을 우선하고 키는 앞부분만 저장한다.
-  final sorted = (snap.keys.toList()..sort()).take(4200);
+  var keys = snap.keys.toList();
+  if (keys.length > kBlockStoreMaxKeys) {
+    keys = keys.sublist(keys.length - kBlockStoreMaxKeys);
+  }
   var chunk = StringBuffer();
+  var chunkBytes = 0;
   var index = 0;
   void flush() {
     if (chunk.isEmpty) return;
     entries['$kBlockStoreKeysPrefix$index'] = chunk.toString();
     index++;
     chunk = StringBuffer();
+    chunkBytes = 0;
   }
 
-  for (final k in sorted) {
-    if (chunk.length + k.length + 1 > kBlockStoreChunkChars) flush();
+  for (final k in keys) {
+    final kBytes = utf8.encode(k).length;
+    // 항목 하나에도 안 들어가는 비정상 키는 건너뛴다 (카운트는 유지).
+    if (kBytes > kBlockStoreChunkBytes) continue;
+    final sep = chunk.isEmpty ? 0 : 1;
+    if (chunkBytes + sep + kBytes > kBlockStoreChunkBytes) flush();
     if (chunk.isNotEmpty) chunk.write(',');
     chunk.write(k);
+    chunkBytes += (chunkBytes == 0 ? 0 : 1) + kBytes;
   }
   flush();
   return entries;
@@ -212,8 +251,7 @@ FreeCounterSnapshot decodeCounterEntries(Map<String, String> entries) {
 }
 
 /// 읽어올 Block Store 항목 키 목록 (카운트 + 키 청크 최대 개수).
-/// 청크 수는 한도 2,000장 기준 여유 있게 잡는다.
-List<String> counterEntryKeysToRead({int maxChunks = 12}) => [
+List<String> counterEntryKeysToRead({int maxChunks = kBlockStoreMaxChunks}) => [
   kBlockStoreCountKey,
   for (var i = 0; i < maxChunks; i++) '$kBlockStoreKeysPrefix$i',
 ];
@@ -249,9 +287,23 @@ class BlockStoreCounter {
 
   Future<bool> save(FreeCounterSnapshot snap) async {
     try {
-      await _channel.invokeMethod<void>('store', {
-        'entries': encodeCounterEntries(snap),
-      });
+      final entries = encodeCounterEntries(snap);
+      await _channel.invokeMethod<void>('store', {'entries': entries});
+      // 이전 저장이 남긴 잉여 청크(옛 6,000자 청크 등)를 지워
+      // 다음 복원 때 버려진 키가 되살아나지 않게 한다.
+      final usedChunks = entries.length - 1;
+      if (usedChunks < kBlockStoreMaxChunks) {
+        try {
+          await _channel.invokeMethod<void>('delete', {
+            'keys': [
+              for (var i = usedChunks; i < kBlockStoreMaxChunks; i++)
+                '$kBlockStoreKeysPrefix$i',
+            ],
+          });
+        } catch (_) {
+          // 잉여 청크 삭제 실패는 저장 성공을 뒤집지 않는다.
+        }
+      }
       available = true;
       lastError = null;
       return true;

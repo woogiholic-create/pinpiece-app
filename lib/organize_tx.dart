@@ -188,17 +188,64 @@ bool isAlreadyInDest({
   return existing.any((e) => e.$1 == safe && e.$2 == size);
 }
 
-/// 무료 한도 카운트용 사진 고유 키.
-/// MediaStore URI는 기기 안에서 고유하므로 그대로 쓰고, 그 외에는
-/// 이름+촬영시각+크기 조합으로 같은 사진을 알아본다.
+/// 무료 한도 카운트용 사진 고유 키 (0.5.19부터 이름+촬영시각+크기 우선).
+///
+/// MediaStore URI는 이동/복사 후 새 URI가 생겨 같은 사진이 새 사진으로
+/// 취급되는 허점이 있었다. 이름+촬영시각+크기는 정리 후에도 유지되므로
+/// 이를 기본 키로 쓴다. 촬영시각이나 크기를 모르면 URI 키로 폴백한다.
 String organizedIdentityKey({
   required String uri,
   required String name,
   DateTime? takenAt,
   int size = 0,
 }) {
+  if (takenAt != null && size > 0) {
+    return 'file:$name|${takenAt.millisecondsSinceEpoch}|$size';
+  }
   if (uri.isNotEmpty) return 'uri:$uri';
   return 'file:$name|${takenAt?.millisecondsSinceEpoch ?? 0}|$size';
+}
+
+/// 0.5.18 이하에서 저장된 URI 기반 키 (마이그레이션 대조용).
+/// 옛 키는 해시로 저장돼 되돌릴 수 없으므로, 대조할 때 옛 키도 함께
+/// 만들어 "둘 중 하나라도 아는 키면 이미 센 사진"으로 판정한다.
+String legacyOrganizedUriKey(String uri) => 'uri:$uri';
+
+/// 한 사진의 대조용 키 묶음 (기본 키 + 옛 URI 키).
+/// 정리 완료 시 목적지 URI를 알면 [destUri] 키도 함께 저장해,
+/// 정리된 복사본을 다시 정리할 때도 같은 사진으로 알아본다.
+List<String> organizedKeysFor({
+  required String uri,
+  required String name,
+  DateTime? takenAt,
+  int size = 0,
+  String destUri = '',
+}) {
+  final keys = <String>{
+    organizedIdentityKey(uri: uri, name: name, takenAt: takenAt, size: size),
+  };
+  if (uri.isNotEmpty) keys.add(legacyOrganizedUriKey(uri));
+  if (destUri.isNotEmpty) keys.add(legacyOrganizedUriKey(destUri));
+  return keys.toList();
+}
+
+/// 키 묶음 단위 카운트: 묶음 중 하나라도 아는 키가 있으면 이미 센
+/// 사진으로 보고 새로 세지 않는다 (옛 URI 키 마이그레이션 대응).
+/// 묶음의 키는 전부 저장해 다음 대조가 어느 쪽으로 와도 알아본다.
+/// 반환: (새로 센 개수, 갱신된 키 집합)
+({int newlyCounted, Set<String> keys}) countNewOrganizedKeyGroups(
+  Set<String> known,
+  Iterable<Iterable<String>> groups,
+) {
+  final keys = Set<String>.of(known);
+  var newly = 0;
+  for (final group in groups) {
+    final list = group.toList();
+    if (list.isEmpty) continue;
+    if (!list.any(keys.contains)) newly++;
+    keys.addAll(list);
+  }
+  return (newlyCounted: newly, keys: keys);
 }
 
 /// 이번에 정리된 사진 중 처음 정리되는 것만 센다 (재실행 중복 차감 방지).
@@ -218,11 +265,21 @@ String organizedIdentityKey({
 /// 원본 삭제(이동 모드) 허용 조건.
 /// 복사본 해시 검증이 끝났거나, 목적지에 같은 파일이 이미 있음이
 /// 확인된 경우에만 원본을 지울 수 있다. 복사 실패 시에는 절대 지우지 않는다.
+///
+/// [sameFile]은 목적지의 기존 파일이 원본 그 자체인 경우다 (PinPiece
+/// 폴더를 원본으로 같은 폴더에 다시 이동 정리). 이때 지우면 유일한
+/// 정리본이 사라지므로 어떤 경우에도 삭제 대상에서 제외한다.
 bool shouldDeleteOriginal({
   required bool moveMode,
   required bool copyVerified,
   required bool alreadyExists,
-}) => moveMode && (copyVerified || alreadyExists);
+  bool sameFile = false,
+}) => moveMode && !sameFile && (copyVerified || alreadyExists);
+
+/// 두 URI 문자열이 같은 파일을 가리키는지 (문자열 동일성 기준).
+/// 네이티브가 sameFile을 판정해 주는 것이 기본이고, 이건 Dart 쪽
+/// 이중 안전장치다. 빈 URI는 같은 파일로 보지 않는다.
+bool isSameUri(String a, String b) => a.isNotEmpty && a == b;
 
 /// 삭제 동의 결과 분류. 거부와 부분 실패를 구분해 다음 행동을 안내한다.
 enum DeleteConsentOutcome { allDeleted, refused, partial, noneDeleted }

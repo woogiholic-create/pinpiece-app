@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:travel_photo/billing.dart';
 import 'package:travel_photo/organize_tx.dart';
@@ -49,6 +51,54 @@ void main() {
           newUniqueCount: 2500,
         ),
         OrganizeGate.allowedOverLimit,
+      );
+    });
+
+    test('상한 초과 대량 실행은 실행 전에 차단 (남은 1장 + 2만 장)', () {
+      // 남은 1장으로 20,000장 무료 정리 시도 → 차단
+      expect(
+        decideOrganizeGate(
+          lifetimeOwned: false,
+          organizedCount: 1999,
+          newUniqueCount: 20000,
+        ),
+        OrganizeGate.blockedPaywall,
+      );
+      // 남은 1 + 500 = 501장까지는 여행을 자르지 않고 허용
+      expect(
+        decideOrganizeGate(
+          lifetimeOwned: false,
+          organizedCount: 1999,
+          newUniqueCount: 501,
+        ),
+        OrganizeGate.allowedOverLimit,
+      );
+      // 502장부터는 차단
+      expect(
+        decideOrganizeGate(
+          lifetimeOwned: false,
+          organizedCount: 1999,
+          newUniqueCount: 502,
+        ),
+        OrganizeGate.blockedPaywall,
+      );
+      // 첫 실행도 상한은 2,000 + 500 = 2,500장까지
+      expect(
+        decideOrganizeGate(
+          lifetimeOwned: false,
+          organizedCount: 0,
+          newUniqueCount: 2501,
+        ),
+        OrganizeGate.blockedPaywall,
+      );
+      // 이용권 보유 시 상한 없음
+      expect(
+        decideOrganizeGate(
+          lifetimeOwned: true,
+          organizedCount: 1999,
+          newUniqueCount: 20000,
+        ),
+        OrganizeGate.allowed,
       );
     });
 
@@ -229,12 +279,33 @@ void main() {
       final keys = {for (var i = 0; i < 2000; i++) shortOrganizedKey('uri:$i')};
       final entries = encodeCounterEntries(FreeCounterSnapshot(2000, keys));
       expect(entries.length, greaterThan(2)); // 카운트 + 청크 여러 개
+      expect(entries.length, lessThanOrEqualTo(kBlockStoreMaxEntries));
       for (final v in entries.values) {
-        expect(v.length, lessThanOrEqualTo(kBlockStoreChunkChars));
+        // Block Store 항목당 4KB 제한: 바이트 기준 4,000 이하
+        expect(utf8.encode(v).length, lessThanOrEqualTo(kBlockStoreChunkBytes));
+        expect(utf8.encode(v).length, lessThanOrEqualTo(4000));
       }
       final back = decodeCounterEntries(entries);
       expect(back.count, 2000);
       expect(back.keys, keys);
+    });
+
+    test('키가 많아도 항목 16개·청크 4,000바이트 이내, 오래된 키부터 버림', () {
+      final keys = [for (var i = 0; i < 10000; i++) shortOrganizedKey('uri:$i')];
+      final entries = encodeCounterEntries(
+        FreeCounterSnapshot(10000, keys.toSet()),
+      );
+      expect(entries.length, lessThanOrEqualTo(16)); // 카운트 1 + 청크 최대 15
+      for (final v in entries.values) {
+        expect(utf8.encode(v).length, lessThanOrEqualTo(4000));
+      }
+      final back = decodeCounterEntries(entries);
+      expect(back.count, 10000); // 카운트는 항상 유지
+      expect(back.keys.length, kBlockStoreMaxKeys);
+      // 최근 키는 남고 오래된 키는 버려진다
+      expect(back.keys, contains(keys.last));
+      expect(back.keys, isNot(contains(keys.first)));
+      expect(counterEntryKeysToRead(), hasLength(16));
     });
 
     test('깨진 값은 무시', () {

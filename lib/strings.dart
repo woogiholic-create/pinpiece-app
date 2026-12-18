@@ -209,6 +209,16 @@ class AppStrings {
   String get uiLang => _t({'ko': '앱 언어', 'en': 'App language'});
   String get includeDomestic =>
       _t({'ko': '국내 사진도 정리하기', 'en': 'Include home-country photos'});
+  String get homeCountry => _t({
+    'ko': '거주 국가 (국내 기준)',
+    'en': 'Home country',
+    'ja': '居住国（国内の基準）',
+  });
+  String get homeCountryHint => _t({
+    'ko': '이 나라 사진은 국내로 보고 기본 제외해요.',
+    'en': 'Photos from this country count as domestic and are skipped by default.',
+    'ja': 'この国の写真は国内として基本的に除きます。',
+  });
   String get includeDomesticHint => _t({
     'ko': '끄면 국내 사진은 빼고 정리해요. 직접 고른 사진은 항상 정리해요.',
     'en': 'Off skips home photos. Hand-picked photos are always included.',
@@ -327,18 +337,108 @@ class AppStrings {
   String oldAppFolderNote(int n) => _t({
     'ko':
         '이전 버전에서 정리한 사진 $n장이 앱 전용 폴더에 있어요. '
-        '이 폴더는 앱을 지우면 함께 사라져요. '
-        '이제부터는 갤러리 폴더(Pictures/PinPiece)에 정리되니, '
-        '같은 사진을 다시 정리하면 새 위치에 복사본이 생겨요. '
-        '확인한 뒤에는 이전 폴더를 비워도 돼요.',
+        '이전 폴더의 사진은 앱을 지우면 함께 사라져요. '
+        '지우기 전에 꼭 다른 곳에 옮겨 주세요. '
+        '아래 버튼을 누르면 갤러리 폴더(Pictures/PinPiece)로 '
+        '안전하게 옮겨 드려요. 복사본이 확인된 사진만 이전 폴더에서 지워요.',
     'en':
-        '$n photo(s) organized by an older version are in the app-only folder, '
-        'which is deleted with the app. New organizing goes to '
-        'Pictures/PinPiece; organizing the same photos again copies them there.',
+        '$n photo(s) organized by an older version are in the app-only folder. '
+        'Photos in that folder are deleted with the app, so move them '
+        'somewhere safe before uninstalling. Use the button below to move '
+        'them to Pictures/PinPiece; originals are removed only after the '
+        'copy is verified.',
     'ja':
         '旧バージョンで整理した写真$n枚がアプリ専用フォルダにあります。'
-        'このフォルダはアプリを消すと一緒に消えます。'
-        '今後はPictures/PinPieceに整理されます。',
+        'このフォルダの写真はアプリを消すと一緒に消えます。'
+        '消す前に必ず別の場所へ移してください。'
+        '下のボタンでPictures/PinPieceへ安全に移せます。'
+        'コピーが確認できた写真だけ元のフォルダから消します。',
+  });
+  String get oldFolderEmpty => _t({
+    'ko': '이전 폴더에 남은 사진이 없어요.',
+    'en': 'No photos left in the old folder.',
+    'ja': '元のフォルダに残っている写真はありません。',
+  });
+  String get moveOldFolder => _t({
+    'ko': '갤러리 폴더로 옮기기',
+    'en': 'Move to gallery folder',
+    'ja': 'ギャラリーフォルダへ移す',
+  });
+  String oldFolderMoved(int moved, int failed) => _t({
+    'ko':
+        '갤러리 폴더(Pictures/PinPiece)로 $moved장을 옮겼어요.'
+        '${failed > 0 ? ' $failed장은 옮기지 못해 이전 폴더에 그대로 있어요.' : ''}',
+    'en':
+        'Moved $moved photo(s) to Pictures/PinPiece.'
+        '${failed > 0 ? ' $failed could not be moved and stay in the old folder.' : ''}',
+    'ja':
+        'Pictures/PinPieceへ$moved枚移しました。'
+        '${failed > 0 ? '$failed枚は移せず元のフォルダに残っています。' : ''}',
+  });
+  String get partialPhotoAccessTitle => _t({
+    'ko': '일부 사진만 허용돼 있어요',
+    'en': 'Only some photos are allowed',
+    'ja': '一部の写真だけ許可されています',
+  });
+  String get partialPhotoAccessBody => _t({
+    'ko':
+        '지금은 고른 사진만 PinPiece에서 보여요. 앨범에 안 보이는 사진이 '
+        '있으면 사진을 더 고르거나, 설정에서 사진 접근을 전체 허용으로 '
+        '바꿔 주세요.',
+    'en':
+        'PinPiece can only see the photos you selected. If some photos are '
+        'missing from albums, select more photos or allow full photo access '
+        'in Settings.',
+    'ja':
+        '今は選んだ写真だけPinPieceで見られます。アルバムに見えない写真が'
+        'あれば、写真を追加するか設定で写真アクセスをすべて許可に'
+        '変えてください。',
+  });
+  String get selectMorePhotos => _t({
+    'ko': '사진 더 고르기',
+    'en': 'Select more photos',
+    'ja': '写真を追加する',
+  });
+  String freeCapNote(int remaining, int newCount) => _t({
+    'ko':
+        '남은 무료 $remaining장으로는 이번 정리 $newCount장을 한 번에 '
+        '할 수 없어요. 여행을 중간에서 자르지 않기 위해 실행을 막았어요. '
+        '평생 이용권을 쓰면 장수 제한 없이 정리할 수 있어요.',
+    'en':
+        'Your $remaining free photo(s) cannot cover this run of $newCount '
+        'photos. To avoid splitting a trip, organizing was paused. '
+        'The lifetime pass removes the limit.',
+    'ja':
+        '無料残り$remaining枚では今回の$newCount枚を一度に整理できません。'
+        '旅行を途中で切らないため実行を止めました。'
+        '生涯パスなら枚数制限なく整理できます。',
+  });
+  String get pinPieceAlbumMoveNote => _t({
+    'ko':
+        'PinPiece 앨범 사진이 포함돼 있어요. 이미 정리 폴더에 있는 사진은 '
+        '이동 모드에서도 지우지 않으니 안심하세요.',
+    'en':
+        'Photos from the PinPiece album are included. Photos already in the '
+        'organized folder are never deleted, even in move mode.',
+    'ja':
+        'PinPieceアルバムの写真が含まれています。整理フォルダにある写真は'
+        '移動モードでも消しません。',
+  });
+  String sameFileKeptNote(int n) => _t({
+    'ko': '이미 정리 폴더에 있어 지우지 않은 사진 $n장',
+    'en': '$n photo(s) already in the organized folder, kept as-is',
+    'ja': 'すでに整理フォルダにあるため消さなかった写真$n枚',
+  });
+  String get writeAccessDenied => _t({
+    'ko':
+        '갤러리 폴더에 쓰려면 저장소 권한이 필요해요. 권한을 허용한 뒤 '
+        '다시 정리해 주세요. 원본은 그대로 있어요.',
+    'en':
+        'Storage permission is needed to write to the gallery folder. '
+        'Allow it and try again. Your originals are untouched.',
+    'ja':
+        'ギャラリーフォルダへ書き込むにはストレージ権限が必要です。'
+        '許可してからもう一度お試しください。原本はそのままです。',
   });
   String get originalsDeleted => _t({
     'ko': '원본을 모두 지웠어요.',

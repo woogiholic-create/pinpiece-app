@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:travel_photo/main.dart';
@@ -20,5 +21,16 @@ void main() {
     expect(tester.takeException(), isNull);
     tester.view.resetPhysicalSize();
     tester.view.resetDevicePixelRatio();
+  });
+
+  // P0-1 회귀: 앨범 목록 조회가 예외 없이 반환돼야 한다.
+  // 권한이 있으면 실제 MediaStore 쿼리가 돌고, 없으면 빈 목록이다.
+  // (0.5.18은 조회 컬럼에 없는 SIZE를 읽어 크래시할 수 있었다)
+  testWidgets('앨범 목록 조회가 예외 없이 반환됨', (tester) async {
+    const channel = MethodChannel('pinpiece/saf');
+    final albums = await channel.invokeListMethod<dynamic>('listAlbums');
+    expect(albums, isNotNull);
+    final level = await channel.invokeMethod<String>('photoAccessLevel');
+    expect(level, isIn(['full', 'partial', 'none']));
   });
 }

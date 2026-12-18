@@ -51,6 +51,8 @@ class MainActivity : FlutterActivity() {
     private var pendingPickDest: MethodChannel.Result? = null
     private var pendingPermission: MethodChannel.Result? = null
     private var pendingPhotoPermission: MethodChannel.Result? = null
+    private var pendingWritePermission: MethodChannel.Result? = null
+    private val writeAccessRequest = 4107
     private var pendingPickAny: MethodChannel.Result? = null
     private val deleteRequestCode = 4106
     private var pendingDelete: MethodChannel.Result? = null
@@ -59,6 +61,14 @@ class MainActivity : FlutterActivity() {
     private var pendingDeleteLog: StringBuilder = StringBuilder()
     private var pendingDeleteRefused: Boolean = false
     private val io = Executors.newSingleThreadExecutor()
+
+    // 목적지 폴더 기존 파일 목록 캐시 (키: 컬렉션+relativePath).
+    // 파일마다 폴더 전체를 다시 조회하면 수천 장 배치에서 느려진다.
+    // 배치 중 우리가 넣은 파일은 캐시에 바로 반영하고, 외부 변경은
+    // TTL(3분) 뒤 재조회로 따라잡는다. io 단일 스레드에서만 접근.
+    private val folderCache =
+        HashMap<String, Pair<Long, MutableMap<String, Pair<Uri, Long>>>>()
+    private val folderCacheTtlMs = 180_000L
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -171,7 +181,17 @@ class MainActivity : FlutterActivity() {
             "hasMediaLocation" -> result.success(hasMediaLocation())
             "ensureMediaLocation" -> ensureMediaLocation(result)
             "hasPhotoAccess" -> result.success(hasPhotoAccess())
-            "ensurePhotoAccess" -> ensurePhotoAccess(result)
+            "photoAccessLevel" -> result.success(photoAccessLevel())
+            "ensurePhotoAccess" -> ensurePhotoAccess(
+                result, call.argument<Boolean>("force") == true
+            )
+            "ensureWriteAccess" -> ensureWriteAccess(result)
+            "deleteCoverInMediaStore" -> async(result) {
+                deleteCoverInMediaStore(call.argument<String>("relativePath")!!)
+            }
+            "deleteCoverInDir" -> async(result) {
+                deleteCoverInDir(Uri.parse(call.argument<String>("destDirUri")))
+            }
             "listAlbums" -> async(result) { listAlbums() }
             "listAlbumPhotos" -> async(result) {
                 listAlbumPhotos(call.argument<List<String>>("albumIds") ?: emptyList())
@@ -413,8 +433,14 @@ class MainActivity : FlutterActivity() {
                 pendingPermission = null
             }
             photoAccessRequest -> {
-                pendingPhotoPermission?.success(granted)
+                // 일부 사진만 허용(READ_MEDIA_VISUAL_USER_SELECTED)도 접근 가능으로 본다.
+                // 요청한 권한이 거부돼도 부분 허용이 켜졌으면 성공이다.
+                pendingPhotoPermission?.success(granted || hasPhotoAccess())
                 pendingPhotoPermission = null
+            }
+            writeAccessRequest -> {
+                pendingWritePermission?.success(granted)
+                pendingWritePermission = null
             }
         }
     }
@@ -424,6 +450,14 @@ class MainActivity : FlutterActivity() {
      * API 33+ READ_MEDIA_IMAGES + READ_MEDIA_VIDEO, 이하 READ_EXTERNAL_STORAGE.
      * 둘 중 하나만 허용해도 허용된 쪽만 불러온다.
      */
+    /** Android 14+ 부분 접근: 고른 사진만 보이는 상태. */
+    private fun hasPartialMediaAccess(): Boolean {
+        if (Build.VERSION.SDK_INT < 34) return false
+        return checkSelfPermission(
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     private fun hasMediaAccess(video: Boolean): Boolean {
         if (Build.VERSION.SDK_INT < 23) return true
         val permission = if (Build.VERSION.SDK_INT >= 33) {
@@ -432,14 +466,37 @@ class MainActivity : FlutterActivity() {
         } else {
             Manifest.permission.READ_EXTERNAL_STORAGE
         }
-        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+            return true
+        }
+        // 부분 접근이면 고른 사진·영상이 MediaStore 조회에 나타난다.
+        return hasPartialMediaAccess()
     }
 
     private fun hasPhotoAccess(): Boolean =
         hasMediaAccess(false) || hasMediaAccess(true)
 
-    private fun ensurePhotoAccess(result: MethodChannel.Result) {
-        if (hasMediaAccess(false) && hasMediaAccess(true)) {
+    /** "full" | "partial" | "none" — Dart 안내 문구용. */
+    private fun photoAccessLevel(): String {
+        val full = if (Build.VERSION.SDK_INT >= 33) {
+            checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) ==
+                PackageManager.PERMISSION_GRANTED &&
+                checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            hasMediaAccess(false)
+        }
+        return when {
+            full -> "full"
+            hasPartialMediaAccess() -> "partial"
+            hasPhotoAccess() -> "partial"
+            else -> "none"
+        }
+    }
+
+    private fun ensurePhotoAccess(result: MethodChannel.Result, force: Boolean) {
+        // force는 부분 접근 상태에서 사진을 더 고르게 다시 띄울 때 쓴다.
+        if (!force && hasMediaAccess(false) && hasMediaAccess(true)) {
             result.success(true)
             return
         }
@@ -454,6 +511,31 @@ class MainActivity : FlutterActivity() {
             arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
         requestPermissions(permissions, photoAccessRequest)
+    }
+
+    /**
+     * Android 9(API 28) 이하에서 공용 Pictures/PinPiece에 쓰려면
+     * WRITE_EXTERNAL_STORAGE 런타임 권한이 필요하다 (선언만으로는 부족).
+     * Android 10+는 MediaStore RELATIVE_PATH로 권한 없이 쓴다.
+     * minSdk를 29로 올리면 Android 9 이하 기기가 통째로 제외되므로,
+     * 권한 요청으로 구형 기기를 계속 지원한다.
+     */
+    private fun ensureWriteAccess(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            result.success(true)
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            result.success(true)
+            return
+        }
+        pendingWritePermission = result
+        requestPermissions(
+            arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+            writeAccessRequest
+        )
     }
 
     /**
@@ -488,8 +570,9 @@ class MainActivity : FlutterActivity() {
                     val idIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                     val bucketIdx =
                         c.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_ID)
-                    val sizeIdx =
-                        c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                    // 주의: 조회 컬럼(cols)에 없는 컬럼을 getColumnIndexOrThrow로
+                    // 읽으면 IllegalArgumentException으로 앨범 목록 전체가 죽는다.
+                    // (0.5.18까지 SIZE를 읽다 크래시 가능했던 부분)
                     val nameIdx = c.getColumnIndexOrThrow(
                         MediaStore.MediaColumns.BUCKET_DISPLAY_NAME
                     )
@@ -519,7 +602,9 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
-            } catch (_: SecurityException) {
+            } catch (_: Exception) {
+                // 권한 거부·제조사별 MediaStore 차이로 한쪽 조회가 실패해도
+                // 앨범 목록 전체가 죽지 않게 한다.
             }
         }
         scan(false)
@@ -607,7 +692,9 @@ class MainActivity : FlutterActivity() {
                         )
                     }
                 }
-            } catch (_: SecurityException) {
+            } catch (_: Exception) {
+                // 권한 거부·제조사별 MediaStore 차이로 한쪽 조회가 실패해도
+                // 앨범 목록 전체가 죽지 않게 한다.
             }
         }
         scan(false)
@@ -1368,6 +1455,132 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
+     * 원본(src)과 목적지 기존 파일(destUri)이 같은 파일인지 판정.
+     * PinPiece 폴더를 원본으로 같은 폴더에 다시 이동 정리하면 목적지의
+     * 기존 파일이 원본 그 자체라, 이동 모드에서 지우면 유일한 정리본이
+     * 사라진다. URI 문자열이 달라도(문서 URI 인코딩, 파일 경로 vs
+     * MediaStore URI) 같은 파일이면 잡아낸다.
+     */
+    private fun isSameSourceFile(src: String, destUri: Uri): Boolean {
+        if (src == destUri.toString()) return true
+        try {
+            val srcUri = if (src.startsWith("content://") || src.startsWith("file://")) {
+                Uri.parse(src)
+            } else null
+            // SAF 문서 URI: authority + documentId 비교
+            if (srcUri != null &&
+                DocumentsContract.isDocumentUri(this, srcUri) &&
+                DocumentsContract.isDocumentUri(this, destUri)
+            ) {
+                return srcUri.authority == destUri.authority &&
+                    DocumentsContract.getDocumentId(srcUri) ==
+                    DocumentsContract.getDocumentId(destUri)
+            }
+            fun pathOf(uri: Uri?, raw: String): String? = when {
+                uri == null -> raw
+                uri.scheme == "file" -> uri.path
+                else -> null
+            }
+            val srcPath = pathOf(srcUri, src)
+            val destPath = if (destUri.scheme == "file") destUri.path else null
+            if (srcPath != null && destPath != null) {
+                return File(srcPath).canonicalPath == File(destPath).canonicalPath
+            }
+            // Android 9 이하: 원본이 MediaStore URI, 목적지가 파일 경로인 경우
+            // DATA 컬럼(실제 경로)으로 비교한다.
+            if (srcUri != null && srcUri.scheme == "content" && destPath != null) {
+                contentResolver.query(
+                    srcUri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null
+                )?.use { c ->
+                    if (c.moveToFirst() && !c.isNull(0)) {
+                        return File(c.getString(0)).canonicalPath ==
+                            File(destPath).canonicalPath
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return false
+    }
+
+    /**
+     * 갤러리 폴더의 기존 _표지 파일 삭제 (표지 교체용).
+     * 지운 개수를 돌려준다. 우리가 만들지 않은 파일은 삭제가 거부될 수
+     * 있어 개별로 잡아 계속 진행한다.
+     */
+    private fun deleteCoverInMediaStore(relativePath: String): Int {
+        // 캐시에 지운 표지가 남지 않게 무효화
+        folderCache.keys.removeAll { it.endsWith("|$relativePath") }
+        if (Build.VERSION.SDK_INT < 29) {
+            val base = Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_PICTURES
+            )
+            val sub = relativePath.removePrefix("Pictures/").removePrefix("Pictures")
+            val dir = File(base, sub)
+            var deleted = 0
+            dir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.startsWith("_표지")) {
+                    try {
+                        if (f.delete()) deleted++
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            return deleted
+        }
+        var deleted = 0
+        val uris = mutableListOf<Uri>()
+        try {
+            contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.MediaColumns._ID),
+                "(${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ?) AND " +
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? ESCAPE '\\'",
+                arrayOf(relativePath, "$relativePath/", "\\_표지%"),
+                null
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    uris.add(
+                        ContentUris.withAppendedId(
+                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c.getLong(0)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        }
+        for (uri in uris) {
+            try {
+                if (contentResolver.delete(uri, null, null) > 0) deleted++
+            } catch (_: Exception) {
+            }
+        }
+        return deleted
+    }
+
+    /** 지정 폴더(SAF)의 기존 _표지 파일 삭제 (표지 교체용). */
+    private fun deleteCoverInDir(destDirUri: Uri): Int {
+        val treeId = DocumentsContract.getTreeDocumentId(destDirUri)
+        val parentId = DocumentsContract.getDocumentId(destDirUri)
+        val treeUri = DocumentsContract.buildTreeDocumentUri(
+            destDirUri.authority, treeId
+        )
+        var deleted = 0
+        for (child in children(treeUri, parentId)) {
+            if (!child.name.startsWith("_표지")) continue
+            try {
+                if (DocumentsContract.deleteDocument(
+                        contentResolver, docUri(treeUri, child.docId)
+                    )
+                ) deleted++
+            } catch (_: Exception) {
+            }
+        }
+        return deleted
+    }
+
+    /**
      * 기본 저장 위치(Pictures/PinPiece/...)로 MediaStore 검증 복사.
      * 갤러리에 보이고 앱을 지워도 남는 위치다.
      * 같은 폴더에 같은 이름+같은 내용(해시)이 이미 있으면 복사하지 않고
@@ -1390,29 +1603,43 @@ class MainActivity : FlutterActivity() {
         } else {
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         }
-        // 목적지 폴더의 기존 파일 (이름 → (uri, 크기))
-        val existing = mutableMapOf<String, Pair<Uri, Long>>()
-        try {
-            contentResolver.query(
-                collection,
-                arrayOf(
-                    MediaStore.MediaColumns._ID,
-                    MediaStore.MediaColumns.DISPLAY_NAME,
-                    MediaStore.MediaColumns.SIZE
-                ),
-                // MediaStore는 RELATIVE_PATH 끝에 '/'를 붙여 저장할 수 있다
-                "(${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
-                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ?)",
-                arrayOf(relativePath, "$relativePath/"),
-                null
-            )?.use { c ->
-                while (c.moveToNext()) {
-                    val n = c.getString(1) ?: continue
-                    existing[n] = ContentUris.withAppendedId(collection, c.getLong(0)) to
-                        (if (c.isNull(2)) -1L else c.getLong(2))
+        // 목적지 폴더의 기존 파일 (이름 → (uri, 크기)). 배치 중에는 캐시 재사용.
+        val cacheKey = "$collection|$relativePath"
+        val cached = folderCache[cacheKey]
+        val existing: MutableMap<String, Pair<Uri, Long>>
+        if (cached != null &&
+            System.currentTimeMillis() - cached.first < folderCacheTtlMs
+        ) {
+            existing = cached.second
+        } else {
+            existing = mutableMapOf()
+            try {
+                contentResolver.query(
+                    collection,
+                    arrayOf(
+                        MediaStore.MediaColumns._ID,
+                        MediaStore.MediaColumns.DISPLAY_NAME,
+                        MediaStore.MediaColumns.SIZE
+                    ),
+                    // MediaStore는 RELATIVE_PATH 끝에 '/'를 붙여 저장할 수 있다
+                    "(${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                        "${MediaStore.MediaColumns.RELATIVE_PATH} = ?)",
+                    arrayOf(relativePath, "$relativePath/"),
+                    null
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val n = c.getString(1) ?: continue
+                        existing[n] =
+                            ContentUris.withAppendedId(collection, c.getLong(0)) to
+                            (if (c.isNull(2)) -1L else c.getLong(2))
+                    }
                 }
+            } catch (_: Exception) {
+                // 일부 접근·재설치 직후에는 기존 파일이 안 보일 수 있다.
+                // 그 경우 중복 판정을 못 해 복사본이 생길 수 있어, Dart 쪽
+                // 부분 접근 안내로 전체 허용을 유도한다.
             }
-        } catch (_: Exception) {
+            folderCache[cacheKey] = System.currentTimeMillis() to existing
         }
         // 같은 이름 파일이 있으면 내용까지 대조해 중복인지 확정
         existing[name]?.let { (uri, _) ->
@@ -1426,7 +1653,9 @@ class MainActivity : FlutterActivity() {
                     "name" to name,
                     "size" to srcHash.first,
                     "sha256" to srcHash.second,
-                    "alreadyExists" to true
+                    "alreadyExists" to true,
+                    // 목적지 기존 파일이 원본 그 자체면 삭제 금지 신호
+                    "sameFile" to isSameSourceFile(src, uri)
                 )
             }
         }
@@ -1478,12 +1707,16 @@ class MainActivity : FlutterActivity() {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)
             }
             contentResolver.update(dest, publish, null, null)
+            // 방금 넣은 파일을 캐시에 반영해 같은 배치의 다음 파일이
+            // 중복 판정·이름 충돌을 바로 알 수 있게 한다.
+            existing[finalName] = dest to size
             return mapOf(
                 "uri" to dest.toString(),
                 "name" to finalName,
                 "size" to size,
                 "sha256" to sourceHash,
-                "alreadyExists" to false
+                "alreadyExists" to false,
+                "sameFile" to false
             )
         } catch (e: Exception) {
             try { contentResolver.delete(dest, null, null) } catch (_: Exception) {}
@@ -1520,7 +1753,8 @@ class MainActivity : FlutterActivity() {
                     "name" to name,
                     "size" to srcHash.first,
                     "sha256" to srcHash.second,
-                    "alreadyExists" to true
+                    "alreadyExists" to true,
+                    "sameFile" to isSameSourceFile(src, Uri.fromFile(existingFile))
                 )
             }
         }
@@ -1569,7 +1803,8 @@ class MainActivity : FlutterActivity() {
                 "name" to finalName,
                 "size" to size,
                 "sha256" to sourceHash,
-                "alreadyExists" to false
+                "alreadyExists" to false,
+                "sameFile" to false
             )
         } catch (e: Exception) {
             try { temp.delete() } catch (_: Exception) {}
@@ -1599,15 +1834,17 @@ class MainActivity : FlutterActivity() {
             if (srcHash != null && destHash != null &&
                 srcHash.first == destHash.first && srcHash.second == destHash.second
             ) {
+                val existingUri = docUri(
+                    DocumentsContract.buildTreeDocumentUri(destDirUri.authority, treeId),
+                    same.docId
+                )
                 return mapOf(
-                    "uri" to docUri(
-                        DocumentsContract.buildTreeDocumentUri(destDirUri.authority, treeId),
-                        same.docId
-                    ).toString(),
+                    "uri" to existingUri.toString(),
                     "name" to name,
                     "size" to srcHash.first,
                     "sha256" to srcHash.second,
-                    "alreadyExists" to true
+                    "alreadyExists" to true,
+                    "sameFile" to isSameSourceFile(src, existingUri)
                 )
             }
         }
@@ -1661,7 +1898,8 @@ class MainActivity : FlutterActivity() {
                 "name" to finalName,
                 "size" to size,
                 "sha256" to sourceHash,
-                "alreadyExists" to false
+                "alreadyExists" to false,
+                "sameFile" to false
             )
         } catch (e: Exception) {
             try { DocumentsContract.deleteDocument(contentResolver, dest) } catch (_: Exception) {}
@@ -1688,16 +1926,21 @@ class MainActivity : FlutterActivity() {
                 }
             }
             val copied = copyTo(src, destDirUri, name)
-            try {
-                DocumentsContract.deleteDocument(contentResolver, srcUri)
-            } catch (_: Exception) {
+            // 목적지 파일이 원본 그 자체면 지우지 않는다 (유일한 복사본 보호)
+            if (copied["sameFile"] != true) {
+                try {
+                    DocumentsContract.deleteDocument(contentResolver, srcUri)
+                } catch (_: Exception) {
+                }
             }
             return Uri.parse(copied["uri"] as String)
         }
         val copied = copyTo(src, destDirUri, name)
-        try {
-            File(src).delete()
-        } catch (_: Exception) {
+        if (copied["sameFile"] != true) {
+            try {
+                File(src).delete()
+            } catch (_: Exception) {
+            }
         }
         return Uri.parse(copied["uri"] as String)
     }

@@ -604,6 +604,45 @@ class ClassifyProgressCard extends StatelessWidget {
 }
 
 const kHomeCountry = '한국';
+
+/// 국내 판정 기준 국가 (설정에서 변경, 기본은 기기 지역).
+/// PhotoItem.isDomestic과 도시 추정이 이 값을 쓴다.
+String homeCountry = kHomeCountry;
+
+/// 기기 지역 코드 → 한국어 나라명 (거주 국가 기본값용, 주요 국가만).
+const _localeCountryNames = {
+  'KR': '한국',
+  'JP': '일본',
+  'US': '미국',
+  'CN': '중국',
+  'TW': '대만',
+  'HK': '홍콩',
+  'VN': '베트남',
+  'TH': '태국',
+  'PH': '필리핀',
+  'ID': '인도네시아',
+  'MY': '말레이시아',
+  'SG': '싱가포르',
+  'AU': '호주',
+  'NZ': '뉴질랜드',
+  'GB': '영국',
+  'FR': '프랑스',
+  'DE': '독일',
+  'ES': '스페인',
+  'IT': '이탈리아',
+  'CA': '캐나다',
+};
+
+/// 설정에 거주 국가가 없을 때 기기 지역으로 정하는 기본값.
+String defaultHomeCountry() {
+  final code =
+      WidgetsBinding.instance.platformDispatcher.locale.countryCode ?? '';
+  return _localeCountryNames[code.toUpperCase()] ?? kHomeCountry;
+}
+
+/// 선택 가능한 거주 국가 목록 (도시 데이터셋의 나라들).
+List<String> get homeCountryOptions =>
+    kCities.map((c) => c.country).toSet().toList()..sort();
 // 무료 한도 kFreeLimit(2,000장)과 평생 이용권 상품 ID는 billing.dart 참고.
 
 /// GPS 없는 사진 위치 추정 신뢰도. 낮음은 타일에 '추정 낮음'으로 표시한다.
@@ -657,7 +696,7 @@ class PhotoItem {
   });
 
   bool get hasGps => lat != null && lng != null;
-  bool get isDomestic => place?.country == kHomeCountry;
+  bool get isDomestic => place?.country == homeCountry;
   String countryOf(String lang, AppStrings fs) =>
       place == null ? fs.noLocation : countryNameIn(place!.country, lang);
   String cityOf(String lang, AppStrings fs) =>
@@ -973,15 +1012,10 @@ Future<PhotoItem> _photoFromBytes(
     lat = null;
     lng = null;
   }
-  // 촬영 시각 기준. 파일 이름 날짜가 다르면 파일 이름 날짜를 따른다.
-  final nameDate = _dateFromFilename(name);
-  if (nameDate != null &&
-      (takenAt == null ||
-          takenAt.year != nameDate.year ||
-          takenAt.month != nameDate.month ||
-          takenAt.day != nameDate.day)) {
-    takenAt = nameDate;
-  }
+  // 촬영 시각은 EXIF를 우선한다. 파일명 날짜는 EXIF가 없을 때만 쓴다
+  // (메신저로 받아 EXIF가 지워진 사진용 폴백). 파일명 날짜가 실제
+  // 촬영일을 덮으면 여행 묶음이 틀어진다.
+  takenAt ??= _dateFromFilename(name);
   CityInfo? place;
   double? km;
   if (lat != null && lng != null) {
@@ -1905,6 +1939,8 @@ class _HomePageState extends State<HomePage> {
   String? _destTreeUri;
   String? _destTreeName;
   List<String> _selectedAlbumIds = [];
+  List<String> _selectedAlbumNames = []; // PinPiece 앨범 이동 경고용
+  bool _partialNoticeShown = false; // 부분 접근 안내 세션당 1회
   final Map<String, String> _covers = {};
   final Map<String, String> _memos = {};
   int _organizedCount = 0;
@@ -2159,6 +2195,7 @@ class _HomePageState extends State<HomePage> {
         }
         styleNotifier.value = m['style'] == 'clean' ? 1 : 0;
         _includeDomestic = m['includeDomestic'] == true;
+        homeCountry = (m['homeCountry'] as String?) ?? defaultHomeCountry();
         _inferredMode = InferredMode.values.firstWhere(
           (e) => e.name == m['inferredMode'],
           orElse: () => InferredMode.askEach,
@@ -2241,41 +2278,162 @@ class _HomePageState extends State<HomePage> {
     await _checkOldAppFolder();
   }
 
-  /// 이전 버전 기본 저장 위치(앱 전용 폴더)에 정리 파일이 남아 있으면
-  /// 한 번만 안내한다. 자동으로 옮기지 않는다 — 원본이 따로 있을 수 있어
-  /// 사용자가 확인하고 다시 정리하는 쪽이 안전하다.
-  Future<void> _checkOldAppFolder() async {
-    if (_oldFolderNoticeShown) return;
-    try {
-      final base = (await getExternalStorageDirectory())?.path;
-      if (base == null) return;
-      var count = 0;
-      for (final root in ['여행사진', 'TravelPhotos', '旅行写真']) {
-        final dir = Directory('$base/$root');
-        if (!await dir.exists()) continue;
-        await for (final e in dir.list(recursive: true, followLinks: false)) {
-          if (e is File && !e.path.endsWith(kTempSuffix)) count++;
+  /// 이전 버전 기본 저장 위치(앱 전용 폴더)의 정리 파일 목록.
+  /// (파일, Pictures/PinPiece 아래 상대 폴더) 쌍으로 돌려준다.
+  Future<List<(File, String)>> _oldAppFolderFiles() async {
+    final base = (await getExternalStorageDirectory())?.path;
+    if (base == null) return [];
+    final out = <(File, String)>[];
+    for (final root in ['여행사진', 'TravelPhotos', '旅行写真']) {
+      final dir = Directory('$base/$root');
+      if (!await dir.exists()) continue;
+      await for (final e in dir.list(recursive: true, followLinks: false)) {
+        if (e is File && !e.path.endsWith(kTempSuffix)) {
+          final rel = e.path.substring(dir.path.length + 1);
+          final parts = rel.split('/');
+          final sub = parts.length > 1
+              ? parts.sublist(0, parts.length - 1).join('/')
+              : '';
+          out.add((e, sub.isEmpty ? root : '$root/$sub'));
         }
       }
-      if (count == 0 || !mounted) return;
-      _oldFolderNoticeShown = true;
-      _saveSettings();
-      await showDialog<void>(
+    }
+    return out;
+  }
+
+  /// 이전 폴더 파일이 남아 있으면 안내하고 [갤러리 폴더로 옮기기]를
+  /// 제공한다. 앱 전용 폴더는 앱 삭제 시 함께 사라지므로, "비워도
+  /// 돼요" 같은 안내는 하지 않는다. 옮기기는 해시 검증 복사가 끝난
+  /// 파일만 이전 폴더에서 지운다.
+  Future<void> _checkOldAppFolder({bool force = false}) async {
+    if (_oldFolderNoticeShown && !force) return;
+    try {
+      final files = await _oldAppFolderFiles();
+      if (files.isEmpty) {
+        if (force) _toast(_s.oldFolderEmpty);
+        return;
+      }
+      if (!mounted) return;
+      final move = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(_s.storageLocation),
-          content: Text(_s.oldAppFolderNote(count)),
+          content: Text(_s.oldAppFolderNote(files.length)),
           actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(_s.later),
+            ),
             FilledButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(_s.ok),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(_s.moveOldFolder),
             ),
           ],
         ),
       );
+      if (move == true) {
+        await _moveOldAppFolder(files);
+      } else {
+        // 나중에를 눌러도 설정에서 다시 옮길 수 있게, 안내는 한 번만.
+        _oldFolderNoticeShown = true;
+        _saveSettings();
+      }
     } catch (e) {
       _log('이전 폴더 확인 실패: $e');
     }
+  }
+
+  /// 이전 폴더 → Pictures/PinPiece 이동. 파일마다 검증 복사 후에만
+  /// 이전 파일을 지우고, 실패한 파일은 그대로 남긴다.
+  Future<void> _moveOldAppFolder(List<(File, String)> files) async {
+    // Android 9 이하 갤러리 폴더 쓰기 권한
+    try {
+      final ok = await _saf.invokeMethod<bool>('ensureWriteAccess') ?? true;
+      if (!ok) {
+        _toast(_s.writeAccessDenied);
+        return;
+      }
+    } catch (_) {}
+    final progress = ValueNotifier<int>(0);
+    var cancelled = false;
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text(_s.moveOldFolder),
+        content: ValueListenableBuilder<int>(
+          valueListenable: progress,
+          builder: (_, done, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              LinearProgressIndicator(
+                value: files.isEmpty ? 1 : done / files.length,
+              ),
+              const SizedBox(height: 10),
+              Text('$done / ${files.length}'),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => cancelled = true,
+            child: Text(_s.cancel),
+          ),
+        ],
+      ),
+    );
+    var moved = 0;
+    var failed = 0;
+    for (final (file, relDir) in files) {
+      if (cancelled) break;
+      try {
+        final name = file.path.split('/').last;
+        final modified = await file.lastModified();
+        final res = await _saf.invokeMapMethod<String, dynamic>(
+          'copyToMediaStore',
+          {
+            'src': file.path,
+            'relativePath': 'Pictures/PinPiece/$relDir',
+            'name': sanitizeFolderSegment(name),
+            'isVideo': isVideoName(name),
+            'takenMs': modified.millisecondsSinceEpoch,
+          },
+        );
+        if (res == null || res['sha256'] == null) {
+          throw Exception('복사본 검증 결과를 받지 못했어요');
+        }
+        // 해시 검증이 끝난 복사본이 갤러리 폴더에 있을 때만 이전 파일 삭제.
+        // sameFile이면 목적지가 원본 그 자체이므로 지우지 않는다.
+        if (res['sameFile'] != true) await file.delete();
+        moved++;
+      } catch (e) {
+        failed++;
+        _log('이전 폴더 옮기기 실패 ${file.path}: $e');
+      }
+      progress.value++;
+    }
+    if (mounted) Navigator.of(context, rootNavigator: true).pop();
+    // progress는 다이얼로그 종료 애니메이션 동안 리스너가 남아 있어
+    // 여기서 dispose하지 않는다 (일회성 notifier).
+    // 전부 옮겼으면 안내 종료, 남은 파일이 있으면 다음 실행에 다시 안내.
+    _oldFolderNoticeShown = failed == 0 && !cancelled;
+    _saveSettings();
+    _log('이전 폴더 옮기기: $moved장 이동, $failed장 실패, 취소=$cancelled');
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(_s.storageLocation),
+        content: Text(_s.oldFolderMoved(moved, failed)),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(_s.ok),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _saveSettings() async {
@@ -2293,6 +2451,7 @@ class _HomePageState extends State<HomePage> {
           'folderLang': _folderLang.name,
           'depth': _depth.name,
           'includeDomestic': _includeDomestic,
+          'homeCountry': homeCountry,
           'inferredMode': _inferredModeChosen ? _inferredMode.name : null,
           'showRoute': _showRoute,
           'mode': _mode.name,
@@ -2648,7 +2807,9 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// 사진 접근 + 위치 권한. 한 번 허용하면 다시 묻지 않음.
-  Future<bool> _ensureAccess() async {
+  /// [warnPartial]이면 Android 14+ 부분 접근(일부 사진만 허용) 상태를
+  /// 세션당 한 번 안내하고 사진을 더 고를 기회를 준다.
+  Future<bool> _ensureAccess({bool warnPartial = false}) async {
     try {
       final hasPhoto = await _saf.invokeMethod<bool>('hasPhotoAccess') ?? true;
       if (!hasPhoto) {
@@ -2657,6 +2818,34 @@ class _HomePageState extends State<HomePage> {
         if (!granted) {
           _toast(_s.photoAccessDenied);
           return false;
+        }
+      }
+      if (warnPartial && !_partialNoticeShown && mounted) {
+        final level = await _saf.invokeMethod<String>('photoAccessLevel');
+        if (level == 'partial' && mounted) {
+          _partialNoticeShown = true;
+          final more = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(_s.partialPhotoAccessTitle),
+              content: Text(_s.partialPhotoAccessBody),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(_s.ok),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(_s.selectMorePhotos),
+                ),
+              ],
+            ),
+          );
+          if (more == true) {
+            await _saf.invokeMethod<bool>('ensurePhotoAccess', {
+              'force': true,
+            });
+          }
         }
       }
       final hasLoc = await _saf.invokeMethod<bool>('hasMediaLocation') ?? true;
@@ -2694,7 +2883,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _pickAlbums() async {
-    if (!await _ensureAccess()) return;
+    if (!await _ensureAccess(warnPartial: true)) return;
     setState(() => _busy = true);
     try {
       final raw = await _saf.invokeListMethod<dynamic>('listAlbums');
@@ -2718,6 +2907,10 @@ class _HomePageState extends State<HomePage> {
       );
       if (picked == null || picked.isEmpty) return;
       _selectedAlbumIds = picked;
+      _selectedAlbumNames = albums
+          .where((a) => picked.contains(a['id']?.toString()))
+          .map((a) => a['name']?.toString() ?? '')
+          .toList();
       // 앨범을 직접 골랐으면 이전 기간 필터(지난 7일 등 저장된 값)가
       // 앨범 사진을 통째로 제외하지 않게 전체 기간으로 되돌린다.
       _periodMode = PeriodMode.all;
@@ -3080,7 +3273,7 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  void _showPaywall() {
+  void _showPaywall({String? note}) {
     showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -3104,6 +3297,14 @@ class _HomePageState extends State<HomePage> {
               ),
               SizedBox(height: 8),
               Text(_s.lifetimeBody, textAlign: TextAlign.center),
+              if (note != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  note,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: kCoral, fontSize: 13),
+                ),
+              ],
               SizedBox(height: 8),
               Text(
                 _lifetimeOwned
@@ -3242,30 +3443,36 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     final targets = _targets;
-    // 무료 한도 게이트: 남은 장수가 0일 때만 막고, 남은 장수가 있으면
-    // 이번 실행이 한도를 넘더라도 여행 중간에서 자르지 않고 끝까지 허용한다.
+    // 무료 한도 게이트: 남은 장수 + 500장까지는 여행 중간에서 자르지
+    // 않고 끝까지 허용하되, 그 상한을 넘는 대량 실행은 실행 전에 막고
+    // 결제 안내를 띄운다 (남은 1장으로 2만 장 무료 정리 방지).
     // 이미 정리한 사진만 다시 실행하는 경우는 차감이 없어 항상 허용.
-    final newUniqueCount = targets
-        .map(
-          (p) => shortOrganizedKey(
-            organizedIdentityKey(
-              uri: p.uri,
-              name: p.name,
-              takenAt: p.takenAt,
-              size: p.sizeBytes,
-            ),
-          ),
-        )
-        .where((k) => !_organizedKeys.contains(k))
-        .toSet()
-        .length;
+    // 키는 이름+촬영시각+크기 기본 키와 옛 URI 키를 함께 대조한다.
+    final seenGroups = <String>{};
+    var newUniqueCount = 0;
+    for (final p in targets) {
+      final group = organizedKeysFor(
+        uri: p.uri,
+        name: p.name,
+        takenAt: p.takenAt,
+        size: p.sizeBytes,
+      ).map(shortOrganizedKey).toList();
+      final signature = group.first;
+      if (!seenGroups.add(signature)) continue;
+      if (!group.any(_organizedKeys.contains)) newUniqueCount++;
+    }
     final gate = decideOrganizeGate(
       lifetimeOwned: _lifetimeOwned,
       organizedCount: _organizedCount,
       newUniqueCount: newUniqueCount,
     );
     if (gate == OrganizeGate.blockedPaywall) {
-      _showPaywall();
+      final remaining = freeRemainingCount(_organizedCount);
+      _showPaywall(
+        note: remaining > 0
+            ? _s.freeCapNote(remaining, newUniqueCount)
+            : null,
+      );
       return;
     }
     // 정리 전 미리보기 + 확정
@@ -3348,6 +3555,16 @@ class _HomePageState extends State<HomePage> {
                     _saveSettings();
                   },
                 ),
+                if (_mode == OrganizeMode.move &&
+                    _selectedAlbumNames.any(
+                      (n) => n.toLowerCase().contains('pinpiece'),
+                    )) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _s.pinPieceAlbumMoveNote,
+                    style: TextStyle(color: kCoral, fontSize: 12.5),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 SegmentedButton<DestChoice>(
                   segments: [
@@ -3456,7 +3673,10 @@ class _HomePageState extends State<HomePage> {
     // 지정 폴더(SAF)를 고른 사용자는 그 위치를 그대로 유지한다.
     // 저장 위치를 조용히 바꾸는 대체 경로는 없다 — 실패는 실패로 남고
     // 원본은 지우지 않는다.
-    Future<bool> copyOne(PhotoItem p) async {
+    // 반환: (이미 정리됨 여부, 목적지가 원본 그 자체인지, 목적지 URI)
+    Future<({bool alreadyExists, bool sameFile, String destUri})> copyOne(
+      PhotoItem p,
+    ) async {
       final segments = _destSegments(p);
       final src = p.uri.isNotEmpty ? p.uri : p.path;
       final Map<String, dynamic>? res;
@@ -3485,7 +3705,44 @@ class _HomePageState extends State<HomePage> {
       }
       final size = (res['size'] as num?)?.toInt() ?? 0;
       if (size > 0) p.sizeBytes = size;
-      return res['alreadyExists'] == true;
+      final destUri = res['uri']?.toString() ?? '';
+      return (
+        alreadyExists: res['alreadyExists'] == true,
+        // 네이티브 판정 + Dart 이중 확인: 목적지가 원본 그 자체면 삭제 금지
+        sameFile: res['sameFile'] == true || isSameUri(p.uri, destUri),
+        destUri: destUri,
+      );
+    }
+
+    // Android 9 이하는 갤러리 폴더 쓰기에 WRITE_EXTERNAL_STORAGE 권한이
+    // 필요하다. 거부되면 시작하지 않고 안내한다 (원본은 그대로).
+    if (!toPicked) {
+      var writeOk = true;
+      try {
+        writeOk = await _saf.invokeMethod<bool>('ensureWriteAccess') ?? true;
+      } catch (_) {}
+      if (!writeOk) {
+        if (mounted) {
+          setState(() {
+            _busy = false;
+            _organizing = false;
+          });
+          await showDialog<void>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(_s.resultTitle),
+              content: Text(_s.writeAccessDenied),
+              actions: [
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(_s.ok),
+                ),
+              ],
+            ),
+          );
+        }
+        return;
+      }
     }
 
     // 시작 전 용량 확인: 필요한 용량(원본 크기 합)과 남은 공간을 비교해
@@ -3539,6 +3796,8 @@ class _HomePageState extends State<HomePage> {
     // Android 11+는 다른 앱 소유 미디어 삭제에 시스템 동의 창이 필요해서,
     // 파일마다 지우려 하면 전부 실패한다 (createDeleteRequest 일괄 동의).
     final copiedForDelete = <PhotoItem>[];
+    final destUriOf = <PhotoItem, String>{};
+    var sameFileKept = 0;
     final batch = await runOrganizeBatch<PhotoItem>(
       targets,
       isCancelled: () => _organizeCancelRequested,
@@ -3546,15 +3805,23 @@ class _HomePageState extends State<HomePage> {
         if (mounted) setState(() => _organizeDone = doneCount);
       },
       copyOne: (p) async {
-        final alreadyExists = await copyOne(p);
+        final r = await copyOne(p);
+        if (r.destUri.isNotEmpty) destUriOf[p] = r.destUri;
+        if (r.sameFile) {
+          // 목적지 파일이 원본 그 자체 (PinPiece 폴더 재이동 등).
+          // 지우면 유일한 정리본이 사라지므로 삭제 대상에서 제외한다.
+          sameFileKept++;
+          _log('이미 정리 폴더에 있는 원본이라 삭제 제외: ${p.name}');
+        }
         if (shouldDeleteOriginal(
           moveMode: _mode == OrganizeMode.move,
-          copyVerified: !alreadyExists,
-          alreadyExists: alreadyExists,
+          copyVerified: !r.alreadyExists,
+          alreadyExists: r.alreadyExists,
+          sameFile: r.sameFile,
         )) {
           copiedForDelete.add(p);
         }
-        return alreadyExists;
+        return r.alreadyExists;
       },
     );
     done = batch.done.length;
@@ -3596,45 +3863,85 @@ class _HomePageState extends State<HomePage> {
         deleteFailures.add(p);
       }
     }
-    // 표지 사진 _표지 파일 (취소 시 생략)
+    // 표지 사진 _표지 파일 (취소 시 생략). 기존 표지를 지우고 다시 써서
+    // "_표지 (1)"이 쌓이지 않게 하고, 실패는 로그에 남긴다.
+    // 원본은 이동 모드에서 이미 지워졌을 수 있어 정리된 복사본을 원본으로 쓴다.
     for (final p in cancelled ? const <PhotoItem>[] : targets.where(_isCover)) {
       try {
         final segments = _destSegments(p);
-        final dot = p.name.lastIndexOf('.');
-        final ext = dot > 0 ? p.name.substring(dot) : '.jpg';
+        var src = destUriOf[p] ?? (p.uri.isNotEmpty ? p.uri : p.path);
+        var ext = '.jpg';
+        if (p.isVideo) {
+          // 동영상 표지는 썸네일 이미지를 _표지.jpg로 저장한다.
+          var thumb = p.thumbPath;
+          if (thumb == null || !await File(thumb).exists()) {
+            thumb = await _saf.invokeMethod<String>('thumbnail', {
+              'uri': p.uri.isNotEmpty ? p.uri : null,
+              'path': p.path.isNotEmpty ? p.path : null,
+              'size': 1080,
+            });
+          }
+          if (thumb == null || !await File(thumb).exists()) {
+            _log('표지 저장 실패 ${p.name}: 동영상 썸네일을 만들 수 없음');
+            continue;
+          }
+          src = thumb;
+        } else {
+          final dot = p.name.lastIndexOf('.');
+          if (dot > 0) ext = p.name.substring(dot);
+        }
         if (toPicked) {
           final destDir = await _saf.invokeMethod<String>('ensureDir', {
             'treeUri': _destTreeUri,
             'segments': segments,
           });
-          await _saf.invokeMapMethod<String, dynamic>('copyTo', {
-            'src': p.uri.isNotEmpty ? p.uri : p.path,
+          await _saf.invokeMethod<int>('deleteCoverInDir', {
+            'destDirUri': destDir,
+          });
+          final res = await _saf.invokeMapMethod<String, dynamic>('copyTo', {
+            'src': src,
             'destDirUri': destDir,
             'name': '_표지$ext',
           });
+          if (res == null || res['sha256'] == null) {
+            _log('표지 저장 실패 ${p.name}: 검증 결과를 받지 못함');
+          }
         } else {
-          await _saf.invokeMapMethod<String, dynamic>('copyToMediaStore', {
-            'src': p.uri.isNotEmpty ? p.uri : p.path,
-            'relativePath': 'Pictures/PinPiece/${segments.join('/')}',
-            'name': '_표지$ext',
-            'isVideo': false,
-            'takenMs': p.takenAt?.millisecondsSinceEpoch ?? 0,
+          final rel = 'Pictures/PinPiece/${segments.join('/')}';
+          await _saf.invokeMethod<int>('deleteCoverInMediaStore', {
+            'relativePath': rel,
           });
+          final res = await _saf.invokeMapMethod<String, dynamic>(
+            'copyToMediaStore',
+            {
+              'src': src,
+              'relativePath': rel,
+              'name': '_표지$ext',
+              'isVideo': false,
+              'takenMs': p.takenAt?.millisecondsSinceEpoch ?? 0,
+            },
+          );
+          if (res == null || res['sha256'] == null) {
+            _log('표지 저장 실패 ${p.name}: 검증 결과를 받지 못함');
+          }
         }
-      } catch (_) {}
+      } catch (e) {
+        _log('표지 저장 실패 ${p.name}: $e');
+      }
     }
     // 무료 장수는 처음 정리되는 사진만 센다 (재실행·중복 건너뜀은 차감 없음).
-    final counted = countNewOrganizedKeys(
+    // 이름+촬영시각+크기 키와 원본/목적지 URI 키를 함께 저장해, 이동 후
+    // URI가 바뀌어도 같은 사진으로 알아본다.
+    final counted = countNewOrganizedKeyGroups(
       _organizedKeys,
       [...batch.done, ...batch.skipped].map(
-        (p) => shortOrganizedKey(
-          organizedIdentityKey(
-            uri: p.uri,
-            name: p.name,
-            takenAt: p.takenAt,
-            size: p.sizeBytes,
-          ),
-        ),
+        (p) => organizedKeysFor(
+          uri: p.uri,
+          name: p.name,
+          takenAt: p.takenAt,
+          size: p.sizeBytes,
+          destUri: destUriOf[p] ?? '',
+        ).map(shortOrganizedKey),
       ),
     );
     _organizedKeys
@@ -3696,6 +4003,7 @@ class _HomePageState extends State<HomePage> {
                 Text(
                   '$cancelNote${_s.doneBody(done, failed)}\n\n$destDesc\n$_examplePath'
                   '${skippedAlready > 0 ? '\n\n${_s.alreadyOrganizedNote(skippedAlready)}' : ''}'
+                  '${sameFileKept > 0 ? '\n\n${_s.sameFileKeptNote(sameFileKept)}' : ''}'
                   '${storageFull ? '\n\n${_s.storageFullNote}' : ''}'
                   '${deleteOutcome == DeleteConsentOutcome.refused
                       ? '\n\n${_s.deleteRefusedNote(retryableDelete.length)}'
@@ -4597,6 +4905,29 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ],
                   ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(_s.homeCountry),
+                    subtitle: Text(_s.homeCountryHint),
+                    trailing: DropdownButton<String>(
+                      value: homeCountryOptions.contains(homeCountry)
+                          ? homeCountry
+                          : kHomeCountry,
+                      items: [
+                        for (final c in homeCountryOptions)
+                          DropdownMenuItem(
+                            value: c,
+                            child: Text(countryNameIn(c, _s.lang)),
+                          ),
+                      ],
+                      onChanged: (v) {
+                        if (v == null) return;
+                        setState(() => homeCountry = v);
+                        setSheet(() {});
+                        _saveSettings();
+                      },
+                    ),
+                  ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(_s.includeDomestic),
@@ -4688,6 +5019,11 @@ class _HomePageState extends State<HomePage> {
                         },
                         icon: const Icon(Icons.folder_open_outlined, size: 18),
                         label: Text(_s.pickFolderAgain),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => _checkOldAppFolder(force: true),
+                        icon: const Icon(Icons.drive_file_move_outlined, size: 18),
+                        label: Text(_s.moveOldFolder),
                       ),
                       OutlinedButton.icon(
                         onPressed: _destChoice == DestChoice.appFolder
@@ -4785,7 +5121,7 @@ class _HomePageState extends State<HomePage> {
                       Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          'PinPiece 0.5.18\n'
+                          'PinPiece 0.5.19\n'
                           'organized=$_organizedCount lifetime=$_lifetimeOwned '
                           'phase=${_entitlementPhase.name} '
                           'price=${_lifetimePrice ?? '-'} '
@@ -8105,7 +8441,7 @@ class _DevComparePageState extends State<_DevComparePage> {
                 '위치 없음 (GPS 없음, 촬영시간 ${dateLabel ?? '없음'}) — 추정 분류 안 되면 제외됨';
           } else {
             final near = nearestCity(lat, lng);
-            if (near.city.country == kHomeCountry) {
+            if (near.city.country == homeCountry) {
               reason =
                   '국내 사진 제외 가능 (${near.city.city}, ${dateLabel ?? '날짜 없음'})';
             } else {

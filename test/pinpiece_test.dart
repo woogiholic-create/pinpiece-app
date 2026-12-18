@@ -26,6 +26,24 @@ PhotoItem gps(
 }
 
 void main() {
+  group('거주 국가 설정 (#17)', () {
+    test('거주 국가를 일본으로 바꾸면 일본 사진이 국내로 분류', () {
+      final tokyo = gps('tokyo.jpg', 35.68, 139.69, DateTime(2026, 1, 5));
+      final seoul = gps('seoul.jpg', 37.56, 126.97, DateTime(2026, 1, 5));
+      expect(homeCountry, kHomeCountry); // 기본 한국
+      expect(seoul.isDomestic, isTrue);
+      expect(tokyo.isDomestic, isFalse);
+      homeCountry = '일본';
+      try {
+        expect(tokyo.isDomestic, isTrue);
+        expect(seoul.isDomestic, isFalse);
+        expect(homeCountryOptions, containsAll(['한국', '일본']));
+      } finally {
+        homeCountry = kHomeCountry;
+      }
+    });
+  });
+
   group('영상 판별·길이', () {
     test('확장자로 영상 판별 (대문자 포함)', () {
       expect(isVideoName('VID_20261127.mp4'), isTrue);
