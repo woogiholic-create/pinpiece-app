@@ -32,7 +32,7 @@ import 'world_map.dart';
 void main() => runApp(const TravelPhotoApp());
 
 /// 앱 내 버전 표기. pubspec.yaml version과 함께 올린다.
-const kAppVersion = '0.5.34';
+const kAppVersion = '0.5.35';
 
 /// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
 /// 비어 있으면 설정 화면에서 항목 자체를 숨긴다 (D-2).
@@ -47,6 +47,14 @@ bool devMenuVisible({required bool releaseMode, required bool devFlag}) =>
 
 const kDevMenuEnabled = !kReleaseMode ||
     bool.fromEnvironment('PINPIECE_DEV');
+
+/// 여행모드 탭 표시 여부 (E-1, #46). 스위치가 개발자 메뉴 안에 있어
+/// 릴리스에서는 저장값이 켜져 있어도 탭을 보여주지 않는다. 전에
+/// 켜 둔 기기가 업데이트 후 끌 수 없는 탭을 갖지 않게 한다.
+bool travelModeVisible({
+  required bool devMenuEnabled,
+  required bool savedEnabled,
+}) => devMenuEnabled && savedEnabled;
 
 /// 로그를 문의용으로 복사할 때 개인정보를 가린다 (D-1).
 /// 로그에는 실패한 파일 이름, 전체 경로, MediaStore URI, 예외
@@ -3937,7 +3945,10 @@ class _HomePageState extends State<HomePage> {
           orElse: () => AppMode.view,
         );
         _travelNameTemplate = m['travelNameTemplate'] as String? ?? 'custom';
-        _travelModeEnabled = m['travelModeEnabled'] == true;
+        _travelModeEnabled = travelModeVisible(
+          devMenuEnabled: kDevMenuEnabled,
+          savedEnabled: m['travelModeEnabled'] == true,
+        );
         if (!_travelModeEnabled && _appMode == AppMode.travel) {
           _appMode = AppMode.view;
         }
@@ -8391,7 +8402,7 @@ class _HomePageState extends State<HomePage> {
     final items = [
       (AppMode.view, Icons.map_outlined, _s.modeView),
       (AppMode.organize, Icons.create_new_folder_outlined, _s.modeOrganize),
-      if (_travelModeEnabled)
+      if (kDevMenuEnabled && _travelModeEnabled)
         (AppMode.travel, Icons.luggage_outlined, _s.modeTravel),
     ];
     return Container(
