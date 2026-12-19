@@ -191,7 +191,7 @@ void main() {
     test('개인정보처리방침 URL 자리는 비어 있으면 준비 중 안내 경로', () {
       // URL이 확정되면 kPrivacyPolicyUrl만 채우면 설정에서 열린다.
       expect(kPrivacyPolicyUrl, isA<String>());
-      expect(kAppVersion, '0.5.33');
+      expect(kAppVersion, '0.5.34');
     });
   });
 }

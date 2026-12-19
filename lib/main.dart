@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:exif/exif.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -31,11 +32,49 @@ import 'world_map.dart';
 void main() => runApp(const TravelPhotoApp());
 
 /// 앱 내 버전 표기. pubspec.yaml version과 함께 올린다.
-const kAppVersion = '0.5.33';
+const kAppVersion = '0.5.34';
 
 /// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
-/// 비어 있으면 설정 화면에서 "준비 중" 안내만 띄운다.
+/// 비어 있으면 설정 화면에서 항목 자체를 숨긴다 (D-2).
 const kPrivacyPolicyUrl = '';
+
+/// 개발자 메뉴 표시 여부 (D-1, #45). 릴리스 빌드에서는 숨기고,
+/// 디버그 빌드나 --dart-define=PINPIECE_DEV=true 로 빌드한
+/// 내부 테스트에서만 보인다. 무료 카운터 초기화 같은 수단은
+/// 릴리스 사용자에게 닿으면 안 된다.
+bool devMenuVisible({required bool releaseMode, required bool devFlag}) =>
+    !releaseMode || devFlag;
+
+const kDevMenuEnabled = !kReleaseMode ||
+    bool.fromEnvironment('PINPIECE_DEV');
+
+/// 로그를 문의용으로 복사할 때 개인정보를 가린다 (D-1).
+/// 로그에는 실패한 파일 이름, 전체 경로, MediaStore URI, 예외
+/// 메시지에 섞인 경로가 들어갈 수 있어 그대로 내보내지 않는다.
+String sanitizeLogForSharing(String log) {
+  var out = log;
+  // MediaStore 등 content URI
+  out = out.replaceAll(RegExp(r'content://\S+'), '[uri]');
+  // 기기 전체 경로
+  out = out.replaceAll(
+    RegExp(r'/(storage|data|sdcard|mnt|private|var)/\S*'),
+    '[경로]',
+  );
+  // 사진·동영상 파일 이름
+  out = out.replaceAll(
+    RegExp(
+      r'[^\s:/]+\.(jpg|jpeg|png|heic|heif|webp|gif|mp4|mov|m4v)',
+      caseSensitive: false,
+    ),
+    '[파일]',
+  );
+  // 좌표 쌍 (위도, 경도)
+  out = out.replaceAll(
+    RegExp(r'-?\d{1,3}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}'),
+    '[좌표]',
+  );
+  return out;
+}
 
 /// 한 번에 불러오는 앨범 사진 상한 (K-1). 기간을 고르면 그 기간 안에서만
 /// 세므로, 사진이 많은 사용자도 오래된 여행을 기간으로 불러올 수 있다.
@@ -3694,6 +3733,7 @@ class _HomePageState extends State<HomePage> {
   /// 키를 모두 초기화한다. Block Store 값도 함께 덮어쓴다.
   /// 정식 배포 전에는 이 수단을 제거하거나 숨겨야 한다.
   Future<void> _devFixFreeCounter({required bool fullReset}) async {
+    if (!kDevMenuEnabled) return; // 릴리스에서는 호출 불가 (D-1)
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -8190,28 +8230,51 @@ class _HomePageState extends State<HomePage> {
                       );
                     },
                   ),
+                  // D-2: 방침 URL이 비어 있으면 항목 자체를 숨긴다.
+                  if (kPrivacyPolicyUrl.isNotEmpty)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.privacy_tip_outlined),
+                      title: Text(_s.privacyPolicy),
+                      subtitle: Text(_s.privacyPolicyHint),
+                      trailing: const Icon(Icons.open_in_new, size: 18),
+                      onTap: () async {
+                        try {
+                          await _saf.invokeMethod<bool>('openUrl', {
+                            'url': kPrivacyPolicyUrl,
+                          });
+                        } catch (_) {
+                          _toast(_s.loadFailed);
+                        }
+                      },
+                    ),
+                  // D-1: 로그 복사는 일반 메뉴로. 복사 전에 파일 이름·
+                  // 경로·URI·좌표를 가린다.
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.privacy_tip_outlined),
-                    title: Text(_s.privacyPolicy),
-                    subtitle: Text(_s.privacyPolicyHint),
-                    trailing: const Icon(Icons.open_in_new, size: 18),
+                    leading: const Icon(Icons.copy_all_outlined),
+                    title: Text(_s.logCopy),
+                    subtitle: Text(_s.logCopyHint),
                     onTap: () async {
-                      // #38 S-1: URL 확정 전에는 준비 중 안내만.
-                      if (kPrivacyPolicyUrl.isEmpty) {
-                        _toast(_s.privacyPolicyComingSoon);
-                        return;
-                      }
-                      try {
-                        await _saf.invokeMethod<bool>('openUrl', {
-                          'url': kPrivacyPolicyUrl,
-                        });
-                      } catch (_) {
-                        _toast(_s.loadFailed);
-                      }
+                      await Clipboard.setData(
+                        ClipboardData(
+                          text: sanitizeLogForSharing(
+                            '[PinPiece $kAppVersion 로그]\n'
+                            '${_logs.isEmpty ? '(로그 없음)' : _logs.join('\n')}',
+                          ),
+                        ),
+                      );
+                      _toast(_s.logCopied);
                     },
                   ),
-                  ExpansionTile(
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.info_outline),
+                    title: const Text('PinPiece $kAppVersion'),
+                  ),
+                  // D-1: 개발자 메뉴는 릴리스에서 숨긴다.
+                  if (kDevMenuEnabled)
+                    ExpansionTile(
                     tilePadding: EdgeInsets.zero,
                     title: Text(_s.developerMenu),
                     children: [
@@ -8245,23 +8308,6 @@ class _HomePageState extends State<HomePage> {
                           },
                           icon: const Icon(Icons.compare_arrows, size: 18),
                           label: const Text('폴더 비교·누락 원인 분석'),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: OutlinedButton.icon(
-                          onPressed: () async {
-                            await Clipboard.setData(
-                              ClipboardData(
-                                text:
-                                    '[PinPiece 로그]\n${_logs.isEmpty ? '(로그 없음)' : _logs.join('\n')}',
-                              ),
-                            );
-                            _toast('로그를 복사했어요');
-                          },
-                          icon: const Icon(Icons.copy_all_outlined, size: 18),
-                          label: const Text('로그 복사 (전달용)'),
                         ),
                       ),
                       const SizedBox(height: 8),

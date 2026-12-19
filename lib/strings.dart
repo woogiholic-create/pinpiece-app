@@ -1139,6 +1139,22 @@ class AppStrings {
     'en': 'Photos and location are read on-device only',
     'ja': '写真・位置は端末内でのみ読み取ります',
   });
+  String get logCopy => _t({
+    'ko': '로그 복사 (문의용)',
+    'en': 'Copy log (for support)',
+    'ja': 'ログをコピー（問い合わせ用）',
+  });
+  String get logCopyHint => _t({
+    'ko': '파일 이름과 위치는 가려서 복사해요',
+    'en': 'File names and locations are masked',
+    'ja': 'ファイル名と位置は伏せてコピーします',
+  });
+  String get logCopied => _t({
+    'ko': '로그를 복사했어요',
+    'en': 'Log copied',
+    'ja': 'ログをコピーしました',
+  });
+
   String get privacyPolicyComingSoon => _t({
     'ko': '개인정보처리방침 페이지를 준비 중이에요.',
     'en': 'The privacy policy page is being prepared.',
