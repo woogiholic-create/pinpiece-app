@@ -36,7 +36,8 @@ const kAppVersion = '0.5.35';
 
 /// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
 /// 비어 있으면 설정 화면에서 항목 자체를 숨긴다 (D-2).
-const kPrivacyPolicyUrl = '';
+const kPrivacyPolicyUrl =
+    'https://woogiholic-create.github.io/pinpiece-app/privacy-policy.html';
 
 /// 개발자 메뉴 표시 여부 (D-1, #45). 릴리스 빌드에서는 숨기고,
 /// 디버그 빌드나 --dart-define=PINPIECE_DEV=true 로 빌드한
