@@ -49,6 +49,8 @@ jobs:
           VERSION=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
           cp build/app/outputs/bundle/release/app-release.aab "pinpiece-$VERSION.aab"
           ls -lh "pinpiece-$VERSION.aab"
+      - name: Print signing certificate fingerprint (L-3)
+        run: keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab
       - uses: actions/upload-artifact@v4
         with:
           name: pinpiece-aab

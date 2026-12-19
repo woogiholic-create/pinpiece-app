@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- L-2: Android 11 이하 자동 백업에서도 library.json·settings.json 제외.
+     (Android 12+는 data_extraction_rules.xml이 담당) -->
+<full-backup-content>
+    <exclude domain="root" path="app_flutter/library.json" />
+    <exclude domain="root" path="app_flutter/settings.json" />
+    <exclude domain="file" path="app_flutter/library.json" />
+    <exclude domain="file" path="app_flutter/settings.json" />
+    <exclude domain="file" path="library.json" />
+    <exclude domain="file" path="settings.json" />
+</full-backup-content>

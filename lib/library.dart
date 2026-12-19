@@ -106,18 +106,37 @@ List<LibraryEntry> removeFromLibrary(
   return entries.where((e) => !removedUris.contains(e.uri)).toList();
 }
 
-/// 폴더 스캔 대조: [source] 출처 항목 중 스캔에서 찾지 못한 것은
-/// 사용자가 갤러리에서 지운 것으로 보고 뺀다. 다른 출처 항목과
-/// 스캔으로 새로 찾은 항목은 유지·병합한다.
-/// 스캔이 불완전할 수 있는 상황(부분 사진 접근 등)에서는 호출하지 않는다.
+/// 스캔 결과 병합(L-1): 기존 항목이 이긴다. 스캔 항목은 기존에
+/// 없는 새 파일만 추가하고, 같은 key의 기존 항목(정리 때 저장한
+/// 사진별 도시·좌표)은 스캔의 폴더 대표 장소로 덮어쓰지 않는다.
+/// [pruneMissing]이면 [source] 출처 항목 중 스캔에서 찾지 못한 것을
+/// 사용자가 갤러리에서 지운 것으로 보고 뺀다. 스캔이 불완전할 수
+/// 있는 상황(부분 사진 접근 등)에서는 pruneMissing을 끈다.
+List<LibraryEntry> mergeScannedLibrary(
+  List<LibraryEntry> existing,
+  List<LibraryEntry> scanned, {
+  required String source,
+  required bool pruneMissing,
+}) {
+  final scannedKeys = scanned.map((e) => e.key).toSet();
+  final kept = pruneMissing
+      ? existing
+            .where((e) => e.source != source || scannedKeys.contains(e.key))
+            .toList()
+      : List<LibraryEntry>.of(existing);
+  final keptKeys = kept.map((e) => e.key).toSet();
+  final added = scanned.where((e) => !keptKeys.contains(e.key)).toList();
+  return mergeLibrary(kept, added);
+}
+
+/// 폴더 스캔 대조(전체 접근): 사라진 항목 제거 + 새 파일 추가.
 List<LibraryEntry> reconcileLibraryWithScan(
   List<LibraryEntry> existing,
   List<LibraryEntry> scanned, {
   required String source,
-}) {
-  final scannedKeys = scanned.map((e) => e.key).toSet();
-  final kept = existing
-      .where((e) => e.source != source || scannedKeys.contains(e.key))
-      .toList();
-  return mergeLibrary(kept, scanned);
-}
+}) => mergeScannedLibrary(
+  existing,
+  scanned,
+  source: source,
+  pruneMissing: true,
+);

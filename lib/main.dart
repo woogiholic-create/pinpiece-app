@@ -31,7 +31,7 @@ import 'world_map.dart';
 void main() => runApp(const TravelPhotoApp());
 
 /// 앱 내 버전 표기. pubspec.yaml version과 함께 올린다.
-const kAppVersion = '0.5.32';
+const kAppVersion = '0.5.33';
 
 /// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
 /// 비어 있으면 설정 화면에서 "준비 중" 안내만 띄운다.
@@ -3101,8 +3101,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// 정리 폴더를 스캔해 기존 정리 결과를 라이브러리에 복원한다.
-  /// 폴더마다 대표 파일 몇 장의 GPS로 나라·도시를 정하고, 폴더 안
-  /// 나머지 사진은 같은 장소로 본다 (추정 분류 사진 포함).
+  /// 기존 항목이 우선이라 정리 때 저장한 사진별 도시는 덮어쓰지
+  /// 않고(L-1), 새로 발견한 파일만 장소를 정해 추가한다.
   /// 전체 사진 접근일 때만 스캔 대조로 사라진 항목을 지운다.
   Future<void> _scanOrganizedFolders() async {
     try {
@@ -3122,7 +3122,12 @@ class _HomePageState extends State<HomePage> {
                     scanned,
                     source: 'mediastore',
                   )
-                : mergeLibrary(_library, scanned),
+                : mergeScannedLibrary(
+                      _library,
+                      scanned,
+                      source: 'mediastore',
+                      pruneMissing: false,
+                    ),
           );
         });
         await _saveLibrary();
@@ -3172,13 +3177,17 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  /// 스캔 파일 목록을 폴더별로 묶어 라이브러리 항목으로 바꾼다.
-  /// 표지 파일(_표지)은 제외한다. 폴더 장소는 대표 파일 GPS 우선,
-  /// 없으면 폴더 이름의 나라·도시 표기로 추정한다.
+  /// 스캔 파일 목록을 라이브러리 항목으로 바꾼다(L-1).
+  /// 이미 라이브러리에 있는 파일은 기존 항목을 그대로 돌려주고
+  /// EXIF를 읽지 않는다. 새로 발견한 파일만 장소를 정한다:
+  /// 폴더 이름의 나라를 먼저 믿고 GPS는 그 나라 안 도시 선택에만
+  /// 쓰며, 나라가 없는 날짜 폴더는 사진별 GPS로 정하고 GPS가
+  /// 없으면 지도에서 제외한다. 표지 파일(_표지)은 제외한다.
   Future<List<LibraryEntry>> _libraryEntriesFromScan(
     List<Map<dynamic, dynamic>> files, {
     required String source,
   }) async {
+    final existingByKey = {for (final e in _library) e.key: e};
     final byFolder = <String, List<Map<dynamic, dynamic>>>{};
     for (final m in files) {
       final name = m['name']?.toString() ?? '';
@@ -3188,47 +3197,86 @@ class _HomePageState extends State<HomePage> {
     }
     final out = <LibraryEntry>[];
     for (final folder in byFolder.entries) {
-      CityInfo? place;
-      // 대표 파일 몇 장만 GPS를 읽어 폴더 장소를 정한다 (전부 읽으면 느림).
-      var tried = 0;
+      final newFiles = <Map<dynamic, dynamic>>[];
       for (final m in folder.value) {
-        if (place != null || tried >= 3) break;
-        if (m['isVideo'] == true) continue;
-        tried++;
-        try {
-          final exif = await _saf.invokeMapMethod<String, dynamic>(
-            'readExif',
-            {'uri': m['uri']?.toString() ?? '', 'isVideo': false},
-          );
-          final lat = (exif?['lat'] as num?)?.toDouble();
-          final lng = (exif?['lng'] as num?)?.toDouble();
-          if (lat != null && lng != null) {
-            place = nearestCity(lat, lng).city;
-          }
-        } catch (_) {}
+        final uri = m['uri']?.toString() ?? '';
+        final existing = existingByKey[uri];
+        if (existing != null) {
+          out.add(existing);
+        } else {
+          newFiles.add(m);
+        }
       }
-      place ??= _placeFromFolderName(folder.key);
-      if (place == null) continue; // 날짜 폴더 등 나라를 모르면 지도 제외
-      for (final m in folder.value) {
-        final taken = (m['taken'] as num?)?.toInt() ?? 0;
-        final modified = (m['modified'] as num?)?.toInt() ?? 0;
-        out.add(
-          LibraryEntry(
-            uri: m['uri']?.toString() ?? '',
-            name: m['name']?.toString() ?? '',
-            country: place.country,
-            city: place.city,
-            lat: place.lat,
-            lng: place.lng,
-            takenMs: taken > 0 ? taken : modified,
-            isVideo: m['isVideo'] == true,
-            folderRel: folder.key,
-            source: source,
-          ),
-        );
+      if (newFiles.isEmpty) continue; // 새 파일 없는 폴더는 EXIF 생략
+      final folderPlace = _placeFromFolderName(folder.key);
+      if (folderPlace == null) {
+        // 날짜 폴더 등 나라를 모르는 폴더: 사진별 GPS로 정한다.
+        for (final m in newFiles) {
+          final gps = await _readScanGps(m);
+          if (gps == null) continue; // GPS 없으면 지도 제외
+          final place = nearestCity(gps.$1, gps.$2).city;
+          out.add(_scanEntry(m, place, source));
+        }
+        continue;
+      }
+      // 폴더 이름의 나라 우선. 도시가 이름에 있으면 그대로 쓰고,
+      // 없으면 대표 파일 GPS로 그 나라 안의 도시만 고른다.
+      var place = folderPlace;
+      if (place.city.isEmpty) {
+        var tried = 0;
+        for (final m in newFiles) {
+          if (tried >= 3) break;
+          if (m['isVideo'] == true) continue;
+          tried++;
+          final gps = await _readScanGps(m);
+          if (gps == null) continue;
+          final near = nearestCity(gps.$1, gps.$2).city;
+          if (near.country == place.country) {
+            place = near;
+            break;
+          }
+          // 국경 근처라 옆 나라로 판정돼도 폴더 나라를 믿고 계속 찾는다.
+        }
+      }
+      for (final m in newFiles) {
+        out.add(_scanEntry(m, place, source));
       }
     }
     return out;
+  }
+
+  Future<(double, double)?> _readScanGps(Map<dynamic, dynamic> m) async {
+    try {
+      final exif = await _saf.invokeMapMethod<String, dynamic>('readExif', {
+        'uri': m['uri']?.toString() ?? '',
+        'isVideo': m['isVideo'] == true,
+      });
+      final lat = (exif?['lat'] as num?)?.toDouble();
+      final lng = (exif?['lng'] as num?)?.toDouble();
+      if (lat != null && lng != null) return (lat, lng);
+    } catch (_) {}
+    return null;
+  }
+
+  LibraryEntry _scanEntry(
+    Map<dynamic, dynamic> m,
+    CityInfo place,
+    String source,
+  ) {
+    final taken = (m['taken'] as num?)?.toInt() ?? 0;
+    final modified = (m['modified'] as num?)?.toInt() ?? 0;
+    return LibraryEntry(
+      uri: m['uri']?.toString() ?? '',
+      name: m['name']?.toString() ?? '',
+      country: place.country,
+      city: place.city,
+      lat: place.lat,
+      lng: place.lng,
+      takenMs: taken > 0 ? taken : modified,
+      isVideo: m['isVideo'] == true,
+      folderRel: m['rel']?.toString() ?? '',
+      source: source,
+    );
   }
 
   /// 폴더 이름(예: 26.01_🇨🇭_스위스, 스위스/26.01_취리히)에서

@@ -46,7 +46,23 @@ android {
 
     buildTypes {
         release {
-            signingConfig = if (System.getenv("PINPIECE_KEYSTORE_PATH") != null) {
+            // L-3: 키스토어 없이 릴리스를 만들면 디버그 키로 조용히
+            // 서명돼 Play 업로드·덮어 설치가 안 된다. 릴리스 작업이면
+            // 중단하고, 로컬 확인은 PINPIECE_ALLOW_DEBUG_SIGNING=1로만 허용.
+            val hasKeystore = System.getenv("PINPIECE_KEYSTORE_PATH") != null
+            val allowDebug =
+                System.getenv("PINPIECE_ALLOW_DEBUG_SIGNING") == "1"
+            val releaseTask = gradle.startParameter.taskNames.any {
+                it.contains("Release", ignoreCase = true)
+            }
+            if (!hasKeystore && !allowDebug && releaseTask) {
+                throw GradleException(
+                    "PINPIECE_KEYSTORE_PATH가 없어 릴리스 빌드를 중단합니다. " +
+                        "고정 서명 키스토어를 지정하거나, 로컬 확인용이면 " +
+                        "PINPIECE_ALLOW_DEBUG_SIGNING=1을 설정하세요."
+                )
+            }
+            signingConfig = if (hasKeystore) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
