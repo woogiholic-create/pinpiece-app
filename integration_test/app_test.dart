@@ -444,4 +444,71 @@ void main() {
     expect(origFinal.single['uri'].toString(), restoredUri);
     expect(await photosIn('ci-n1-copy'), isEmpty);
   });
+
+  // 복구 후 폴더 정리: 복사 정리본 + 표지(_표지)만 남은 폴더는
+  // 복사본을 지운 뒤 표지까지 지워 갤러리에서 사라져야 한다.
+  // 다른 파일이 남아 있으면 표지도 지우지 않는다.
+  testWidgets('복구 후 빈 폴더 정리: 복사본+표지 삭제, 남은 파일 보호', (tester) async {
+    const expectAlbums = bool.fromEnvironment('EXPECT_ALBUMS');
+    if (!expectAlbums) return;
+    const channel = MethodChannel('pinpiece/saf');
+    Future<List<Map<String, dynamic>>> organizedIn(String rel) async {
+      final raw = await channel.invokeListMethod<dynamic>('listOrganizedMedia');
+      return ((raw ?? []))
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .where((m) => (m['rel']?.toString() ?? '') == rel)
+          .toList();
+    }
+
+    // 1) 정리 폴더에 복사본 1장 + 표지 1장.
+    await insertPhoto(
+      channel,
+      'ci_undo_folder.jpg',
+      'Pictures/PinPiece/ci-undo-folder',
+      DateTime(2025, 6, 1).millisecondsSinceEpoch,
+    );
+    await insertPhoto(
+      channel,
+      '_표지.jpg',
+      'Pictures/PinPiece/ci-undo-folder',
+      DateTime(2025, 6, 1).millisecondsSinceEpoch,
+    );
+    var files = await organizedIn('Pictures/PinPiece/ci-undo-folder');
+    expect(files.length, 2, reason: '복사본+표지가 있어야 함: $files');
+
+    // 2) 복사본이 남아 있는 동안은 표지를 지우지 않는다.
+    final early = await channel.invokeMapMethod<String, dynamic>(
+      'cleanupOrganizedFolder',
+      {'relativePath': 'Pictures/PinPiece/ci-undo-folder'},
+    );
+    expect((early?['coversDeleted'] as num?)?.toInt(), 0);
+    expect((early?['remaining'] as num?)?.toInt(), greaterThanOrEqualTo(1));
+    expect((await organizedIn('Pictures/PinPiece/ci-undo-folder')).length, 2);
+
+    // 3) 복구: 복사본 삭제 (앱 소유라 동의 없이 지워진다).
+    final copy = files.firstWhere(
+      (m) => m['name'] == 'ci_undo_folder.jpg',
+    );
+    final del = await channel.invokeMapMethod<String, dynamic>(
+      'deleteOriginals',
+      {
+        'uris': [copy['uri'].toString()],
+      },
+    );
+    expect(
+      (del?['deleted'] as List?)?.map((e) => e.toString()),
+      contains(copy['uri'].toString()),
+    );
+
+    // 4) 표지만 남았으므로 폴더 정리로 표지까지 지워져 폴더가 빈다.
+    final cleaned = await channel.invokeMapMethod<String, dynamic>(
+      'cleanupOrganizedFolder',
+      {'relativePath': 'Pictures/PinPiece/ci-undo-folder'},
+    );
+    // ignore: avoid_print
+    print('UNDO_FOLDER_CLEANUP result=$cleaned');
+    expect((cleaned?['remaining'] as num?)?.toInt(), 0);
+    files = await organizedIn('Pictures/PinPiece/ci-undo-folder');
+    expect(files, isEmpty, reason: '폴더에 남은 파일이 없어야 함: $files');
+  });
 }

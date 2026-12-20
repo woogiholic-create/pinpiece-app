@@ -1221,6 +1221,8 @@ class AppStrings {
     required int failed,
     int keptNoOriginal = 0,
     int keptNoCreator = 0,
+    int keptUnknown = 0,
+    int cleanedFolders = 0,
   }) {
     final parts = <String>[
       _t({
@@ -1264,6 +1266,22 @@ class AppStrings {
           'en': '$keptNoCreator kept (organize record expired)',
           'ja': '履歴期間を過ぎたため残した$keptNoCreator枚',
         }),
+      if (keptUnknown > 0)
+        _t({
+          'ko': '사진 접근 권한이 부족해 확인 못 하고 남긴 복사본 $keptUnknown장. '
+              '설정에서 모든 사진 접근을 허용한 뒤 다시 복구해 주세요.',
+          'en': '$keptUnknown copies kept because photo access was not '
+              'enough to check them. Allow access to all photos, then '
+              'restore again.',
+          'ja': '写真へのアクセス権限が不足し確認できず残したコピー$keptUnknown枚。'
+              'すべての写真へのアクセスを許可してから再度復元してください。',
+        }),
+      if (cleanedFolders > 0)
+        _t({
+          'ko': '빈 폴더 $cleanedFolders곳 정리',
+          'en': 'Cleaned up $cleanedFolders empty folders',
+          'ja': '空のフォルダ$cleanedFolders件を整理',
+        }),
       if (failed > 0)
         _t({
           'ko': '실패 $failed장 (다시 눌러 재시도할 수 있어요)',
@@ -1286,6 +1304,20 @@ class AppStrings {
         'Folder permission is missing, so undo is not possible. '
         'Please pick the folder again in settings.',
     'ja': 'フォルダ権限が無いため取り消せません。設定でフォルダを選び直してください。',
+  });
+  String get undoPhotoAccessNote => _t({
+    'ko': '사진 접근이 일부만 허용돼 있어 원본과 정리 복사본을 확인할 수 없어요. '
+        '이 상태로 복구하면 폴더가 그대로 남을 수 있어 중단했어요. '
+        '휴대폰 설정 > 앱 > PinPiece > 권한에서 모든 사진 접근을 허용한 뒤 '
+        '다시 복구해 주세요.',
+    'en': 'Only some photos are accessible, so originals and organized '
+        'copies cannot be checked. Restoring now could leave folders '
+        'behind, so it was stopped. Allow access to all photos in '
+        'Settings > Apps > PinPiece > Permissions, then restore again.',
+    'ja': '一部の写真にしかアクセスできないため、原本と整理コピーを確認できません。'
+        'このまま復元するとフォルダが残ることがあるため中止しました。'
+        '設定 > アプリ > PinPiece > 権限ですべての写真へのアクセスを許可してから'
+        '再度復元してください。',
   });
   String get undoStorageFullNote => _t({
     'ko': '저장 공간이 부족해 원본을 다시 복사할 수 없어요. 공간을 비우고 다시 시도해 주세요.',

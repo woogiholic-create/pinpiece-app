@@ -290,6 +290,11 @@ enum CopyCheck {
 
   /// 크기·해시가 다름 (편집됨). 지우지 않고 남김.
   edited,
+
+  /// 권한 부족·조회 오류로 파일이 있는지 알 수 없음.
+  /// 없는 것으로 단정해 기록을 완료 처리하면 폴더가 그대로 남는데도
+  /// 다시 복구할 수 없게 되므로, 실패로 남겨 재시도하게 한다.
+  unknown,
 }
 
 /// 크기·수정일이 기록과 같으면 해시 없이 같은 파일로 본다.
@@ -297,11 +302,12 @@ enum CopyCheck {
 /// 아직 해시를 안 구한 상태라 edited로 단정하지 않는다).
 CopyCheck checkCopy({
   required UndoItem item,
-  required bool exists,
+  required bool? exists,
   required int actualSize,
   required int actualModifiedMs,
   String? actualSha256,
 }) {
+  if (exists == null) return CopyCheck.unknown;
   if (!exists) return CopyCheck.missing;
   if (item.copySize > 0 && actualSize != item.copySize) {
     // 크기가 다르면 해시까지 볼 필요 없이 편집된 것이다.
@@ -391,6 +397,12 @@ class UndoSummary {
 
   /// 만든 기록이 보관 기간을 지나 없어 남긴 복사본 (#42).
   int keptNoCreator = 0;
+
+  /// 권한·조회 오류로 확인이 안 돼 남긴 복사본 (재시도 가능).
+  int keptUnknown = 0;
+
+  /// 표지까지 지워 폴더가 비워진 수.
+  int cleanedFolders = 0;
   int failed = 0;
   bool consentRefused = false;
   bool cancelled = false;
@@ -497,6 +509,7 @@ enum CopyDecision {
   keepNoCreator,
   keepEdited,
   alreadyGone,
+  keepUnknown,
 }
 
 CopyDecision decideCopy({
@@ -504,6 +517,7 @@ CopyDecision decideCopy({
   required List<OrigState> origStatesAfterRestore,
   required CopyCheck copyCheck,
 }) {
+  if (copyCheck == CopyCheck.unknown) return CopyDecision.keepUnknown;
   if (copyCheck == CopyCheck.missing) return CopyDecision.alreadyGone;
   if (!group.hasCreator) return CopyDecision.keepNoCreator;
   // U-1: 원본이 하나라도 휴지통 밖에 있을 때만 지운다.

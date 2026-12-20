@@ -509,6 +509,38 @@ void main() {
       );
     });
 
+    test('조회 오류(권한 부족)는 없음이 아니다: keepUnknown으로 재시도 가능', () {
+      final a = journal(items: [item()]);
+      final g = planFileUndo([a], null).single;
+      // 복사본 조회 자체가 실패하면 alreadyGone(완료)이 아니라 남긴다.
+      expect(
+        checkCopy(
+          item: item(),
+          exists: null,
+          actualSize: 0,
+          actualModifiedMs: 0,
+        ),
+        CopyCheck.unknown,
+      );
+      expect(
+        decideCopy(
+          group: g,
+          origStatesAfterRestore: [OrigState.present],
+          copyCheck: CopyCheck.unknown,
+        ),
+        CopyDecision.keepUnknown,
+      );
+      // 원본 조회 실패(unknown)면 복사본을 지우지 않는다.
+      expect(
+        decideCopy(
+          group: g,
+          origStatesAfterRestore: [OrigState.unknown],
+          copyCheck: CopyCheck.same,
+        ),
+        CopyDecision.keepNoOriginal,
+      );
+    });
+
     test('만든 기록이 없으면 복사본을 남긴다 (keepNoCreator)', () {
       final b = journal(
         mode: 'move',

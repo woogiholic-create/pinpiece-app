@@ -32,7 +32,7 @@ import 'world_map.dart';
 void main() => runApp(const TravelPhotoApp());
 
 /// 앱 내 버전 표기. pubspec.yaml version과 함께 올린다.
-const kAppVersion = '0.5.35';
+const kAppVersion = '0.5.36';
 
 /// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
 /// 비어 있으면 설정 화면에서 항목 자체를 숨긴다 (D-2).
@@ -6645,6 +6645,35 @@ class _HomePageState extends State<HomePage> {
       );
       return;
     }
+    // 사진 접근이 일부만 허용된 상태에서는 원본·복사본 조회가
+    // "없음"으로 나와 복구가 된 것처럼 기록만 완료될 수 있다.
+    // 갤러리 폴더가 얽힌 복구는 전체 접근일 때만 진행하고,
+    // 아니면 이유와 해결 방법을 안내하고 중단한다.
+    final needsGallery = groups.any(
+      (g) => g.refs.any((r) => r.$1.destKind == 'mediastore'),
+    );
+    if (needsGallery) {
+      String? level;
+      try {
+        level = await _saf.invokeMethod<String>('photoAccessLevel');
+      } catch (_) {}
+      if (level != null && level != 'full' && mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(_s.undoHistory),
+            content: Text(_s.undoPhotoAccessNote),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(_s.ok),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+    }
     final folderNames = groups.map((g) => g.copyRel).toSet().toList()
       ..sort();
     // N-2: "만든 사진 N장"은 만든 기록이 있는 그룹만 센다.
@@ -6738,7 +6767,7 @@ class _HomePageState extends State<HomePage> {
       // N-1: 다시 복사해 되살린 원본은 새 URI(restoredUri)로 조회한다.
       // 옛 origUri를 보면 missing이라 복사본이 영영 남는다.
       final info = await mediaInfoOf(item.effectiveOrigUri);
-      if (info == null) return OrigState.unknown;
+      if (info == null || info['error'] == true) return OrigState.unknown;
       if (info['exists'] != true) return OrigState.missing;
       return info['isTrashed'] == true
           ? OrigState.inTrash
@@ -6748,7 +6777,11 @@ class _HomePageState extends State<HomePage> {
     Future<CopyCheck> copyCheckOf(FileUndoGroup g) async {
       final item = g.checkItem;
       final info = await mediaInfoOf(g.copyUri);
-      final exists = info?['exists'] == true;
+      // 조회 오류·권한 부족은 "없음"이 아니다. 없는 것으로 처리하면
+      // 폴더가 남았는데 기록만 완료돼 다시 복구할 수 없게 된다.
+      final bool? exists = (info == null || info['error'] == true)
+          ? null
+          : info['exists'] == true;
       final size = (info?['size'] as num?)?.toInt() ?? 0;
       final modified = (info?['modified'] as num?)?.toInt() ?? 0;
       var check = checkCopy(
@@ -6982,6 +7015,13 @@ class _HomePageState extends State<HomePage> {
                   r.$2.undo = UndoItemState.failed;
                 }
               }
+            case CopyDecision.keepUnknown:
+              summary.keptUnknown++;
+              for (final r in g.refs) {
+                if (r.$2.needsCopyDelete || r.$2.needsOrigRestore) {
+                  r.$2.undo = UndoItemState.failed;
+                }
+              }
             case CopyDecision.keepNoCreator:
               summary.keptNoCreator++;
               for (final r in g.refs) {
@@ -7046,7 +7086,9 @@ class _HomePageState extends State<HomePage> {
                 }
               } else {
                 final info = await mediaInfoOf(g.copyUri);
-                if (info?['exists'] != true || info?['isTrashed'] == true) {
+                if (info != null &&
+                    info['error'] != true &&
+                    (info['exists'] != true || info['isTrashed'] == true)) {
                   summary.removedCopies++;
                   for (final r in g.refs) {
                     r.$2.undo = UndoItemState.done;
@@ -7068,28 +7110,59 @@ class _HomePageState extends State<HomePage> {
             await _saveJournal(j);
           }
 
-          // 6) SAF 빈 폴더 정리 (자식이 없을 때만, 깊은 폴더부터).
-          final safGroups = deletable.where(
-            (g) => g.refs.any(
-              (r) =>
-                  r.$2.undo == UndoItemState.done &&
-                  r.$1.destKind == 'saf' &&
-                  r.$1.destTreeUri.isNotEmpty,
+        }
+        // 6) 빈 폴더 정리: 복사본이 다 지워졌거나 이미 없는 폴더는 표지(_표지)까지
+        // 지워 갤러리에서 폴더가 사라지게 한다. 표지 말고 다른
+        // 파일이 남아 있으면 네이티브가 아무것도 지우지 않는다.
+        // 아직 복구할 항목이 남은 폴더는 건드리지 않는다.
+        final doneFolders = <String>{
+          for (final g in groups)
+            if (g.refs.every((r) => r.$2.undo == UndoItemState.done))
+              g.copyRel,
+        };
+        for (final folder in doneFolders) {
+          final stillPending = visible.any(
+            (j) => j.items.any(
+              (i) => i.copyRel == folder && i.undoable,
             ),
           );
-          for (final g in safGroups) {
-            final journal = g.refs
-                .firstWhere((r) => r.$1.destKind == 'saf')
-                .$1;
-            final segments = g.copyRel.split('/');
-            for (var i = segments.length; i >= 1; i--) {
-              try {
-                await _saf.invokeMethod<bool>('deleteDirIfEmpty', {
+          if (stillPending) continue;
+          final sample = groups.firstWhere((g) => g.copyRel == folder);
+          final journal = sample.refs
+            .firstWhere((r) => r.$2.created, orElse: () => sample.refs.first)
+            .$1;
+          try {
+            final Map<String, dynamic>? res;
+            if (journal.destKind == 'saf' &&
+                journal.destTreeUri.isNotEmpty) {
+              res = await _saf.invokeMapMethod<String, dynamic>(
+                'cleanupSafFolder',
+                {
                   'treeUri': journal.destTreeUri,
-                  'segments': segments.sublist(0, i),
-                });
-              } catch (_) {}
+                  'segments': folder.split('/'),
+                },
+              );
+              // 상위 폴더도 비었으면 함께 정리한다.
+              final segments = folder.split('/');
+              for (var i = segments.length - 1; i >= 1; i--) {
+                try {
+                  await _saf.invokeMethod<bool>('deleteDirIfEmpty', {
+                    'treeUri': journal.destTreeUri,
+                    'segments': segments.sublist(0, i),
+                  });
+                } catch (_) {}
+              }
+            } else {
+              res = await _saf.invokeMapMethod<String, dynamic>(
+                'cleanupOrganizedFolder',
+                {'relativePath': folder},
+              );
             }
+            if (((res?['remaining'] as num?)?.toInt() ?? -1) == 0) {
+              summary.cleanedFolders++;
+            }
+          } catch (e) {
+            _log('빈 폴더 정리 실패 $folder: $e');
           }
         }
       }
@@ -7133,6 +7206,8 @@ class _HomePageState extends State<HomePage> {
               failed: summary.failed,
               keptNoOriginal: summary.keptNoOriginal,
               keptNoCreator: summary.keptNoCreator,
+              keptUnknown: summary.keptUnknown,
+              cleanedFolders: summary.cleanedFolders,
             ),
             _s.undoFreeNote,
           ].join('\n\n'),

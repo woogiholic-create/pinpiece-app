@@ -256,6 +256,16 @@ class MainActivity : FlutterActivity() {
             "deleteCoverInDir" -> async(result) {
                 deleteCoverInDir(Uri.parse(call.argument<String>("destDirUri")))
             }
+            // 복구 후 빈 폴더 정리: 표지만 남았을 때만 표지를 지운다.
+            "cleanupOrganizedFolder" -> async(result) {
+                cleanupOrganizedFolder(call.argument<String>("relativePath")!!)
+            }
+            "cleanupSafFolder" -> async(result) {
+                cleanupSafFolder(
+                    Uri.parse(call.argument<String>("treeUri")),
+                    call.argument<List<String>>("segments") ?: emptyList()
+                )
+            }
             "listAlbums" -> async(result) { listAlbums() }
             // 정리 폴더(Pictures/PinPiece/...) 스캔: 지도 앨범 누적 복원용.
             "listOrganizedMedia" -> async(result) { listOrganizedMedia() }
@@ -1305,9 +1315,10 @@ class MainActivity : FlutterActivity() {
                             "isTrashed" to false
                         )
                     }
-                } ?: mapOf("exists" to false)
+                } ?: mapOf("exists" to false, "error" to true)
             } catch (_: Exception) {
-                mapOf("exists" to false)
+                // 권한 부족·조회 오류를 "파일 없음"으로 단정하지 않는다.
+                mapOf("exists" to false, "error" to true)
             }
         }
         val cols = mutableListOf(
@@ -1357,10 +1368,10 @@ class MainActivity : FlutterActivity() {
             } else {
                 contentResolver.query(uri, cols.toTypedArray(), null, null, null)
                     ?.use { c -> if (c.moveToFirst()) read(c) else mapOf("exists" to false) }
-                    ?: mapOf("exists" to false)
+                    ?: mapOf("exists" to false, "error" to true)
             }
         } catch (_: Exception) {
-            mapOf("exists" to false)
+            mapOf("exists" to false, "error" to true)
         }
     }
 
@@ -1379,6 +1390,120 @@ class MainActivity : FlutterActivity() {
             contentResolver.update(uri, values, null, null) > 0 && isTrashed(uri)
         } catch (_: Exception) {
             false
+        }
+    }
+
+    /**
+     * 복구 후 갤러리 폴더 정리. 폴더에 표지(_표지) 말고 다른 미디어가
+     * 하나라도 남아 있으면 아무것도 지우지 않는다. 표지만 남았으면
+     * 표지를 지워 빈 폴더가 갤러리에서 사라지게 한다.
+     * 반환: coversDeleted(지운 표지 수), remaining(남은 미디어 수,
+     * -1이면 조회 실패라 건드리지 않음).
+     */
+    private fun cleanupOrganizedFolder(relativePath: String): Map<String, Any?> {
+        if (Build.VERSION.SDK_INT < 29) {
+            val base = Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_PICTURES
+            )
+            val sub = relativePath.removePrefix("Pictures/").removePrefix("Pictures")
+            val dir = File(base, sub)
+            val files = dir.listFiles()?.filter { it.isFile } ?: emptyList()
+            val others = files.filter { !it.name.startsWith("_표지") }
+            if (others.isNotEmpty()) {
+                return mapOf("coversDeleted" to 0, "remaining" to others.size)
+            }
+            val deleted = deleteCoverInMediaStore(relativePath)
+            val left = dir.listFiles()?.count { it.isFile } ?: 0
+            if (left == 0) try { dir.delete() } catch (_: Exception) {}
+            return mapOf("coversDeleted" to deleted, "remaining" to left)
+        }
+        var remaining = 0
+        try {
+            for (collection in listOf(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            )) {
+                val args = android.os.Bundle().apply {
+                    putString(
+                        android.content.ContentResolver.QUERY_ARG_SQL_SELECTION,
+                        "(${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                            "${MediaStore.MediaColumns.RELATIVE_PATH} = ?) AND " +
+                            "${MediaStore.MediaColumns.DISPLAY_NAME} NOT LIKE ? ESCAPE '\\'"
+                    )
+                    putStringArray(
+                        android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
+                        arrayOf(relativePath, "$relativePath/", "\\_표지%")
+                    )
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        putInt(
+                            MediaStore.QUERY_ARG_MATCH_TRASHED,
+                            MediaStore.MATCH_EXCLUDE
+                        )
+                    }
+                }
+                contentResolver.query(
+                    collection,
+                    arrayOf(MediaStore.MediaColumns._ID),
+                    args,
+                    null
+                )?.use { c -> remaining += c.count }
+                    ?: return mapOf("coversDeleted" to 0, "remaining" to -1)
+            }
+        } catch (e: Exception) {
+            nativeLog("폴더 정리 조회 실패 $relativePath: ${e.javaClass.simpleName} ${e.message}")
+            return mapOf("coversDeleted" to 0, "remaining" to -1)
+        }
+        if (remaining > 0) {
+            return mapOf("coversDeleted" to 0, "remaining" to remaining)
+        }
+        val deleted = deleteCoverInMediaStore(relativePath)
+        return mapOf("coversDeleted" to deleted, "remaining" to 0)
+    }
+
+    /**
+     * 복구 후 SAF 폴더 정리. segments 폴더 안에 표지만 남았으면
+     * 표지를 지우고, 비면 폴더까지 지운다. 다른 파일이 있으면
+     * 아무것도 지우지 않는다.
+     */
+    private fun cleanupSafFolder(
+        treeUri: Uri,
+        segments: List<String>
+    ): Map<String, Any?> {
+        return try {
+            var docId = DocumentsContract.getTreeDocumentId(treeUri)
+            for (seg in segments) {
+                val child = children(treeUri, docId).firstOrNull {
+                    it.name == seg &&
+                        it.mime == DocumentsContract.Document.MIME_TYPE_DIR
+                } ?: return mapOf("coversDeleted" to 0, "remaining" to 0)
+                docId = child.docId
+            }
+            val kids = children(treeUri, docId)
+            val others = kids.filter { !it.name.startsWith("_표지") }
+            if (others.isNotEmpty()) {
+                return mapOf("coversDeleted" to 0, "remaining" to others.size)
+            }
+            var deleted = 0
+            for (kid in kids) {
+                try {
+                    if (DocumentsContract.deleteDocument(
+                            contentResolver, docUri(treeUri, kid.docId)
+                        )
+                    ) deleted++
+                } catch (_: Exception) {}
+            }
+            val left = children(treeUri, docId).size
+            if (left == 0 && segments.isNotEmpty()) {
+                try {
+                    DocumentsContract.deleteDocument(
+                        contentResolver, docUri(treeUri, docId)
+                    )
+                } catch (_: Exception) {}
+            }
+            mapOf("coversDeleted" to deleted, "remaining" to left)
+        } catch (e: Exception) {
+            nativeLog("SAF 폴더 정리 실패: ${e.javaClass.simpleName} ${e.message}")
+            mapOf("coversDeleted" to 0, "remaining" to -1)
         }
     }
 

@@ -1,7 +1,7 @@
 name: travel_photo
 description: "PinPiece - 여행 사진 자동 정리"
 publish_to: 'none'
-version: 0.5.35+55
+version: 0.5.36+56
 
 environment:
   sdk: ^3.9.0
