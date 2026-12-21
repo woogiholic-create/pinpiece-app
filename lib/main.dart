@@ -32,7 +32,7 @@ import 'world_map.dart';
 void main() => runApp(const TravelPhotoApp());
 
 /// 앱 내 버전 표기. pubspec.yaml version과 함께 올린다.
-const kAppVersion = '0.5.36';
+const kAppVersion = '0.5.37';
 
 /// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
 /// 비어 있으면 설정 화면에서 항목 자체를 숨긴다 (D-2).
@@ -111,6 +111,17 @@ class Skin {
 }
 
 const kSkins = [
+  Skin(
+    'charcoal',
+    '차콜',
+    Color(0xFF3A3A3C),
+    Color(0xFF111113),
+    Color(0xFFE5E5EA),
+    Color(0xFFF7F7F5),
+    Color(0xFFFFFFFF),
+    Color(0xFFEEEEEE),
+    Color(0xFFD8D8D8),
+  ),
   Skin(
     'pink',
     '파스텔 핑크',
@@ -200,7 +211,13 @@ const kSkins = [
     Color(0xFFE2D8C2),
   ),
 ];
-final skinNotifier = ValueNotifier<int>(1); // 기본 그린
+
+/// 앱 재실행 시 앨범 선택은 복원하지 않는다. 이전 선택 개수가
+/// 선택하지 않은 상태에서도 표시되는 오류 방지 (0.5.37).
+List<String> initialAlbumSelectionForLaunch(Object? savedAlbumIds) =>
+    const [];
+
+final skinNotifier = ValueNotifier<int>(0); // 기본 차콜 (아이콘 색)
 // 스타일: 0 종이 우표(기존), 1 깔끔한 스타일
 final styleNotifier = ValueNotifier<int>(0);
 
@@ -3953,13 +3970,14 @@ class _HomePageState extends State<HomePage> {
         if (!_travelModeEnabled && _appMode == AppMode.travel) {
           _appMode = AppMode.view;
         }
-        if (m['skinV2'] == true) {
+        if (m['skinV3'] == true) {
           var skinId = m['skin'] as String?;
           if (skinId == 'butter') skinId = 'peach'; // 옛 버터 → 피치
           final skinIdx = kSkins.indexWhere((e) => e.id == skinId);
           if (skinIdx >= 0) skinNotifier.value = skinIdx;
         } else {
-          skinNotifier.value = 1; // 그린으로 한 번 전환
+          // 새 아이콘 차콜을 기본 테마로 한 번 전환 (이후 설정에서 변경 가능)
+          skinNotifier.value = 0;
         }
         styleNotifier.value = m['style'] == 'clean' ? 1 : 0;
         _includeDomestic = m['includeDomestic'] == true;
@@ -4014,8 +4032,7 @@ class _HomePageState extends State<HomePage> {
             end: DateTime.parse(m['customEnd'] as String),
           );
         }
-        _selectedAlbumIds =
-            (m['albumIds'] as List?)?.map((e) => e.toString()).toList() ?? [];
+        _selectedAlbumIds = initialAlbumSelectionForLaunch(m['albumIds']);
         final parts = (m['nameParts'] as List?)
             ?.map((e) => NamePart.values.where((p) => p.name == e).firstOrNull)
             .whereType<NamePart>()
@@ -4240,6 +4257,7 @@ class _HomePageState extends State<HomePage> {
           'travelModeEnabled': _travelModeEnabled,
           'skin': kSkin.id,
           'skinV2': true,
+          'skinV3': true,
           'style': kCleanStyle ? 'clean' : 'stamp',
           'folderLang': _folderLang.name,
           'depth': _depth.name,
@@ -7274,7 +7292,7 @@ class _HomePageState extends State<HomePage> {
               padding: const EdgeInsets.symmetric(vertical: 2),
               child: Row(
                 children: [
-                  Icon(Icons.folder, color: kAmber, size: 18),
+                  Icon(Icons.folder, color: kSkin.accentDeep, size: 18),
                   SizedBox(width: 6),
                   Expanded(
                     child: Text(
@@ -10399,7 +10417,7 @@ class _HomePageState extends State<HomePage> {
                 bottom: 4,
                 child: Icon(Icons.extension, size: 28, color: kBlueSky),
               ),
-              Icon(Icons.folder, size: 84, color: Color(0xFFF5B84C)),
+              Icon(Icons.folder, size: 84, color: kSkin.accentDeep),
               Positioned(
                 right: 128,
                 top: 0,
@@ -11518,22 +11536,6 @@ class _PhotoTile extends StatelessWidget {
                   child: Icon(Icons.star, size: 16, color: Colors.white),
                 ),
               ),
-            if (photo.borderNeedsReview ||
-                photo.inferredPlace ||
-                (photo.recommended != null && photo.place == null))
-              Positioned(
-                top: 8,
-                right: 8,
-                child: CircleAvatar(
-                  radius: 14,
-                  backgroundColor: kCoral,
-                  child: Icon(
-                    photo.borderNeedsReview
-                        ? Icons.help_outline
-                        : Icons.auto_awesome,
-                    size: 16,
-                    color: Colors.white,
-                  ),
                 ),
               ),
             Positioned(

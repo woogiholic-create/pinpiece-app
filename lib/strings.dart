@@ -900,6 +900,7 @@ class AppStrings {
     'ja': 'ボタン・チップ・スイッチの色が一緒に変わります。',
   });
   String skinName(String id) => switch (id) {
+    'charcoal' => _t({'ko': '차콜', 'en': 'Charcoal', 'ja': 'チャコール'}),
     'pink' => _t({'ko': '파스텔 핑크', 'en': 'Pastel pink', 'ja': 'パステルピンク'}),
     'green' => _t({'ko': '그린', 'en': 'Green', 'ja': 'グリーン'}),
     'blue' => _t({'ko': '블루', 'en': 'Blue', 'ja': 'ブルー'}),
