@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:travel_photo/cities.dart';
 import 'package:travel_photo/main.dart';
 import 'package:travel_photo/strings.dart';
 
