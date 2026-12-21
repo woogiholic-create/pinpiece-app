@@ -32,7 +32,7 @@ import 'world_map.dart';
 void main() => runApp(const TravelPhotoApp());
 
 /// 앱 내 버전 표기. pubspec.yaml version과 함께 올린다.
-const kAppVersion = '0.5.39';
+const kAppVersion = '0.5.40';
 
 /// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
 /// 비어 있으면 설정 화면에서 항목 자체를 숨긴다 (D-2).
@@ -3065,6 +3065,21 @@ String organizeTargetKey(
 bool allTargetsOrganized(List<String> targetKeys, Set<String> completedKeys) =>
     targetKeys.isNotEmpty && targetKeys.every(completedKeys.contains);
 
+
+/// 스탬프(나라) 식별 키: 표시 언어가 바뀌어도 같은 스탬프를 가리키도록
+/// 한국어 나라명을 쓴다. 공항 합류 사진은 합류 여행 나라 기준.
+String stampKeyOf(PhotoItem p) =>
+    (p.tripEdgePlace ?? p.place)?.country ?? '';
+
+/// 지운 스탬프를 지도·스탬프 표시에서만 뺀다. 폴더 미리보기와
+/// 정리된 폴더·사진 파일은 그대로다 (#39 지도에서 숨기기와 같은 저장 방식).
+List<PhotoItem> stampVisiblePhotos(
+  List<PhotoItem> photos,
+  Set<String> hiddenStamps,
+) => hiddenStamps.isEmpty
+    ? photos
+    : photos.where((p) => !hiddenStamps.contains(stampKeyOf(p))).toList();
+
 class _HomePageState extends State<HomePage> {
   final _picker = ImagePicker();
   List<PhotoItem> _photos = [];
@@ -3114,6 +3129,10 @@ class _HomePageState extends State<HomePage> {
   /// 선택이 아니라 이 누적 결과를 보여 준다. 정리할 때마다 쌓이고,
   /// 앱 시작 시 정리 폴더 스캔으로 기존 정리분까지 복원한다.
   List<LibraryEntry> _library = [];
+
+  /// 지운 스탬프(나라 키). settings.json에 저장돼 재실행·재스캔 후에도
+  /// 되살아나지 않는다. settings.json은 백업 제외 대상이다.
+  final Set<String> _hiddenStamps = {};
   List<PhotoItem> _libraryPhotos = [];
 
   /// 뷰모드 표시 대상: 누적 정리 결과가 있으면 그것, 없으면 현재 선택
@@ -4070,6 +4089,11 @@ class _HomePageState extends State<HomePage> {
           _nameParts = [NamePart.date, NamePart.country];
           _nestInCountry = false;
         }
+        _hiddenStamps
+          ..clear()
+          ..addAll(
+            (m['hiddenStamps'] as List?)?.map((e) => e.toString()) ?? [],
+          );
         _covers.addAll(
           (m['covers'] as Map?)?.map(
                 (k, v) => MapEntry(k.toString(), v.toString()),
@@ -4302,6 +4326,7 @@ class _HomePageState extends State<HomePage> {
           'albumIds': _selectedAlbumIds,
           'nameParts': _nameParts.map((p) => p.name).toList(),
           'nestInCountry': _nestInCountry,
+          'hiddenStamps': _hiddenStamps.toList(),
           'covers': _covers,
           'memos': _memos,
           'organizedCount': _organizedCount,
@@ -7734,6 +7759,170 @@ class _HomePageState extends State<HomePage> {
     _toast(_s.travelModeSaved);
   }
 
+
+  Future<bool> _confirmStampDelete(String body) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(_s.stampDeleteTitle),
+        content: Text(body),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(_s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(_s.stampDelete),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  void _hideStamps(Set<String> keys) {
+    setState(() {
+      _hiddenStamps.addAll(keys.where((k) => k.isNotEmpty));
+      if (_selectedCountry != null &&
+          keys.any(
+            (k) => countryNameIn(k, _folderLangCode) == _selectedCountry,
+          )) {
+        _selectedCountry = null;
+        _selectedCityKey = null;
+      }
+    });
+    _saveSettings();
+  }
+
+  void _restoreStamps(Set<String> keys) {
+    setState(() => _hiddenStamps.removeAll(keys));
+    _saveSettings();
+  }
+
+  /// 설정 > 스탬프 관리: 전체/선택 삭제와 지운 스탬프 다시 추가.
+  void _showStampManager() {
+    final selected = <String>{};
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final counts = <String, int>{};
+          for (final p in _viewPhotos) {
+            final k = stampKeyOf(p);
+            if (k.isNotEmpty) counts[k] = (counts[k] ?? 0) + 1;
+          }
+          final keys = counts.keys.toList()..sort();
+          final visibleKeys = keys
+              .where((k) => !_hiddenStamps.contains(k))
+              .toList();
+          Future<void> deleteKeys(Set<String> ks) async {
+            if (ks.isEmpty) return;
+            final body = ks.length == 1
+                ? _s.stampDeleteBody(countryNameIn(ks.first, _s.lang))
+                : _s.stampDeleteManyBody(ks.length);
+            if (!await _confirmStampDelete(body)) return;
+            _hideStamps(ks);
+            selected.removeAll(ks);
+            if (ctx.mounted) setSheet(() {});
+          }
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _s.stampManager,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _s.stampManagerHint,
+                      style: TextStyle(color: kMuted, fontSize: 13),
+                    ),
+                    const SizedBox(height: 14),
+                    if (keys.isEmpty)
+                      Text(_s.stampNone, style: TextStyle(color: kMuted))
+                    else ...[
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          OutlinedButton(
+                            onPressed: visibleKeys.isEmpty
+                                ? null
+                                : () => deleteKeys(visibleKeys.toSet()),
+                            child: Text(_s.stampDeleteAll),
+                          ),
+                          OutlinedButton(
+                            onPressed: selected.isEmpty
+                                ? null
+                                : () => deleteKeys({...selected}),
+                            child: Text(
+                              '${_s.stampDeleteSelected} (${selected.length})',
+                            ),
+                          ),
+                          OutlinedButton(
+                            onPressed: _hiddenStamps.isEmpty
+                                ? null
+                                : () {
+                                    _restoreStamps({..._hiddenStamps});
+                                    setSheet(() {});
+                                  },
+                            child: Text(_s.stampRestoreAll),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      for (final k in keys)
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: selected.contains(k),
+                          onChanged: _hiddenStamps.contains(k)
+                              ? null
+                              : (v) => setSheet(() {
+                                  v == true
+                                      ? selected.add(k)
+                                      : selected.remove(k);
+                                }),
+                          title: Text(
+                            '${flagEmoji(k)} ${countryNameIn(k, _s.lang)}',
+                          ),
+                          subtitle: Text(
+                            '${counts[k]} · ${_hiddenStamps.contains(k) ? _s.stampHidden : _s.stampVisible}',
+                          ),
+                          secondary: _hiddenStamps.contains(k)
+                              ? TextButton(
+                                  onPressed: () {
+                                    _restoreStamps({k});
+                                    setSheet(() {});
+                                  },
+                                  child: Text(_s.stampRestore),
+                                )
+                              : TextButton(
+                                  onPressed: () => deleteKeys({k}),
+                                  child: Text(_s.stampDelete),
+                                ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   void _showSettings() {
     showModalBottomSheet<void>(
       context: context,
@@ -8315,6 +8504,18 @@ class _HomePageState extends State<HomePage> {
                     onTap: () {
                       Navigator.pop(ctx);
                       _showPaywall();
+                    },
+                  ),
+
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.local_post_office_outlined),
+                    title: Text(_s.stampManager),
+                    subtitle: Text(_s.stampManagerHint),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showStampManager();
                     },
                   ),
                   Builder(
@@ -9246,7 +9447,14 @@ class _HomePageState extends State<HomePage> {
     }
 
     final wide = MediaQuery.sizeOf(context).width >= 700;
-    final realCountries = countries.where((c) => c != _fs.noLocation).toList();
+    // 지운 스탬프는 지도·스탬프에서만 빼고 폴더 미리보기(grouped)는 유지.
+    final mapStampPhotos = stampVisiblePhotos(_viewPhotos, _hiddenStamps);
+    final visibleCountryNames = mapStampPhotos
+        .map((p) => p.countryOf(_folderLangCode, _fs))
+        .toSet();
+    final realCountries = countries
+        .where((c) => c != _fs.noLocation && visibleCountryNames.contains(c))
+        .toList();
 
     List<PhotoItem> sortedPhotos(List<PhotoItem> list) {
       final out = [...list];
@@ -9274,7 +9482,7 @@ class _HomePageState extends State<HomePage> {
     }
 
     final filtered = sortedPhotos(
-      _viewPhotos.where((p) {
+      mapStampPhotos.where((p) {
         if (_selectedCountry == null) return true;
         return p.countryOf(_folderLangCode, _fs) == _selectedCountry;
       }).toList(),
@@ -9287,7 +9495,7 @@ class _HomePageState extends State<HomePage> {
         _focusLat = null;
         _focusLng = null;
       } else {
-        final list = _viewPhotos
+        final list = mapStampPhotos
             .where(
               (p) => p.place != null && p.countryOf(_folderLangCode, _fs) == c,
             )
@@ -9863,6 +10071,25 @@ class _HomePageState extends State<HomePage> {
       final shown = _selectedCountry == null
           ? realCountries
           : realCountries.where((c) => c == _selectedCountry).toList();
+      if (shown.isEmpty) {
+        return Column(
+          children: [
+            const SizedBox(height: 32),
+            Icon(Icons.local_post_office_outlined, size: 56, color: kTeal),
+            const SizedBox(height: 12),
+            Text(
+              _s.stampAllHidden,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: kMuted, height: 1.5),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: _showStampManager,
+              child: Text(_s.stampManager),
+            ),
+          ],
+        );
+      }
       // 첨부 사진 양식: 파스텔 그라데이션(보라/민트/하늘 교대) + 큰 대표 이모지
       const gradients = [
         [Color(0xFFD8C7F5), Color(0xFF9B7EDE)],
@@ -9973,7 +10200,7 @@ class _HomePageState extends State<HomePage> {
           '${d.year}.${d.month.toString().padLeft(2, '0')}.${d.day.toString().padLeft(2, '0')}';
       Widget stampCard(int i) {
         final c = shown[i];
-        final photos = _viewPhotos
+        final photos = mapStampPhotos
             .where((p) => p.countryOf(_folderLangCode, _fs) == c)
             .toList();
         final cities = <String>[];
@@ -10092,9 +10319,20 @@ class _HomePageState extends State<HomePage> {
             icon: Icon(Icons.more_vert, color: kInk),
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            onSelected: (_) => _chooseStampCover(c, photos),
+            onSelected: (v) async {
+              if (v == 'cover') {
+                _chooseStampCover(c, photos);
+              } else if (v == 'delete') {
+                final key = photos.isEmpty ? '' : stampKeyOf(photos.first);
+                if (key.isEmpty) return;
+                if (await _confirmStampDelete(_s.stampDeleteBody(c))) {
+                  _hideStamps({key});
+                }
+              }
+            },
             itemBuilder: (_) => [
               PopupMenuItem(value: 'cover', child: Text(_s.stampCover)),
+              PopupMenuItem(value: 'delete', child: Text(_s.stampDelete)),
             ],
           );
         }
@@ -10835,7 +11073,8 @@ class _HomePageState extends State<HomePage> {
     final cityLabels = <MapPin>[];
     final seenCity = <String>{};
     final countryCoords = <String, List<PhotoItem>>{};
-    for (final p in _viewPhotos.where((p) => p.place != null)) {
+    for (final p in stampVisiblePhotos(_viewPhotos, _hiddenStamps)
+        .where((p) => p.place != null)) {
       countryCoords.putIfAbsent(p.place!.country, () => []).add(p);
       final iso = kCountryIso[p.place!.country];
       if (iso != null) visitedIso.add(iso);

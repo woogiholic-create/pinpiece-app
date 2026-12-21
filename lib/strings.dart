@@ -745,6 +745,54 @@ class AppStrings {
   String get modeOrganize => _t({'ko': '정리모드', 'en': 'Organize', 'ja': '整理'});
   String get modeTravel => _t({'ko': '여행모드', 'en': 'Trip', 'ja': '旅行'});
   String get mapAlbum => _t({'ko': '지도 앨범', 'en': 'Map album', 'ja': '地図アルバム'});
+  String get stampDelete =>
+      _t({'ko': '스탬프 지우기', 'en': 'Delete stamp', 'ja': 'スタンプを削除'});
+  String get stampDeleteTitle => _t({
+    'ko': '스탬프를 지울까요?',
+    'en': 'Delete this stamp?',
+    'ja': 'スタンプを削除しますか？',
+  });
+  String stampDeleteBody(String name) => _t({
+    'ko': '$name 스탬프가 지도와 스탬프 화면에서 사라져요. 정리된 폴더와 사진 파일은 그대로 유지돼요. 설정 > 스탬프 관리에서 다시 추가할 수 있어요.',
+    'en': 'The $name stamp will disappear from the map and stamps. Organized folders and photo files stay as they are. You can add it back in Settings > Stamp manager.',
+    'ja': '$name のスタンプが地図とスタンプ画面から消えます。整理済みフォルダと写真ファイルはそのまま残ります。設定 > スタンプ管理から再度追加できます。',
+  });
+  String stampDeleteManyBody(int n) => _t({
+    'ko': '스탬프 $n개가 지도와 스탬프 화면에서 사라져요. 정리된 폴더와 사진 파일은 그대로 유지돼요. 설정 > 스탬프 관리에서 다시 추가할 수 있어요.',
+    'en': '$n stamps will disappear from the map and stamps. Organized folders and photo files stay as they are. You can add them back in Settings > Stamp manager.',
+    'ja': 'スタンプ $n 件が地図とスタンプ画面から消えます。整理済みフォルダと写真ファイルはそのまま残ります。設定 > スタンプ管理から再度追加できます。',
+  });
+  String get stampManager =>
+      _t({'ko': '스탬프 관리', 'en': 'Stamp manager', 'ja': 'スタンプ管理'});
+  String get stampManagerHint => _t({
+    'ko': '지우거나 다시 추가해요. 정리된 폴더는 유지돼요',
+    'en': 'Delete or add back stamps. Organized folders stay',
+    'ja': '削除や再追加ができます。整理済みフォルダは残ります',
+  });
+  String get stampDeleteAll =>
+      _t({'ko': '전체 지우기', 'en': 'Delete all', 'ja': 'すべて削除'});
+  String get stampDeleteSelected =>
+      _t({'ko': '선택 지우기', 'en': 'Delete selected', 'ja': '選択を削除'});
+  String get stampRestoreAll => _t({
+    'ko': '지운 스탬프 모두 다시 추가',
+    'en': 'Add back all deleted stamps',
+    'ja': '削除したスタンプをすべて再追加',
+  });
+  String get stampRestore =>
+      _t({'ko': '다시 추가', 'en': 'Add back', 'ja': '再追加'});
+  String get stampVisible =>
+      _t({'ko': '표시 중', 'en': 'Shown', 'ja': '表示中'});
+  String get stampHidden => _t({'ko': '지움', 'en': 'Deleted', 'ja': '削除済み'});
+  String get stampNone => _t({
+    'ko': '아직 스탬프가 없어요. 사진을 정리하면 나라 스탬프가 생겨요.',
+    'en': 'No stamps yet. Organize photos to create country stamps.',
+    'ja': 'まだスタンプがありません。写真を整理すると国スタンプができます。',
+  });
+  String get stampAllHidden => _t({
+    'ko': '표시 중인 스탬프가 없어요. 설정 > 스탬프 관리에서 다시 추가할 수 있어요. 정리된 폴더와 사진은 그대로 있어요.',
+    'en': 'No stamps are shown. Add them back in Settings > Stamp manager. Organized folders and photos stay as they are.',
+    'ja': '表示中のスタンプがありません。設定 > スタンプ管理から再追加できます。整理済みフォルダと写真はそのままあります。',
+  });
   String get countryStamps =>
       _t({'ko': '나라 스탬프', 'en': 'Country stamps', 'ja': '国のスタンプ'});
   String get cityList => _t({'ko': '도시', 'en': 'Cities', 'ja': '都市'});
