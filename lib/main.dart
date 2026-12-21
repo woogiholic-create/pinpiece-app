@@ -11536,8 +11536,6 @@ class _PhotoTile extends StatelessWidget {
                   child: Icon(Icons.star, size: 16, color: Colors.white),
                 ),
               ),
-                ),
-              ),
             Positioned(
               left: 0,
               right: 0,
