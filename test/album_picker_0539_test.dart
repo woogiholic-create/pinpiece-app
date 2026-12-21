@@ -42,7 +42,7 @@ void main() {
 
     // 슬라이더를 가장 작은 크기(5열)로 이동
     final slider = find.byType(Slider);
-    await tester.drag(slider, const Offset(400, 0));
+    await tester.drag(slider, const Offset(-400, 0));
     await tester.pump();
 
     // 표지(ClipRRect)가 납작해지지 않고 정사각형 비율 유지
