@@ -32,7 +32,7 @@ import 'world_map.dart';
 void main() => runApp(const TravelPhotoApp());
 
 /// 앱 내 버전 표기. pubspec.yaml version과 함께 올린다.
-const kAppVersion = '0.5.40';
+const kAppVersion = '0.5.41';
 
 /// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
 /// 비어 있으면 설정 화면에서 항목 자체를 숨긴다 (D-2).
@@ -227,6 +227,25 @@ const kSkins = [
 /// 선택하지 않은 상태에서도 표시되는 오류 방지 (0.5.37).
 List<String> initialAlbumSelectionForLaunch(Object? savedAlbumIds) =>
     const [];
+
+/// 앨범 목록에 실제로 있는 앨범만 선택으로 센다. 정리 후 사라진
+/// 앨범 ID가 남아 있으면 체크 표시는 없는데 버튼만 활성화된다 (0.5.41).
+Set<String> visibleAlbumSelection(
+  Set<String> initialSelected,
+  List<Map<String, dynamic>> albums,
+) {
+  final ids = albums.map((a) => a['id']?.toString()).toSet();
+  return initialSelected.where(ids.contains).toSet();
+}
+
+/// 정리가 온전히 끝났는지. 취소·실패가 있으면 완료로 표시하지 않는다.
+bool isOrganizeFullyComplete({
+  required bool cancelled,
+  required int failed,
+  required int deleteFailed,
+  required int coverFailed,
+}) =>
+    !cancelled && failed == 0 && deleteFailed == 0 && coverFailed == 0;
 
 final skinNotifier = ValueNotifier<int>(0); // 기본 짙은 보라 (아이콘 핀 색)
 // 스타일: 0 종이 우표(기존), 1 깔끔한 스타일
@@ -6369,10 +6388,12 @@ class _HomePageState extends State<HomePage> {
         // 전부 성공했을 때만 완료로 표시해 정리 버튼을 비활성화한다.
         // 취소·복사 실패·원본 삭제 실패·표지 실패가 있으면 다시
         // 실행할 수 있게 버튼을 남긴다.
-        if (!cancelled &&
-            failed == 0 &&
-            deleteFailed == 0 &&
-            coverFailed == 0) {
+        if (isOrganizeFullyComplete(
+          cancelled: cancelled,
+          failed: failed,
+          deleteFailed: deleteFailed,
+          coverFailed: coverFailed,
+        )) {
           _completedOrganizeKeys.addAll(targets.map(_organizeKeyOf));
         }
       });
@@ -6540,6 +6561,33 @@ class _HomePageState extends State<HomePage> {
         ),
       );
     }
+    // 실패한 것만 다시 정리하는 경우를 빼고, 완료 창을 닫으면
+    // 선택·미리보기·버튼 개수를 전부 초기화한다 (0.5.41).
+    if (action != 'retry') _resetSelectionAfterOrganize();
+  }
+
+  /// 정리 완료 후 선택·미리보기·개수 표시를 전부 0으로 초기화한다.
+  /// 앨범 선택, 불러온 사진, 정리 대상 개수가 이전 값으로 남지 않게
+  /// 한다 (0.5.41). 지도·스탬프 누적 기록은 그대로 둔다.
+  void _resetSelectionAfterOrganize() {
+    if (!mounted) return;
+    setState(() {
+      _selectedAlbumIds = [];
+      _selectedAlbumNames = [];
+      _selectedAlbumPaths = [];
+      _photos = [];
+      _isSample = false;
+      _photosFromAlbums = false;
+      _albumTruncated = null;
+      _completedOrganizeKeys.clear();
+      _selectedCountry = null;
+      _selectedCityKey = null;
+      _focusLat = null;
+      _focusLng = null;
+      _organizeDone = 0;
+      _organizeTotal = 0;
+    });
+    _saveSettings();
   }
 
   /// 폴더 경로 표시 이름. Pictures/PinPiece 접두사는 떼고 보여 준다.
@@ -11277,7 +11325,7 @@ class _HomePageState extends State<HomePage> {
                       )
                     else
                       _gradientButton(
-                        onPressed: _busy ? null : _organize,
+                        onPressed: (_busy || _targets.isEmpty) ? null : _organize,
                         icon: Icons.auto_awesome,
                         label:
                             '${_s.organize}${_targets.isNotEmpty ? ' (${_targets.length})' : ''}',
@@ -11360,7 +11408,10 @@ class AlbumPickerPage extends StatefulWidget {
 }
 
 class _AlbumPickerPageState extends State<AlbumPickerPage> {
-  late final Set<String> _selected = {...widget.initialSelected};
+  late final Set<String> _selected = visibleAlbumSelection(
+    widget.initialSelected,
+    widget.albums,
+  );
   int _columns = 3;
 
   @override
