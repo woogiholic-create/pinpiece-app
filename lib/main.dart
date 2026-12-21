@@ -32,7 +32,7 @@ import 'world_map.dart';
 void main() => runApp(const TravelPhotoApp());
 
 /// 앱 내 버전 표기. pubspec.yaml version과 함께 올린다.
-const kAppVersion = '0.5.38';
+const kAppVersion = '0.5.39';
 
 /// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
 /// 비어 있으면 설정 화면에서 항목 자체를 숨긴다 (D-2).
@@ -11127,6 +11127,13 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
   @override
   Widget build(BuildContext context) {
     final s = widget.strings;
+    final hasOrganized = widget.albums.any(
+      (a) => isOrganizedAlbum(
+        name: a['name']?.toString() ?? '',
+        relativePath: a['relativePath']?.toString() ?? '',
+        destTreeUri: widget.destTreeUri,
+      ),
+    );
     return Scaffold(
       appBar: AppBar(title: Text(s.pickAlbums)),
       bottomNavigationBar: SafeArea(
@@ -11163,96 +11170,145 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
               ],
             ),
           ),
+          if (hasOrganized)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Row(
+                children: [
+                  Container(
+                    key: const ValueKey('organized-album-legend-swatch'),
+                    width: 18,
+                    height: 14,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: kSkin.accentDeep, width: 2.5),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    s.organizedAlbumLegend,
+                    style: TextStyle(color: kMuted, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             // 핀치 제스처가 탭/스크롤을 가로채 앨범 선택이 안 되던 문제 수정.
             // 크기 조절은 위 슬라이더로 한다.
-            child: GridView.builder(
-              padding: const EdgeInsets.all(16),
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: _columns,
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
-                childAspectRatio: 0.82,
-              ),
-              itemCount: widget.albums.length,
-              itemBuilder: (_, i) {
-                final a = widget.albums[i];
-                final id = a['id'].toString();
-                final selected = _selected.contains(id);
-                return GestureDetector(
-                  onTap: () => setState(() {
-                    selected ? _selected.remove(id) : _selected.add(id);
-                  }),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(14),
-                              child: _AlbumCover(
-                                coverUri: a['coverUri']?.toString() ?? '',
-                              ),
-                            ),
-                            if (selected)
-                              Container(
-                                decoration: BoxDecoration(
-                                  color: kTeal.withValues(alpha: 0.25),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // 셀 비율을 고정하면 열이 늘 때 고정 높이인 이름·개수 글자가
+                // 표지 높이를 갉아먹어 표지가 납작해진다 (0.5.39).
+                // 실제 셀 너비를 재서 표지는 정사각형, 글자는 고정 높이로 둔다.
+                final textScale =
+                    MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.6);
+                final nameHeight = 20.0 * textScale;
+                final countHeight = 16.0 * textScale;
+                final textHeight = 5 + nameHeight + countHeight;
+                final cellWidth =
+                    (constraints.maxWidth - 32 - 10 * (_columns - 1)) /
+                    _columns;
+                final badgeRadius = (cellWidth * 0.13).clamp(9.0, 13.0);
+                return GridView.builder(
+                  padding: const EdgeInsets.all(16),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: _columns,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10,
+                    childAspectRatio: cellWidth / (cellWidth + textHeight),
+                  ),
+                  itemCount: widget.albums.length,
+                  itemBuilder: (_, i) {
+                    final a = widget.albums[i];
+                    final id = a['id'].toString();
+                    final selected = _selected.contains(id);
+                    final organized = isOrganizedAlbum(
+                      name: a['name']?.toString() ?? '',
+                      relativePath: a['relativePath']?.toString() ?? '',
+                      destTreeUri: widget.destTreeUri,
+                    );
+                    return GestureDetector(
+                      onTap: () => setState(() {
+                        selected ? _selected.remove(id) : _selected.add(id);
+                      }),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                ClipRRect(
                                   borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(
-                                    color: kTealDark,
-                                    width: 3,
+                                  child: _AlbumCover(
+                                    coverUri: a['coverUri']?.toString() ?? '',
                                   ),
                                 ),
-                              ),
-                            Positioned(
-                              top: 6,
-                              right: 6,
-                              child: CircleAvatar(
-                                radius: 13,
-                                backgroundColor: selected ? kTealDark : kMuted,
-                                child: Icon(
-                                  Icons.check,
-                                  size: 16,
-                                  color: selected
-                                      ? Colors.white
-                                      : Colors.white38,
+                                if (organized || selected)
+                                  Container(
+                                    key: organized
+                                        ? ValueKey('organized-album-border-$id')
+                                        : null,
+                                    decoration: BoxDecoration(
+                                      color: selected
+                                          ? kTeal.withValues(alpha: 0.25)
+                                          : null,
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: kSkin.accentDeep,
+                                        width: selected && organized
+                                            ? 4
+                                            : organized
+                                            ? 2.5
+                                            : 3,
+                                      ),
+                                    ),
+                                  ),
+                                Positioned(
+                                  top: 6,
+                                  right: 6,
+                                  child: CircleAvatar(
+                                    radius: badgeRadius,
+                                    backgroundColor: selected
+                                        ? kTealDark
+                                        : kMuted,
+                                    child: Icon(
+                                      Icons.check,
+                                      size: badgeRadius * 1.2,
+                                      color: selected
+                                          ? Colors.white
+                                          : Colors.white38,
+                                    ),
+                                  ),
                                 ),
-                              ),
+                              ],
                             ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        a['name']?.toString() ?? '',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      Text(
-                        (a['videoCount'] as num? ?? 0) > 0
-                            ? '${a['count']} · ${s.videoCount((a['videoCount'] as num).toInt())}'
-                            : '${a['count']}',
-                        style: TextStyle(color: kMuted, fontSize: 12),
-                      ),
-                      if (isOrganizedAlbum(
-                        name: a['name']?.toString() ?? '',
-                        relativePath: a['relativePath']?.toString() ?? '',
-                        destTreeUri: widget.destTreeUri,
-                      ))
-                        Text(
-                          s.organizedAlbum,
-                          style: TextStyle(
-                            color: kCoral,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
                           ),
-                        ),
-                    ],
-                  ),
+                          const SizedBox(height: 5),
+                          SizedBox(
+                            height: nameHeight,
+                            child: Text(
+                              a['name']?.toString() ?? '',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          SizedBox(
+                            height: countHeight,
+                            child: Text(
+                              (a['videoCount'] as num? ?? 0) > 0
+                                  ? '${a['count']} · ${s.videoCount((a['videoCount'] as num).toInt())}'
+                                  : '${a['count']}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: kMuted, fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 );
               },
             ),

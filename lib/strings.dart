@@ -302,6 +302,11 @@ class AppStrings {
   });
   String get organizedAlbum =>
       _t({'ko': '정리된 앨범', 'en': 'Organized album', 'ja': '整理済みアルバム'});
+  String get organizedAlbumLegend => _t({
+    'ko': '테두리 표시 = 정리된 앨범',
+    'en': 'Outlined = organized album',
+    'ja': '枠付き = 整理済みアルバム',
+  });
   String get needsReview =>
       _t({'ko': '확인이 필요한 사진', 'en': 'Needs review', 'ja': '確認が必要な写真'});
   String borderReviewNote(String other) => _t({
