@@ -8,10 +8,10 @@ void main() {
     expect(initialAlbumSelectionForLaunch(null), isEmpty);
   });
 
-  test('기본 테마는 짙은 보라(아이콘 핀 색)이다', () {
+  test('기본 테마는 보라(아이콘 핀 색)이다', () {
     expect(kSkins.first.id, 'deepPurple');
-    expect(kSkins.first.accent, const Color(0xFF6A4C82));
-    expect(kSkins.first.accentDeep, const Color(0xFF4E3563));
+    expect(kSkins.first.accent, const Color(0xFFA040E8));
+    expect(kSkins.first.accentDeep, const Color(0xFF8226D6));
     // 차콜은 설정에서 고를 수 있게 남아 있다
     expect(kSkins.any((s) => s.id == 'charcoal'), isTrue);
   });

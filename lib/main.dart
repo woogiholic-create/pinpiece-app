@@ -32,7 +32,7 @@ import 'world_map.dart';
 void main() => runApp(const TravelPhotoApp());
 
 /// 앱 내 버전 표기. pubspec.yaml version과 함께 올린다.
-const kAppVersion = '0.5.41';
+const kAppVersion = '0.5.42';
 
 /// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
 /// 비어 있으면 설정 화면에서 항목 자체를 숨긴다 (D-2).
@@ -113,14 +113,14 @@ class Skin {
 const kSkins = [
   Skin(
     'deepPurple',
-    '짙은 보라',
-    Color(0xFF6A4C82),
-    Color(0xFF4E3563),
-    Color(0xFFE7DEF0),
-    Color(0xFFF8F6FA),
+    '보라',
+    Color(0xFFA040E8),
+    Color(0xFF8226D6),
+    Color(0xFFF0E2FD),
+    Color(0xFFFBF8FE),
     Color(0xFFFFFFFF),
-    Color(0xFFF0EAF4),
-    Color(0xFFDDD2E6),
+    Color(0xFFF4EBFC),
+    Color(0xFFE2CFF7),
   ),
   Skin(
     'charcoal',
@@ -247,7 +247,7 @@ bool isOrganizeFullyComplete({
 }) =>
     !cancelled && failed == 0 && deleteFailed == 0 && coverFailed == 0;
 
-final skinNotifier = ValueNotifier<int>(0); // 기본 짙은 보라 (아이콘 핀 색)
+final skinNotifier = ValueNotifier<int>(0); // 기본 보라 (아이콘 핀 색)
 // 스타일: 0 종이 우표(기존), 1 깔끔한 스타일
 final styleNotifier = ValueNotifier<int>(0);
 
@@ -4031,13 +4031,13 @@ class _HomePageState extends State<HomePage> {
         if (!_travelModeEnabled && _appMode == AppMode.travel) {
           _appMode = AppMode.view;
         }
-        if (m['skinV4'] == true) {
+        if (m['skinV5'] == true) {
           var skinId = m['skin'] as String?;
           if (skinId == 'butter') skinId = 'peach'; // 옛 버터 → 피치
           final skinIdx = kSkins.indexWhere((e) => e.id == skinId);
           if (skinIdx >= 0) skinNotifier.value = skinIdx;
         } else {
-          // 새 아이콘 짙은 보라를 기본 테마로 한 번 전환 (이후 설정에서 변경 가능)
+          // 새 아이콘 밝은 보라를 기본 테마로 한 번 전환 (이후 설정에서 변경 가능)
           skinNotifier.value = 0;
         }
         styleNotifier.value = m['style'] == 'clean' ? 1 : 0;
@@ -4325,6 +4325,7 @@ class _HomePageState extends State<HomePage> {
           'skinV2': true,
           'skinV3': true,
           'skinV4': true,
+          'skinV5': true,
           'style': kCleanStyle ? 'clean' : 'stamp',
           'folderLang': _folderLang.name,
           'depth': _depth.name,

@@ -960,7 +960,7 @@ class AppStrings {
   });
   String skinName(String id) => switch (id) {
     'deepPurple' =>
-      _t({'ko': '짙은 보라', 'en': 'Deep purple', 'ja': '濃い紫'}),
+      _t({'ko': '보라', 'en': 'Violet', 'ja': '紫'}),
     'charcoal' => _t({'ko': '차콜', 'en': 'Charcoal', 'ja': 'チャコール'}),
     'pink' => _t({'ko': '파스텔 핑크', 'en': 'Pastel pink', 'ja': 'パステルピンク'}),
     'green' => _t({'ko': '그린', 'en': 'Green', 'ja': 'グリーン'}),
