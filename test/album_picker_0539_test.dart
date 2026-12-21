@@ -66,5 +66,7 @@ void main() {
     );
     final deco = borderBox.decoration! as BoxDecoration;
     expect((deco.border! as Border).top.color, kSkins[0].accentDeep);
+    // 화면 읽기 라벨로도 정리된 앨범임을 알 수 있다 (A-1 #48)
+    expect(find.bySemanticsLabel(RegExp('정리된 앨범')), findsOneWidget);
   });
 }

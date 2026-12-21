@@ -11466,10 +11466,16 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
                       relativePath: a['relativePath']?.toString() ?? '',
                       destTreeUri: widget.destTreeUri,
                     );
-                    return GestureDetector(
-                      onTap: () => setState(() {
-                        selected ? _selected.remove(id) : _selected.add(id);
-                      }),
+                    return Semantics(
+                      button: true,
+                      selected: selected,
+                      label:
+                          '${a['name']?.toString() ?? ''}, ${a['count']}'
+                          '${organized ? ', ${s.organizedAlbum}' : ''}',
+                      child: GestureDetector(
+                        onTap: () => setState(() {
+                          selected ? _selected.remove(id) : _selected.add(id);
+                        }),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -11495,11 +11501,7 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
                                       borderRadius: BorderRadius.circular(14),
                                       border: Border.all(
                                         color: kSkin.accentDeep,
-                                        width: selected && organized
-                                            ? 4
-                                            : organized
-                                            ? 2.5
-                                            : 3,
+                                        width: selected ? 4 : 2.5,
                                       ),
                                     ),
                                   ),
@@ -11545,6 +11547,7 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
                             ),
                           ),
                         ],
+                        ),
                       ),
                     );
                   },
