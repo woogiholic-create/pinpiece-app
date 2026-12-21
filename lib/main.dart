@@ -32,7 +32,7 @@ import 'world_map.dart';
 void main() => runApp(const TravelPhotoApp());
 
 /// 앱 내 버전 표기. pubspec.yaml version과 함께 올린다.
-const kAppVersion = '0.5.37';
+const kAppVersion = '0.5.38';
 
 /// 개인정보처리방침 공개 URL (#38 S-1). 페이지가 준비되면 여기에 넣는다.
 /// 비어 있으면 설정 화면에서 항목 자체를 숨긴다 (D-2).
@@ -111,6 +111,17 @@ class Skin {
 }
 
 const kSkins = [
+  Skin(
+    'deepPurple',
+    '짙은 보라',
+    Color(0xFF6A4C82),
+    Color(0xFF4E3563),
+    Color(0xFFE7DEF0),
+    Color(0xFFF8F6FA),
+    Color(0xFFFFFFFF),
+    Color(0xFFF0EAF4),
+    Color(0xFFDDD2E6),
+  ),
   Skin(
     'charcoal',
     '차콜',
@@ -217,7 +228,7 @@ const kSkins = [
 List<String> initialAlbumSelectionForLaunch(Object? savedAlbumIds) =>
     const [];
 
-final skinNotifier = ValueNotifier<int>(0); // 기본 차콜 (아이콘 색)
+final skinNotifier = ValueNotifier<int>(0); // 기본 짙은 보라 (아이콘 핀 색)
 // 스타일: 0 종이 우표(기존), 1 깔끔한 스타일
 final styleNotifier = ValueNotifier<int>(0);
 
@@ -739,6 +750,18 @@ class ClassifyProgressCard extends StatelessWidget {
             style: TextStyle(
               fontFamily: 'Pretendard',
               fontSize: 13.5,
+              fontWeight: FontWeight.w500,
+              height: 1.45,
+              color: kMuted,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            strings.gpsAccuracyNotice,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'Pretendard',
+              fontSize: 12,
               fontWeight: FontWeight.w500,
               height: 1.45,
               color: kMuted,
@@ -3970,13 +3993,13 @@ class _HomePageState extends State<HomePage> {
         if (!_travelModeEnabled && _appMode == AppMode.travel) {
           _appMode = AppMode.view;
         }
-        if (m['skinV3'] == true) {
+        if (m['skinV4'] == true) {
           var skinId = m['skin'] as String?;
           if (skinId == 'butter') skinId = 'peach'; // 옛 버터 → 피치
           final skinIdx = kSkins.indexWhere((e) => e.id == skinId);
           if (skinIdx >= 0) skinNotifier.value = skinIdx;
         } else {
-          // 새 아이콘 차콜을 기본 테마로 한 번 전환 (이후 설정에서 변경 가능)
+          // 새 아이콘 짙은 보라를 기본 테마로 한 번 전환 (이후 설정에서 변경 가능)
           skinNotifier.value = 0;
         }
         styleNotifier.value = m['style'] == 'clean' ? 1 : 0;
@@ -4258,6 +4281,7 @@ class _HomePageState extends State<HomePage> {
           'skin': kSkin.id,
           'skinV2': true,
           'skinV3': true,
+          'skinV4': true,
           'style': kCleanStyle ? 'clean' : 'stamp',
           'folderLang': _folderLang.name,
           'depth': _depth.name,

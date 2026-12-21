@@ -171,6 +171,12 @@ class AppStrings {
     'en': 'Checking capture dates and locations. One moment.',
     'ja': '撮影日と位置を確認しています。少々お待ちください。',
   });
+  String get gpsAccuracyNotice => _t({
+    'ko': 'GPS가 잘못 기록됐거나 없는 사진은 다른 곳으로 분류될 수 있어요. 정리 전에 미리보기에서 확인해주세요.',
+    'en':
+        'Photos with incorrect or missing GPS may be sorted into the wrong place. Please check the preview before organizing.',
+    'ja': 'GPSが誤って記録された写真やGPSのない写真は、別の場所に分類されることがあります。整理前にプレビューで確認してください。',
+  });
   String get countriesUnit => _t({'ko': '개 나라', 'en': 'countries', 'ja': 'か国'});
   String get showRoute => _t({'ko': '이동 경로', 'en': 'Route', 'ja': '移動ルート'});
   String get tapHint => _t({
@@ -900,6 +906,8 @@ class AppStrings {
     'ja': 'ボタン・チップ・スイッチの色が一緒に変わります。',
   });
   String skinName(String id) => switch (id) {
+    'deepPurple' =>
+      _t({'ko': '짙은 보라', 'en': 'Deep purple', 'ja': '濃い紫'}),
     'charcoal' => _t({'ko': '차콜', 'en': 'Charcoal', 'ja': 'チャコール'}),
     'pink' => _t({'ko': '파스텔 핑크', 'en': 'Pastel pink', 'ja': 'パステルピンク'}),
     'green' => _t({'ko': '그린', 'en': 'Green', 'ja': 'グリーン'}),
